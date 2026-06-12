@@ -10,6 +10,8 @@ ChatGPT → remote MCP /mcp → Telegram Bot API → your Telegram chat
 
 ## Current readiness
 
+- Production entrypoint: `app.js`
+- Legacy monolith: `server.js` is kept only for reference/backward compatibility
 - Streamable HTTP MCP endpoint: `/mcp`
 - Coolify Docker Compose deploy: ready
 - Recommended ChatGPT/Coolify auth mode: `oauth`
@@ -19,14 +21,14 @@ ChatGPT → remote MCP /mcp → Telegram Bot API → your Telegram chat
 
 ## Why Redis is included
 
-`Allow` can work with short-lived in-memory state, but `Allow Always` depends on stable reconnect/refresh behavior. OAuth clients, authorization codes, access tokens, refresh tokens, and login rate-limit counters are now stored through the state layer. In Coolify, `docker-compose.yml` starts Redis with AOF persistence and the app uses:
+`Allow` can work with short-lived in-memory state, but `Allow Always` depends on stable reconnect/refresh behavior. OAuth clients, authorization codes, access tokens, refresh tokens, and login rate-limit counters are stored through the state layer. In Coolify, `docker-compose.yml` starts Redis with AOF persistence and the app uses:
 
 ```env
 STATE_STORE=redis
 REDIS_URL=redis://redis:6379/0
 ```
 
-If Redis is unavailable and `STATE_STORE=redis`, the app fails startup instead of silently losing persistent OAuth state.
+If Redis is unavailable and `STATE_STORE=redis`, the app fails startup instead of silently losing persistent OAuth state. `/ready` also reports the live state-store readiness.
 
 ## Minimal Coolify variables
 
@@ -79,8 +81,10 @@ During OAuth authorization, ChatGPT should open a login page from this MCP serve
 - Dynamic client registration persists in Redis.
 - Access tokens are short-lived.
 - Refresh tokens are rotated on every refresh.
+- Authorization codes and refresh tokens are consumed with Redis `GETDEL` when Redis is used, preventing normal replay/race reuse.
 - Tokens are stored by SHA-256 fingerprinted keys rather than raw token values in Redis keys.
 - `resource` is validated and bound to this MCP server. `OAUTH_REQUIRE_RESOURCE=false` by default for ChatGPT compatibility; set it to `true` only after you confirm ChatGPT sends `resource` on every authorization and token request.
+- `OAUTH_ALLOW_CLIENT_RECOVERY=false` by default. Keep it false unless you intentionally need temporary recovery after Redis data loss.
 
 ## Optional hardening
 
@@ -88,6 +92,7 @@ During OAuth authorization, ChatGPT should open a login page from this MCP serve
 ALLOWED_CHAT_IDS=123456789
 ALLOWED_ORIGINS=https://chatgpt.com,https://chat.openai.com
 OAUTH_REQUIRE_RESOURCE=false
+OAUTH_ALLOW_CLIENT_RECOVERY=false
 OAUTH_LOGIN_MAX_ATTEMPTS=10
 OAUTH_LOGIN_WINDOW_SECONDS=300
 ```
@@ -109,6 +114,12 @@ npm run smoke:server
 npm run smoke:oauth
 ```
 
+Redis OAuth smoke test:
+
+```bash
+STATE_STORE=redis REDIS_URL=redis://127.0.0.1:6379/0 OAUTH_SMOKE_PORT=18789 npm run smoke:oauth
+```
+
 ## Local Docker run
 
 `docker-compose.yml` is optimized for Coolify and does not publish a host port. For local testing use the local override:
@@ -118,6 +129,10 @@ cp .env.example .env
 # edit .env
 docker compose -f docker-compose.yml -f docker-compose.local.yml up --build
 ```
+
+## Known cleanup note
+
+`docker-compose.yml` may still contain `APP_VERSION=0.4.0` in the environment block, but the runtime entrypoint is controlled by Dockerfile/package and is `app.js`. This version-label mismatch does not block deployment; update it to `0.4.1` when editing compose manually.
 
 ## More docs
 
