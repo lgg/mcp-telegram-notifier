@@ -9,7 +9,7 @@ const codeVerifier = "oauth-smoke-code-verifier-with-enough-length";
 const codeChallenge = createHash("sha256").update(codeVerifier).digest("base64url");
 const stateStore = process.env.STATE_STORE || "memory";
 
-const child = spawn(process.execPath, ["app.js"], {
+const child = spawn(process.execPath, ["main.js"], {
   env: {
     ...process.env,
     PORT: port,
