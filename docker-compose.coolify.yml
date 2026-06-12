@@ -17,7 +17,7 @@ services:
       - HOST=0.0.0.0
       - MCP_PATH=/mcp
       - APP_NAME=telegram-notifier-mcp
-      - APP_VERSION=0.4.1
+      - APP_VERSION=0.5.1
       - LOG_LEVEL=info
       - MCP_AUTH_MODE=oauth
       - ALLOW_ANY_CHAT_ID=false
@@ -33,6 +33,10 @@ services:
       - OAUTH_LOGIN_MAX_ATTEMPTS=10
       - OAUTH_LOGIN_WINDOW_SECONDS=300
       - MAX_MESSAGE_LENGTH=3900
+      - MAX_CAPTION_LENGTH=1024
+      - MAX_FILE_BYTES=15728640
+      - MAX_PHOTO_BYTES=10485760
+      - MAX_BATCH_ITEMS=10
       - TELEGRAM_TIMEOUT_MS=10000
       - TELEGRAM_MIN_INTERVAL_MS=750
     healthcheck:
