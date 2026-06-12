@@ -15,19 +15,11 @@ This repo is intentionally small: it proves the custom MCP path before moving to
 - Streamable HTTP MCP endpoint: `/mcp`
 - Coolify Docker Compose deploy: ready
 - ChatGPT Developer Mode no-auth connector: ready
+- Optional MCP OAuth-compatible flow: ready for testing
 - Telegram chat allowlist: enforced
 - Static bearer gate: available for manual clients/proxies
-- Full OAuth authorization server flow: not implemented yet
 
-For the first ChatGPT test use:
-
-```env
-MCP_AUTH_MODE=noauth
-MCP_AUTH_TOKEN=
-ALLOWED_CHAT_IDS=<your Telegram chat id>
-```
-
-This matches the simple ChatGPT Developer Mode path while keeping Telegram delivery scoped to your allowed chat IDs.
+OpenAI's Apps SDK quickstart shows a no-auth MCP server for initial ChatGPT Developer Mode testing and explicitly says returning 404 for OAuth discovery routes is acceptable while iterating without authentication. This repo also has `MCP_AUTH_MODE=oauth` for cases where your ChatGPT connector UI expects OAuth.
 
 ## Tools exposed to ChatGPT
 
@@ -45,16 +37,69 @@ This matches the simple ChatGPT Developer Mode path while keeping Telegram deliv
 | `GET /health` | Liveness check for Docker/Coolify. |
 | `GET /ready` | Readiness check; returns 200 only when auth and Telegram config are ready. |
 | `POST/GET/DELETE /mcp` | MCP Streamable HTTP endpoint. |
+| `GET /.well-known/oauth-protected-resource` | OAuth protected resource metadata. |
+| `GET /.well-known/oauth-authorization-server` | OAuth authorization server metadata. |
+| `POST /oauth/register` | Dynamic client registration. |
+| `GET/POST /oauth/authorize` | Authorization code login/consent page. |
+| `POST /oauth/token` | Token exchange / refresh. |
 
-## Required env vars for real delivery
+## Required env vars for real Telegram delivery
 
 ```env
 TELEGRAM_BOT_TOKEN=...
 DEFAULT_CHAT_ID=...
 ALLOWED_CHAT_IDS=...
+ALLOW_ANY_CHAT_ID=false
 ```
 
 `ALLOWED_CHAT_IDS` can be empty only if `DEFAULT_CHAT_ID` is set; the server then uses `DEFAULT_CHAT_ID` as the only allowed chat. Do not set `ALLOW_ANY_CHAT_ID=true` for ChatGPT/Coolify.
+
+## Auth mode A: quick ChatGPT Developer Mode test
+
+Use this first if ChatGPT lets you create the connector without OAuth:
+
+```env
+MCP_AUTH_MODE=noauth
+MCP_AUTH_TOKEN=
+ALLOWED_CHAT_IDS=<your Telegram chat id>
+```
+
+The MCP endpoint itself is reachable, but Telegram delivery is still restricted to allowed chat IDs.
+
+## Auth mode B: OAuth-compatible mode
+
+Use this if the ChatGPT connector wizard requires OAuth, or if you want a real authorization step before ChatGPT can call `/mcp`:
+
+```env
+MCP_AUTH_MODE=oauth
+PUBLIC_BASE_URL=https://your-domain.example
+OAUTH_LOGIN_PASSWORD=<long random password>
+ALLOWED_CHAT_IDS=<your Telegram chat id>
+ALLOW_ANY_CHAT_ID=false
+```
+
+Then use the same connector URL:
+
+```text
+https://your-domain.example/mcp
+```
+
+During OAuth authorization, ChatGPT should open a login page from this MCP server. Enter `OAUTH_LOGIN_PASSWORD`. The server issues an access token bound to the MCP resource URL.
+
+## Auth mode C: static bearer for manual clients/proxies
+
+```env
+MCP_AUTH_MODE=bearer
+MCP_AUTH_TOKEN=<long random token>
+```
+
+This requires every `/mcp` request to include:
+
+```http
+Authorization: Bearer <token>
+```
+
+This is not the recommended ChatGPT path unless your client/proxy can send the bearer header.
 
 ## Local Node run
 
@@ -72,11 +117,12 @@ curl http://localhost:8787/health
 curl http://localhost:8787/ready
 ```
 
-Smoke test:
+Smoke tests:
 
 ```bash
 npm run check
 npm run smoke:server
+npm run smoke:oauth
 ```
 
 Direct Telegram API test:
@@ -120,33 +166,6 @@ More details: [`docs/COOLIFY.md`](docs/COOLIFY.md).
 
 More details: [`docs/CHATGPT_SETUP.md`](docs/CHATGPT_SETUP.md).
 
-## Auth modes
-
-### Recommended first test: `noauth`
-
-```env
-MCP_AUTH_MODE=noauth
-MCP_AUTH_TOKEN=
-ALLOWED_CHAT_IDS=<your Telegram chat id>
-```
-
-The MCP endpoint itself is reachable, but the Telegram action is still restricted to allowed chat IDs.
-
-### Optional: `bearer`
-
-```env
-MCP_AUTH_MODE=bearer
-MCP_AUTH_TOKEN=<long random token>
-```
-
-This requires every `/mcp` request to include:
-
-```http
-Authorization: Bearer <token>
-```
-
-This is a simple static-token gate, not a full MCP OAuth 2.1 authorization server flow. Use it only when your client/proxy can send the bearer header.
-
 ## File structure
 
 ```text
@@ -160,11 +179,13 @@ This is a simple static-token gate, not a full MCP OAuth 2.1 authorization serve
 ├── docs/
 │   ├── CHATGPT_SETUP.md
 │   ├── COOLIFY.md
+│   ├── OAUTH.md
 │   ├── SECURITY.md
 │   └── TELEGRAM_SETUP.md
 └── scripts/
     ├── health-check.mjs
     ├── send-telegram-test.mjs
     ├── smoke-test.mjs
+    ├── oauth-smoke-test.mjs
     └── mcp-initialize.example.json
 ```
