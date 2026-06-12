@@ -5,7 +5,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { z } from "zod";
 
 const APP_NAME = env("APP_NAME", "telegram-notifier-mcp");
-const APP_VERSION = env("APP_VERSION", "0.3.2");
+const APP_VERSION = env("APP_VERSION", "0.3.3");
 const PORT = clampNumber(numberEnv("PORT", 8787), 1, 65535);
 const HOST = env("HOST", "0.0.0.0");
 const MCP_PATH = normalizePath(env("MCP_PATH", "/mcp"));
@@ -169,9 +169,7 @@ function isOriginAllowed(req) {
 }
 
 function getSecuritySchemes() {
-  if (MCP_AUTH_MODE === "oauth") {
-    return [{ type: "oauth2", scopes: ["telegram.notify"] }];
-  }
+  if (MCP_AUTH_MODE === "oauth") return [{ type: "oauth2", scopes: ["telegram.notify"] }];
   return [{ type: "noauth" }];
 }
 
@@ -403,14 +401,8 @@ function createMcpServer() {
 
 async function handleMcpRequest(req, res) {
   const corsHeaders = getCorsHeaders(req);
-  if (!isOriginAllowed(req)) {
-    writeJson(res, 403, { ok: false, error: "Origin is not allowed." }, corsHeaders);
-    return;
-  }
-  if (!isAuthorized(req)) {
-    writeJson(res, 401, { ok: false, error: "Unauthorized." }, unauthorizedHeaders(req));
-    return;
-  }
+  if (!isOriginAllowed(req)) { writeJson(res, 403, { ok: false, error: "Origin is not allowed." }, corsHeaders); return; }
+  if (!isAuthorized(req)) { writeJson(res, 401, { ok: false, error: "Unauthorized." }, unauthorizedHeaders(req)); return; }
   for (const [name, value] of Object.entries(corsHeaders)) res.setHeader(name, value);
   const server = createMcpServer();
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
@@ -491,6 +483,16 @@ async function handleOAuthRegister(req, res) {
   writeJson(res, 201, { client_id: clientId, client_id_issued_at: client.createdAt, client_name: client.clientName, redirect_uris: redirectUris, grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" });
 }
 
+function getOrRecoverOAuthClient(clientId, redirectUri) {
+  if (!clientId || !redirectUri || !isValidHttpsOrLocalUrl(redirectUri)) return null;
+  const existing = oauthClients.get(clientId);
+  if (existing) return existing;
+  const recovered = { clientId, clientName: "Recovered MCP OAuth Client", redirectUris: [redirectUri], createdAt: Math.floor(Date.now() / 1000), recovered: true };
+  oauthClients.set(clientId, recovered);
+  log("warn", "oauth client recovered after restart", { client_id_prefix: String(clientId).slice(0, 12) });
+  return recovered;
+}
+
 function validateAuthorizeParams(url) {
   const params = url.searchParams;
   const clientId = params.get("client_id") || "";
@@ -498,7 +500,7 @@ function validateAuthorizeParams(url) {
   const responseType = params.get("response_type") || "";
   const codeChallenge = params.get("code_challenge") || "";
   const codeChallengeMethod = params.get("code_challenge_method") || "plain";
-  const client = oauthClients.get(clientId);
+  const client = getOrRecoverOAuthClient(clientId, redirectUri);
   if (!client) return { error: "invalid_client" };
   if (responseType !== "code") return { error: "unsupported_response_type" };
   if (!client.redirectUris.includes(redirectUri)) return { error: "invalid_redirect_uri" };
