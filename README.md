@@ -14,12 +14,12 @@ This repo is intentionally small: it proves the custom MCP path before moving to
 
 - Streamable HTTP MCP endpoint: `/mcp`
 - Coolify Docker Compose deploy: ready
-- ChatGPT Developer Mode no-auth connector: ready
-- Optional MCP OAuth-compatible flow: ready for testing
-- Telegram chat allowlist: enforced
+- Recommended ChatGPT/Coolify auth mode: `oauth`
+- Local quickstart/debug auth mode: `noauth`
 - Static bearer gate: available for manual clients/proxies
+- Telegram chat allowlist: enforced
 
-OpenAI's Apps SDK quickstart shows a no-auth MCP server for initial ChatGPT Developer Mode testing and explicitly says returning 404 for OAuth discovery routes is acceptable while iterating without authentication. This repo also has `MCP_AUTH_MODE=oauth` for cases where your ChatGPT connector UI expects OAuth.
+OpenAI's Apps SDK quickstart shows a no-auth MCP server for initial Developer Mode iteration and says returning 404 for unused OAuth discovery routes is acceptable while iterating without authentication. This repo now defaults to `MCP_AUTH_MODE=oauth` for real Coolify + ChatGPT connector testing, while still allowing `noauth` locally.
 
 ## Tools exposed to ChatGPT
 
@@ -37,11 +37,11 @@ OpenAI's Apps SDK quickstart shows a no-auth MCP server for initial ChatGPT Deve
 | `GET /health` | Liveness check for Docker/Coolify. |
 | `GET /ready` | Readiness check; returns 200 only when auth and Telegram config are ready. |
 | `POST/GET/DELETE /mcp` | MCP Streamable HTTP endpoint. |
-| `GET /.well-known/oauth-protected-resource` | OAuth protected resource metadata. |
-| `GET /.well-known/oauth-authorization-server` | OAuth authorization server metadata. |
-| `POST /oauth/register` | Dynamic client registration. |
-| `GET/POST /oauth/authorize` | Authorization code login/consent page. |
-| `POST /oauth/token` | Token exchange / refresh. |
+| `GET /.well-known/oauth-protected-resource` | OAuth protected resource metadata, only in `oauth` mode. |
+| `GET /.well-known/oauth-authorization-server` | OAuth authorization server metadata, only in `oauth` mode. |
+| `POST /oauth/register` | Dynamic client registration, only in `oauth` mode. |
+| `GET/POST /oauth/authorize` | Authorization code login/consent page, only in `oauth` mode. |
+| `POST /oauth/token` | Token exchange / refresh, only in `oauth` mode. |
 
 ## Required env vars for real Telegram delivery
 
@@ -54,21 +54,9 @@ ALLOW_ANY_CHAT_ID=false
 
 `ALLOWED_CHAT_IDS` can be empty only if `DEFAULT_CHAT_ID` is set; the server then uses `DEFAULT_CHAT_ID` as the only allowed chat. Do not set `ALLOW_ANY_CHAT_ID=true` for ChatGPT/Coolify.
 
-## Auth mode A: quick ChatGPT Developer Mode test
+## Recommended auth mode: OAuth
 
-Use this first if ChatGPT lets you create the connector without OAuth:
-
-```env
-MCP_AUTH_MODE=noauth
-MCP_AUTH_TOKEN=
-ALLOWED_CHAT_IDS=<your Telegram chat id>
-```
-
-The MCP endpoint itself is reachable, but Telegram delivery is still restricted to allowed chat IDs.
-
-## Auth mode B: OAuth-compatible mode
-
-Use this if the ChatGPT connector wizard requires OAuth, or if you want a real authorization step before ChatGPT can call `/mcp`:
+Use this for Coolify + ChatGPT connector testing:
 
 ```env
 MCP_AUTH_MODE=oauth
@@ -78,7 +66,7 @@ ALLOWED_CHAT_IDS=<your Telegram chat id>
 ALLOW_ANY_CHAT_ID=false
 ```
 
-Then use the same connector URL:
+Then use the connector URL:
 
 ```text
 https://your-domain.example/mcp
@@ -86,7 +74,19 @@ https://your-domain.example/mcp
 
 During OAuth authorization, ChatGPT should open a login page from this MCP server. Enter `OAUTH_LOGIN_PASSWORD`. The server issues an access token bound to the MCP resource URL.
 
-## Auth mode C: static bearer for manual clients/proxies
+## Local/debug auth mode: noauth
+
+Use this only for local quickstart-style debugging:
+
+```env
+MCP_AUTH_MODE=noauth
+MCP_AUTH_TOKEN=
+ALLOWED_CHAT_IDS=<your Telegram chat id>
+```
+
+The MCP endpoint itself is reachable, but Telegram delivery is still restricted to allowed chat IDs.
+
+## Manual/proxy auth mode: static bearer
 
 ```env
 MCP_AUTH_MODE=bearer
@@ -100,6 +100,10 @@ Authorization: Bearer <token>
 ```
 
 This is not the recommended ChatGPT path unless your client/proxy can send the bearer header.
+
+## OAuth caveat
+
+OAuth state is stored in memory. If the container restarts, ChatGPT may need to reconnect. This is acceptable for the PoC; a production service should persist clients/tokens in Redis/Postgres and add stronger login/rate limiting.
 
 ## Local Node run
 
