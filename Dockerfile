@@ -14,4 +14,4 @@ EXPOSE 8787
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD node scripts/health-check.mjs || exit 1
 
-CMD ["node", "server.js"]
+CMD ["node", "app.js"]
