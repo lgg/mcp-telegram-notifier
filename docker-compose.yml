@@ -1,0 +1,15 @@
+services:
+  telegram-notifier-mcp:
+    build: .
+    container_name: telegram-notifier-mcp
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "8787:8787"
+    healthcheck:
+      test: ["CMD", "node", "scripts/health-check.mjs"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
