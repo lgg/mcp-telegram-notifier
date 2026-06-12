@@ -1,29 +1,39 @@
 # Security notes
 
-This is a small PoC, but it still performs a write action: it sends Telegram messages.
+This is a small PoC, but it performs a write action: it sends Telegram messages.
 
-## Defaults
+## Main safety boundary
 
-- Telegram target is restricted by `ALLOWED_CHAT_IDS`.
+The first safety boundary is Telegram chat allowlisting:
+
+- `ALLOWED_CHAT_IDS` restricts where messages can be sent.
+- If `ALLOWED_CHAT_IDS` is empty, `DEFAULT_CHAT_ID` becomes the only allowed chat.
+- `ALLOW_ANY_CHAT_ID=false` should stay false for ChatGPT/Coolify.
+
+## Secret handling
+
 - Secret values are never returned by `get_config_status`.
-- `/health` is public and exposes no secrets.
-- `/ready` exposes only boolean config status, no tokens.
+- `/health` exposes no secrets.
+- `/ready` exposes only boolean/config-status fields, no tokens.
+- Do not commit `.env`.
 
-## MCP auth
+## MCP auth modes
 
-`MCP_AUTH_TOKEN` is optional.
+### `noauth`
 
-If it is set, `/mcp` requires:
+Recommended for the first ChatGPT Developer Mode test.
 
-```http
-Authorization: Bearer <MCP_AUTH_TOKEN>
-```
+The MCP endpoint is reachable, but Telegram delivery remains restricted by `ALLOWED_CHAT_IDS`.
 
-For the first ChatGPT Developer Mode test, you may need to leave it empty if the connector setup does not support sending this bearer token. In that case, keep `ALLOWED_CHAT_IDS` narrow and use a private random domain/path where possible.
+### `bearer`
+
+Simple static-token gate for clients or reverse proxies that can send an authorization header.
+
+This is not a full MCP OAuth 2.1 authorization flow. Do not enable it for ChatGPT unless your connector/proxy can actually send the bearer header.
 
 ## Origin validation
 
-`ALLOWED_ORIGINS` is optional.
+`ALLOWED_ORIGINS` is optional. Empty means all browser origins are allowed while iterating.
 
 Recommended after first test:
 
@@ -31,11 +41,17 @@ Recommended after first test:
 ALLOWED_ORIGINS=https://chatgpt.com,https://chat.openai.com
 ```
 
-During local testing with MCP Inspector, leave it empty or add the inspector origin.
+Server-to-server clients may omit the `Origin` header; those requests are allowed.
+
+## Anti-spam / reliability
+
+- `TELEGRAM_TIMEOUT_MS` limits slow Telegram API calls.
+- `TELEGRAM_MIN_INTERVAL_MS` adds a simple per-process spacing between Telegram sends.
+- `MAX_MESSAGE_LENGTH` is clamped to Telegram-safe limits.
 
 ## What not to do
 
-- Do not commit `.env`.
-- Do not expose arbitrary `chat_id` values.
-- Do not add tools that can read env vars or logs with secrets.
-- Do not use this as a public bot backend without real auth/rate limiting.
+- Do not set `ALLOW_ANY_CHAT_ID=true` for a public endpoint.
+- Do not expose tools that read environment variables or logs with secrets.
+- Do not treat static bearer mode as production OAuth.
+- Do not use this as a public bot backend without real auth and rate limiting.
