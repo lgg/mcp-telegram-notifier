@@ -12,24 +12,36 @@ ChatGPT → remote MCP /mcp → Telegram Bot API → your Telegram chat
 
 - Streamable HTTP MCP endpoint: `/mcp`
 - Coolify Docker Compose deploy: ready
-- Compose has no `ports:` and no `expose:`; Coolify routes the domain through its proxy to the Dockerfile internal `EXPOSE 8787`
 - Recommended ChatGPT/Coolify auth mode: `oauth`
-- Local quickstart/debug auth mode: `noauth`
+- Production personal state storage: Redis-backed OAuth state
+- Refresh-token rotation: enabled
 - Telegram chat allowlist: enforced
+
+## Why Redis is included
+
+`Allow` can work with short-lived in-memory state, but `Allow Always` depends on stable reconnect/refresh behavior. OAuth clients, authorization codes, access tokens, refresh tokens, and login rate-limit counters are now stored through the state layer. In Coolify, `docker-compose.yml` starts Redis with AOF persistence and the app uses:
+
+```env
+STATE_STORE=redis
+REDIS_URL=redis://redis:6379/0
+```
+
+If Redis is unavailable and `STATE_STORE=redis`, the app fails startup instead of silently losing persistent OAuth state.
 
 ## Minimal Coolify variables
 
-For the first deployed test you only need to set:
+For deployed ChatGPT testing, set:
 
 ```env
 TELEGRAM_BOT_TOKEN=...
 DEFAULT_CHAT_ID=...
 OAUTH_LOGIN_PASSWORD=...
+PUBLIC_BASE_URL=https://your-domain.example
 ```
 
 `ALLOWED_CHAT_IDS` is optional. If it is empty, `DEFAULT_CHAT_ID` becomes the only allowed destination.
 
-`PUBLIC_BASE_URL` is optional. The server tries to infer the public URL from Coolify/service URL env variables and reverse-proxy forwarded headers. Set it manually only if OAuth metadata shows the wrong domain.
+`PUBLIC_BASE_URL` should be your exact public HTTPS origin without trailing slash. This keeps OAuth metadata and token resource binding stable behind Coolify/reverse proxy.
 
 ## ChatGPT connector URL
 
@@ -53,7 +65,7 @@ During OAuth authorization, ChatGPT should open a login page from this MCP serve
 |---|---|
 | `GET /` | Plain text service info. |
 | `GET /health` | Liveness check for Docker/Coolify. |
-| `GET /ready` | Readiness check; returns 200 only when auth and Telegram config are ready. |
+| `GET /ready` | Readiness check; returns 200 only when auth, state store, and Telegram config are ready. |
 | `POST/GET/DELETE /mcp` | MCP Streamable HTTP endpoint. |
 | `GET /.well-known/oauth-protected-resource` | OAuth protected resource metadata, only in `oauth` mode. |
 | `GET /.well-known/oauth-authorization-server` | OAuth authorization server metadata, only in `oauth` mode. |
@@ -61,17 +73,24 @@ During OAuth authorization, ChatGPT should open a login page from this MCP serve
 | `GET/POST /oauth/authorize` | Authorization code login page, only in `oauth` mode. |
 | `POST /oauth/token` | Token exchange / refresh, only in `oauth` mode. |
 
+## OAuth behavior
+
+- Authorization-code flow with PKCE support.
+- Dynamic client registration persists in Redis.
+- Access tokens are short-lived.
+- Refresh tokens are rotated on every refresh.
+- Tokens are stored by SHA-256 fingerprinted keys rather than raw token values in Redis keys.
+- `resource` is validated and bound to this MCP server. `OAUTH_REQUIRE_RESOURCE=false` by default for ChatGPT compatibility; set it to `true` only after you confirm ChatGPT sends `resource` on every authorization and token request.
+
 ## Optional hardening
 
 ```env
-ALLOWED_CHAT_IDS=...
+ALLOWED_CHAT_IDS=123456789
 ALLOWED_ORIGINS=https://chatgpt.com,https://chat.openai.com
-PUBLIC_BASE_URL=https://your-domain.example
+OAUTH_REQUIRE_RESOURCE=false
+OAUTH_LOGIN_MAX_ATTEMPTS=10
+OAUTH_LOGIN_WINDOW_SECONDS=300
 ```
-
-## OAuth caveat
-
-OAuth state is stored in memory. If the container restarts, ChatGPT may need to reconnect. This is acceptable for the PoC; a production service should persist clients/tokens in Redis/Postgres and add stronger login/rate limiting.
 
 ## Local Node run
 
