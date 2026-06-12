@@ -1,5 +1,5 @@
 export const APP_NAME = env("APP_NAME", "telegram-notifier-mcp");
-export const APP_VERSION = env("APP_VERSION", "0.4.1");
+export const APP_VERSION = env("APP_VERSION", "0.5.0");
 export const PORT = clamp(numberEnv("PORT", 8787), 1, 65535);
 export const HOST = env("HOST", "0.0.0.0");
 export const MCP_PATH = normalizePath(env("MCP_PATH", "/mcp"));
@@ -30,7 +30,10 @@ export const REDIS_SOCKET_PATH = env("REDIS_SOCKET_PATH", "");
 
 export const ALLOWED_ORIGINS = parseCsv(env("ALLOWED_ORIGINS", ""));
 export const MAX_MESSAGE_LENGTH = clamp(numberEnv("MAX_MESSAGE_LENGTH", 3900), 100, 4096);
-export const TELEGRAM_TIMEOUT_MS = clamp(numberEnv("TELEGRAM_TIMEOUT_MS", 10000), 1000, 30000);
+export const MAX_CAPTION_LENGTH = clamp(numberEnv("MAX_CAPTION_LENGTH", 1024), 100, 1024);
+export const MAX_FILE_BYTES = clamp(numberEnv("MAX_FILE_BYTES", 15 * 1024 * 1024), 1024, 50 * 1024 * 1024);
+export const MAX_BATCH_ITEMS = clamp(numberEnv("MAX_BATCH_ITEMS", 10), 1, 10);
+export const TELEGRAM_TIMEOUT_MS = clamp(numberEnv("TELEGRAM_TIMEOUT_MS", 10000), 1000, 60000);
 export const TELEGRAM_MIN_INTERVAL_MS = clamp(numberEnv("TELEGRAM_MIN_INTERVAL_MS", 750), 0, 60000);
 export const LOG_LEVEL = normalizeLogLevel(env("LOG_LEVEL", "info"));
 
@@ -130,6 +133,15 @@ export function isValidHttpsOrLocalUrl(value) {
   try {
     const url = new URL(value);
     return url.protocol === "https:" || url.hostname === "localhost" || url.hostname === "127.0.0.1";
+  } catch {
+    return false;
+  }
+}
+
+export function isValidHttpUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:";
   } catch {
     return false;
   }
