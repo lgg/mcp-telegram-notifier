@@ -5,7 +5,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { z } from "zod";
 
 const APP_NAME = env("APP_NAME", "telegram-notifier-mcp");
-const APP_VERSION = env("APP_VERSION", "0.3.1");
+const APP_VERSION = env("APP_VERSION", "0.3.2");
 const PORT = clampNumber(numberEnv("PORT", 8787), 1, 65535);
 const HOST = env("HOST", "0.0.0.0");
 const MCP_PATH = normalizePath(env("MCP_PATH", "/mcp"));
@@ -75,16 +75,11 @@ function normalizePublicBaseUrl(value) {
 
 function inferCoolifyPublicBaseUrl() {
   const directNames = ["COOLIFY_FQDN", "COOLIFY_URL", "SERVICE_FQDN", "SERVICE_URL", "APP_FQDN", "APP_URL"];
-
-  for (const name of directNames) {
-    if (process.env[name]) return process.env[name];
-  }
-
+  for (const name of directNames) if (process.env[name]) return process.env[name];
   for (const [name, value] of Object.entries(process.env)) {
     if (!value) continue;
     if (name.startsWith("SERVICE_FQDN_") || name.startsWith("SERVICE_URL_")) return value;
   }
-
   return "";
 }
 
@@ -174,7 +169,9 @@ function isOriginAllowed(req) {
 }
 
 function getSecuritySchemes() {
-  if (MCP_AUTH_MODE === "bearer" || MCP_AUTH_MODE === "oauth") return [{ type: "http", scheme: "bearer" }];
+  if (MCP_AUTH_MODE === "oauth") {
+    return [{ type: "oauth2", scopes: ["telegram.notify"] }];
+  }
   return [{ type: "noauth" }];
 }
 
@@ -195,12 +192,10 @@ function isAuthorized(req) {
   if (MCP_AUTH_MODE === "noauth") return true;
   const token = getBearerToken(req);
   if (!token) return false;
-
   if (MCP_AUTH_MODE === "bearer") {
     if (!MCP_AUTH_TOKEN) return false;
     return safeEqual(token, MCP_AUTH_TOKEN);
   }
-
   if (MCP_AUTH_MODE === "oauth") {
     cleanupOAuthState();
     const record = oauthAccessTokens.get(token);
@@ -209,17 +204,13 @@ function isAuthorized(req) {
     const baseUrl = getExternalBaseUrl(req);
     return [resourceUrl, baseUrl].includes(record.resource);
   }
-
   return false;
 }
 
 function unauthorizedHeaders(req) {
   const headers = getCorsHeaders(req);
-  if (MCP_AUTH_MODE === "oauth") {
-    headers["WWW-Authenticate"] = `Bearer resource_metadata="${getProtectedResourceMetadataUrl(req)}"`;
-  } else {
-    headers["WWW-Authenticate"] = `Bearer realm="${APP_NAME}", error="invalid_token"`;
-  }
+  if (MCP_AUTH_MODE === "oauth") headers["WWW-Authenticate"] = `Bearer resource_metadata="${getProtectedResourceMetadataUrl(req)}"`;
+  else headers["WWW-Authenticate"] = `Bearer realm="${APP_NAME}", error="invalid_token"`;
   return headers;
 }
 
@@ -258,35 +249,24 @@ async function waitForTelegramRateLimit() {
 async function sendTelegramMessage({ chatId, text, parseMode, disableNotification }) {
   if (!TELEGRAM_BOT_TOKEN) throw new Error("TELEGRAM_BOT_TOKEN is not configured.");
   await waitForTelegramRateLimit();
-
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), TELEGRAM_TIMEOUT_MS);
-
   try {
     const payload = { chat_id: chatId, text: truncateTelegramText(text), disable_notification: Boolean(disableNotification) };
     if (parseMode) payload.parse_mode = parseMode;
-
     const response = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(payload),
       signal: controller.signal
     });
-
     const data = await response.json().catch(() => ({}));
     if (!response.ok || data.ok !== true) {
       const description = data.description || `${response.status} ${response.statusText}`;
       throw new Error(`Telegram API error: ${description}`);
     }
-
     lastTelegramSendAt = Date.now();
-    return {
-      ok: true,
-      chat_id: data.result?.chat?.id ?? chatId,
-      message_id: data.result?.message_id,
-      date: data.result?.date,
-      text_preview: payload.text.slice(0, 280)
-    };
+    return { ok: true, chat_id: data.result?.chat?.id ?? chatId, message_id: data.result?.message_id, date: data.result?.date, text_preview: payload.text.slice(0, 280) };
   } catch (error) {
     if (error?.name === "AbortError") throw new Error(`Telegram API timeout after ${TELEGRAM_TIMEOUT_MS}ms.`);
     throw error;
@@ -356,98 +336,68 @@ function toolResponse(message, structuredContent, isError = false) {
 
 function baseToolMeta(invoking, invoked) {
   const securitySchemes = getSecuritySchemes();
-  return {
-    securitySchemes,
-    _meta: { securitySchemes, "openai/toolInvocation/invoking": invoking, "openai/toolInvocation/invoked": invoked }
-  };
+  return { securitySchemes, _meta: { securitySchemes, "openai/toolInvocation/invoking": invoking, "openai/toolInvocation/invoked": invoked } };
 }
 
 function createMcpServer() {
   const server = new McpServer({ name: APP_NAME, version: APP_VERSION });
-
-  server.registerTool(
-    "get_config_status",
-    {
-      title: "Get config status",
-      description: "Read-only diagnostic tool that shows whether Telegram, MCP and OAuth config is present without exposing secret values.",
-      inputSchema: {},
-      outputSchema: {
-        app_name: z.string(),
-        app_version: z.string(),
-        mcp_path: z.string(),
-        auth_mode: z.string(),
-        auth_ready: z.boolean(),
-        oauth_ready: z.boolean(),
-        public_base_url_configured: z.boolean(),
-        public_base_url_auto_detected: z.boolean(),
-        telegram_ready: z.boolean(),
-        telegram_bot_token_configured: z.boolean(),
-        default_chat_id_configured: z.boolean(),
-        allowed_chat_ids_count: z.number(),
-        allow_any_chat_id: z.boolean(),
-        allowed_origins_count: z.number(),
-        max_message_length: z.number(),
-        telegram_timeout_ms: z.number(),
-        telegram_min_interval_ms: z.number()
-      },
-      annotations: { readOnlyHint: true, openWorldHint: false },
-      ...baseToolMeta("Checking config…", "Config checked")
+  server.registerTool("get_config_status", {
+    title: "Get config status",
+    description: "Read-only diagnostic tool that shows whether Telegram, MCP and OAuth config is present without exposing secret values.",
+    inputSchema: {},
+    outputSchema: {
+      app_name: z.string(), app_version: z.string(), mcp_path: z.string(), auth_mode: z.string(), auth_ready: z.boolean(), oauth_ready: z.boolean(),
+      public_base_url_configured: z.boolean(), public_base_url_auto_detected: z.boolean(), telegram_ready: z.boolean(), telegram_bot_token_configured: z.boolean(),
+      default_chat_id_configured: z.boolean(), allowed_chat_ids_count: z.number(), allow_any_chat_id: z.boolean(), allowed_origins_count: z.number(),
+      max_message_length: z.number(), telegram_timeout_ms: z.number(), telegram_min_interval_ms: z.number()
     },
-    async () => toolResponse(`Config status for ${APP_NAME}.`, telegramConfigStatus())
-  );
+    annotations: { readOnlyHint: true, openWorldHint: false },
+    ...baseToolMeta("Checking config…", "Config checked")
+  }, async () => toolResponse(`Config status for ${APP_NAME}.`, telegramConfigStatus()));
 
-  server.registerTool(
-    "send_message",
-    {
-      title: "Send Telegram message",
-      description: "Send a Telegram message to the configured default chat or to an explicitly allowed chat_id.",
-      inputSchema: sendMessageInputSchema,
-      outputSchema: telegramOutputSchema,
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-      ...baseToolMeta("Sending Telegram message…", "Telegram message sent")
-    },
-    async (args) => {
-      const requestId = randomUUID();
-      try {
-        const chatId = sanitizeChatId(args.chat_id);
-        assertChatAllowed(chatId);
-        const result = await sendTelegramMessage({ chatId, text: args.text, parseMode: args.parse_mode, disableNotification: args.disable_notification });
-        log("info", "telegram message sent", { requestId, chat_id: result.chat_id, message_id: result.message_id });
-        return toolResponse(`Telegram message sent. message_id=${result.message_id}`, result);
-      } catch (error) {
-        const failure = { ok: false, error: error.message };
-        log("error", "telegram message failed", { requestId, error: error.message });
-        return toolResponse(`Telegram message was not sent: ${error.message}`, failure, true);
-      }
+  server.registerTool("send_message", {
+    title: "Send Telegram message",
+    description: "Send a Telegram message to the configured default chat or to an explicitly allowed chat_id.",
+    inputSchema: sendMessageInputSchema,
+    outputSchema: telegramOutputSchema,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    ...baseToolMeta("Sending Telegram message…", "Telegram message sent")
+  }, async (args) => {
+    const requestId = randomUUID();
+    try {
+      const chatId = sanitizeChatId(args.chat_id);
+      assertChatAllowed(chatId);
+      const result = await sendTelegramMessage({ chatId, text: args.text, parseMode: args.parse_mode, disableNotification: args.disable_notification });
+      log("info", "telegram message sent", { requestId, chat_id: result.chat_id, message_id: result.message_id });
+      return toolResponse(`Telegram message sent. message_id=${result.message_id}`, result);
+    } catch (error) {
+      const failure = { ok: false, error: error.message };
+      log("error", "telegram message failed", { requestId, error: error.message });
+      return toolResponse(`Telegram message was not sent: ${error.message}`, failure, true);
     }
-  );
+  });
 
-  server.registerTool(
-    "send_result_summary",
-    {
-      title: "Send result summary",
-      description: "Send a short completion/result notification to Telegram, formatted as ok/warning/error/info.",
-      inputSchema: resultSummaryInputSchema,
-      outputSchema: telegramOutputSchema,
-      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
-      ...baseToolMeta("Sending result summary…", "Result summary sent")
-    },
-    async (args) => {
-      const requestId = randomUUID();
-      try {
-        const chatId = sanitizeChatId(args.chat_id);
-        assertChatAllowed(chatId);
-        const result = await sendTelegramMessage({ chatId, text: formatResultSummary(args), disableNotification: args.disable_notification });
-        log("info", "telegram summary sent", { requestId, chat_id: result.chat_id, message_id: result.message_id });
-        return toolResponse(`Telegram result summary sent. message_id=${result.message_id}`, result);
-      } catch (error) {
-        const failure = { ok: false, error: error.message };
-        log("error", "telegram summary failed", { requestId, error: error.message });
-        return toolResponse(`Telegram result summary was not sent: ${error.message}`, failure, true);
-      }
+  server.registerTool("send_result_summary", {
+    title: "Send result summary",
+    description: "Send a short completion/result notification to Telegram, formatted as ok/warning/error/info.",
+    inputSchema: resultSummaryInputSchema,
+    outputSchema: telegramOutputSchema,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    ...baseToolMeta("Sending result summary…", "Result summary sent")
+  }, async (args) => {
+    const requestId = randomUUID();
+    try {
+      const chatId = sanitizeChatId(args.chat_id);
+      assertChatAllowed(chatId);
+      const result = await sendTelegramMessage({ chatId, text: formatResultSummary(args), disableNotification: args.disable_notification });
+      log("info", "telegram summary sent", { requestId, chat_id: result.chat_id, message_id: result.message_id });
+      return toolResponse(`Telegram result summary sent. message_id=${result.message_id}`, result);
+    } catch (error) {
+      const failure = { ok: false, error: error.message };
+      log("error", "telegram summary failed", { requestId, error: error.message });
+      return toolResponse(`Telegram result summary was not sent: ${error.message}`, failure, true);
     }
-  );
-
+  });
   return server;
 }
 
@@ -457,22 +407,14 @@ async function handleMcpRequest(req, res) {
     writeJson(res, 403, { ok: false, error: "Origin is not allowed." }, corsHeaders);
     return;
   }
-
   if (!isAuthorized(req)) {
     writeJson(res, 401, { ok: false, error: "Unauthorized." }, unauthorizedHeaders(req));
     return;
   }
-
   for (const [name, value] of Object.entries(corsHeaders)) res.setHeader(name, value);
-
   const server = createMcpServer();
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-
-  res.on("close", () => {
-    transport.close();
-    server.close();
-  });
-
+  res.on("close", () => { transport.close(); server.close(); });
   try {
     await server.connect(transport);
     await transport.handleRequest(req, res);
@@ -496,20 +438,12 @@ async function readRequestBody(req, limitBytes = 65536) {
 async function readParams(req) {
   const body = await readRequestBody(req);
   const contentType = req.headers["content-type"] || "";
-  if (contentType.includes("application/json")) {
-    return Object.fromEntries(Object.entries(JSON.parse(body || "{}")).map(([key, value]) => [key, String(value)]));
-  }
+  if (contentType.includes("application/json")) return Object.fromEntries(Object.entries(JSON.parse(body || "{}")).map(([key, value]) => [key, String(value)]));
   return Object.fromEntries(new URLSearchParams(body));
 }
 
-function randomToken(bytes = 32) {
-  return randomBytes(bytes).toString("base64url");
-}
-
-function sha256Base64Url(value) {
-  return createHash("sha256").update(value).digest("base64url");
-}
-
+function randomToken(bytes = 32) { return randomBytes(bytes).toString("base64url"); }
+function sha256Base64Url(value) { return createHash("sha256").update(value).digest("base64url"); }
 function verifyPkce({ verifier, challenge, method }) {
   if (!challenge) return true;
   if (!verifier) return false;
@@ -542,43 +476,19 @@ function oauthMetadata(req) {
 
 function protectedResourceMetadata(req) {
   const baseUrl = getExternalBaseUrl(req);
-  return {
-    resource: `${baseUrl}${MCP_PATH}`,
-    authorization_servers: [baseUrl],
-    bearer_methods_supported: ["header"],
-    scopes_supported: ["telegram.notify"],
-    resource_documentation: `${baseUrl}/`
-  };
+  return { resource: `${baseUrl}${MCP_PATH}`, authorization_servers: [baseUrl], bearer_methods_supported: ["header"], scopes_supported: ["telegram.notify"], resource_documentation: `${baseUrl}/` };
 }
 
 async function handleOAuthRegister(req, res) {
-  if (req.method !== "POST") {
-    writeJson(res, 405, { error: "method_not_allowed" });
-    return;
-  }
-
+  if (req.method !== "POST") { writeJson(res, 405, { error: "method_not_allowed" }); return; }
   const raw = await readRequestBody(req);
   const body = raw ? JSON.parse(raw) : {};
   const redirectUris = Array.isArray(body.redirect_uris) ? body.redirect_uris.map(String) : [];
-
-  if (redirectUris.length === 0 || redirectUris.some((uri) => !isValidHttpsOrLocalUrl(uri))) {
-    writeJson(res, 400, { error: "invalid_redirect_uri" });
-    return;
-  }
-
+  if (redirectUris.length === 0 || redirectUris.some((uri) => !isValidHttpsOrLocalUrl(uri))) { writeJson(res, 400, { error: "invalid_redirect_uri" }); return; }
   const clientId = `mcp_${randomToken(18)}`;
   const client = { clientId, clientName: String(body.client_name || "MCP OAuth Client"), redirectUris, createdAt: Math.floor(Date.now() / 1000) };
   oauthClients.set(clientId, client);
-
-  writeJson(res, 201, {
-    client_id: clientId,
-    client_id_issued_at: client.createdAt,
-    client_name: client.clientName,
-    redirect_uris: redirectUris,
-    grant_types: ["authorization_code", "refresh_token"],
-    response_types: ["code"],
-    token_endpoint_auth_method: "none"
-  });
+  writeJson(res, 201, { client_id: clientId, client_id_issued_at: client.createdAt, client_name: client.clientName, redirect_uris: redirectUris, grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" });
 }
 
 function validateAuthorizeParams(url) {
@@ -588,7 +498,6 @@ function validateAuthorizeParams(url) {
   const responseType = params.get("response_type") || "";
   const codeChallenge = params.get("code_challenge") || "";
   const codeChallengeMethod = params.get("code_challenge_method") || "plain";
-
   const client = oauthClients.get(clientId);
   if (!client) return { error: "invalid_client" };
   if (responseType !== "code") return { error: "unsupported_response_type" };
@@ -602,90 +511,28 @@ function escapeHtml(value) {
 }
 
 function oauthLoginHtml(url, error = "") {
-  const hidden = Array.from(url.searchParams.entries())
-    .map(([key, value]) => `<input type="hidden" name="${escapeHtml(key)}" value="${escapeHtml(value)}">`)
-    .join("\n");
-
-  return `<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Connect Telegram Notifier MCP</title>
-  <style>
-    body { font-family: system-ui, sans-serif; margin: 0; min-height: 100vh; display: grid; place-items: center; background: #0b1020; color: #f8fafc; }
-    main { width: min(420px, calc(100vw - 32px)); background: #111827; border: 1px solid #334155; border-radius: 18px; padding: 24px; box-shadow: 0 24px 80px rgba(0,0,0,.35); }
-    label { display: block; margin: 16px 0 8px; color: #cbd5e1; }
-    input { box-sizing: border-box; width: 100%; border: 1px solid #475569; background: #020617; color: #f8fafc; border-radius: 10px; padding: 12px; font-size: 16px; }
-    button { margin-top: 16px; width: 100%; border: 0; border-radius: 10px; padding: 12px; font-weight: 700; background: #38bdf8; color: #082f49; cursor: pointer; }
-    .error { margin-top: 12px; color: #fca5a5; }
-    p { color: #94a3b8; line-height: 1.5; }
-  </style>
-</head>
-<body>
-  <main>
-    <h1>Connect Telegram Notifier MCP</h1>
-    <p>Enter the setup password from your Coolify environment to authorize ChatGPT.</p>
-    <form method="post" action="/oauth/authorize">
-      ${hidden}
-      <label for="password">Setup password</label>
-      <input id="password" name="password" type="password" autofocus required>
-      <button type="submit">Authorize</button>
-      ${error ? `<div class="error">${escapeHtml(error)}</div>` : ""}
-    </form>
-  </main>
-</body>
-</html>`;
+  const hidden = Array.from(url.searchParams.entries()).map(([key, value]) => `<input type="hidden" name="${escapeHtml(key)}" value="${escapeHtml(value)}">`).join("\n");
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Connect Telegram Notifier MCP</title><style>body{font-family:system-ui,sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;background:#0b1020;color:#f8fafc}main{width:min(420px,calc(100vw - 32px));background:#111827;border:1px solid #334155;border-radius:18px;padding:24px;box-shadow:0 24px 80px rgba(0,0,0,.35)}label{display:block;margin:16px 0 8px;color:#cbd5e1}input{box-sizing:border-box;width:100%;border:1px solid #475569;background:#020617;color:#f8fafc;border-radius:10px;padding:12px;font-size:16px}button{margin-top:16px;width:100%;border:0;border-radius:10px;padding:12px;font-weight:700;background:#38bdf8;color:#082f49;cursor:pointer}.error{margin-top:12px;color:#fca5a5}p{color:#94a3b8;line-height:1.5}</style></head><body><main><h1>Connect Telegram Notifier MCP</h1><p>Enter the setup password from your Coolify environment to authorize ChatGPT.</p><form method="post" action="/oauth/authorize">${hidden}<label for="password">Setup password</label><input id="password" name="password" type="password" autofocus required><button type="submit">Authorize</button>${error ? `<div class="error">${escapeHtml(error)}</div>` : ""}</form></main></body></html>`;
 }
 
 async function handleOAuthAuthorize(req, res, url) {
-  if (!OAUTH_LOGIN_PASSWORD) {
-    writeHtml(res, 503, "<h1>OAuth is not ready</h1><p>Set OAUTH_LOGIN_PASSWORD.</p>");
-    return;
-  }
-
+  if (!OAUTH_LOGIN_PASSWORD) { writeHtml(res, 503, "<h1>OAuth is not ready</h1><p>Set OAUTH_LOGIN_PASSWORD.</p>"); return; }
   if (req.method === "GET") {
     const validated = validateAuthorizeParams(url);
-    if (validated.error) {
-      writeJson(res, 400, { error: validated.error });
-      return;
-    }
+    if (validated.error) { writeJson(res, 400, { error: validated.error }); return; }
     writeHtml(res, 200, oauthLoginHtml(url));
     return;
   }
-
-  if (req.method !== "POST") {
-    writeJson(res, 405, { error: "method_not_allowed" });
-    return;
-  }
-
+  if (req.method !== "POST") { writeJson(res, 405, { error: "method_not_allowed" }); return; }
   const params = await readParams(req);
   const postedUrl = new URL(`${getExternalBaseUrl(req)}/oauth/authorize`);
   for (const [key, value] of Object.entries(params)) if (key !== "password") postedUrl.searchParams.set(key, value);
-
   const validated = validateAuthorizeParams(postedUrl);
-  if (validated.error) {
-    writeJson(res, 400, { error: validated.error });
-    return;
-  }
-
-  if (!safeEqual(params.password || "", OAUTH_LOGIN_PASSWORD)) {
-    writeHtml(res, 401, oauthLoginHtml(postedUrl, "Invalid setup password."));
-    return;
-  }
-
+  if (validated.error) { writeJson(res, 400, { error: validated.error }); return; }
+  if (!safeEqual(params.password || "", OAUTH_LOGIN_PASSWORD)) { writeHtml(res, 401, oauthLoginHtml(postedUrl, "Invalid setup password.")); return; }
   const code = randomToken(32);
   const resource = params.resource || getResourceUrl(req);
-  oauthCodes.set(code, {
-    clientId: validated.client.clientId,
-    redirectUri: validated.redirectUri,
-    codeChallenge: validated.codeChallenge,
-    codeChallengeMethod: validated.codeChallengeMethod,
-    resource,
-    scope: params.scope || "telegram.notify",
-    expiresAt: Date.now() + 5 * 60 * 1000
-  });
-
+  oauthCodes.set(code, { clientId: validated.client.clientId, redirectUri: validated.redirectUri, codeChallenge: validated.codeChallenge, codeChallengeMethod: validated.codeChallengeMethod, resource, scope: params.scope || "telegram.notify", expiresAt: Date.now() + 5 * 60 * 1000 });
   const redirect = new URL(validated.redirectUri);
   redirect.searchParams.set("code", code);
   if (params.state) redirect.searchParams.set("state", params.state);
@@ -694,149 +541,64 @@ async function handleOAuthAuthorize(req, res, url) {
 }
 
 async function handleOAuthToken(req, res) {
-  if (req.method !== "POST") {
-    writeJson(res, 405, { error: "method_not_allowed" });
-    return;
-  }
-
+  if (req.method !== "POST") { writeJson(res, 405, { error: "method_not_allowed" }); return; }
   cleanupOAuthState();
   const params = await readParams(req);
-
   if (params.grant_type === "authorization_code") {
     const record = oauthCodes.get(params.code);
-    if (!record || record.clientId !== params.client_id || record.redirectUri !== params.redirect_uri) {
-      writeJson(res, 400, { error: "invalid_grant" });
-      return;
-    }
-
-    if (!verifyPkce({ verifier: params.code_verifier, challenge: record.codeChallenge, method: record.codeChallengeMethod })) {
-      writeJson(res, 400, { error: "invalid_grant" });
-      return;
-    }
-
+    if (!record || record.clientId !== params.client_id || record.redirectUri !== params.redirect_uri) { writeJson(res, 400, { error: "invalid_grant" }); return; }
+    if (!verifyPkce({ verifier: params.code_verifier, challenge: record.codeChallenge, method: record.codeChallengeMethod })) { writeJson(res, 400, { error: "invalid_grant" }); return; }
     oauthCodes.delete(params.code);
     const accessToken = randomToken(32);
     const refreshToken = randomToken(32);
     const now = Date.now();
     oauthAccessTokens.set(accessToken, { clientId: record.clientId, resource: record.resource, scope: record.scope, expiresAt: now + OAUTH_ACCESS_TOKEN_TTL_SECONDS * 1000 });
     oauthRefreshTokens.set(refreshToken, { clientId: record.clientId, resource: record.resource, scope: record.scope, expiresAt: now + OAUTH_REFRESH_TOKEN_TTL_SECONDS * 1000 });
-
-    writeJson(res, 200, {
-      access_token: accessToken,
-      token_type: "Bearer",
-      expires_in: OAUTH_ACCESS_TOKEN_TTL_SECONDS,
-      refresh_token: refreshToken,
-      scope: record.scope
-    }, { "cache-control": "no-store", pragma: "no-cache" });
+    writeJson(res, 200, { access_token: accessToken, token_type: "Bearer", expires_in: OAUTH_ACCESS_TOKEN_TTL_SECONDS, refresh_token: refreshToken, scope: record.scope }, { "cache-control": "no-store", pragma: "no-cache" });
     return;
   }
-
   if (params.grant_type === "refresh_token") {
     const record = oauthRefreshTokens.get(params.refresh_token);
-    if (!record || record.clientId !== params.client_id) {
-      writeJson(res, 400, { error: "invalid_grant" });
-      return;
-    }
-
+    if (!record || record.clientId !== params.client_id) { writeJson(res, 400, { error: "invalid_grant" }); return; }
     const accessToken = randomToken(32);
     oauthAccessTokens.set(accessToken, { clientId: record.clientId, resource: record.resource, scope: record.scope, expiresAt: Date.now() + OAUTH_ACCESS_TOKEN_TTL_SECONDS * 1000 });
     writeJson(res, 200, { access_token: accessToken, token_type: "Bearer", expires_in: OAUTH_ACCESS_TOKEN_TTL_SECONDS, scope: record.scope }, { "cache-control": "no-store", pragma: "no-cache" });
     return;
   }
-
   writeJson(res, 400, { error: "unsupported_grant_type" });
 }
 
-function isProtectedResourceMetadataPath(pathname) {
-  return pathname === "/.well-known/oauth-protected-resource" || pathname === `/.well-known/oauth-protected-resource${MCP_PATH}`;
-}
-
-function oauthDisabledNotFound(res) {
-  writeJson(res, 404, { ok: false, error: "Not found" });
-}
+function isProtectedResourceMetadataPath(pathname) { return pathname === "/.well-known/oauth-protected-resource" || pathname === `/.well-known/oauth-protected-resource${MCP_PATH}`; }
+function oauthDisabledNotFound(res) { writeJson(res, 404, { ok: false, error: "Not found" }); }
 
 const httpServer = createServer(async (req, res) => {
   try {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
     const corsHeaders = getCorsHeaders(req);
-
     if (req.method === "OPTIONS" && (url.pathname === MCP_PATH || url.pathname.startsWith("/oauth/"))) {
-      if (!isOriginAllowed(req)) {
-        writeJson(res, 403, { ok: false, error: "Origin is not allowed." }, corsHeaders);
-        return;
-      }
-      res.writeHead(204, corsHeaders);
-      res.end();
-      return;
+      if (!isOriginAllowed(req)) { writeJson(res, 403, { ok: false, error: "Origin is not allowed." }, corsHeaders); return; }
+      res.writeHead(204, corsHeaders); res.end(); return;
     }
-
-    if (req.method === "GET" && url.pathname === "/") {
-      writeText(res, 200, `${APP_NAME} is running. MCP endpoint: ${MCP_PATH}\n`);
-      return;
-    }
-
-    if (req.method === "GET" && url.pathname === "/health") {
-      writeJson(res, 200, { ok: true, service: APP_NAME, version: APP_VERSION, time: new Date().toISOString() });
-      return;
-    }
-
+    if (req.method === "GET" && url.pathname === "/") { writeText(res, 200, `${APP_NAME} is running. MCP endpoint: ${MCP_PATH}\n`); return; }
+    if (req.method === "GET" && url.pathname === "/health") { writeJson(res, 200, { ok: true, service: APP_NAME, version: APP_VERSION, time: new Date().toISOString() }); return; }
     if (req.method === "GET" && url.pathname === "/ready") {
       const status = telegramConfigStatus();
       const ready = status.auth_ready && status.telegram_ready;
       writeJson(res, ready ? 200 : 503, { ok: ready, ...status });
       return;
     }
-
     if (req.method === "GET" && isProtectedResourceMetadataPath(url.pathname)) {
-      if (MCP_AUTH_MODE !== "oauth") {
-        oauthDisabledNotFound(res);
-        return;
-      }
-      writeJson(res, 200, protectedResourceMetadata(req));
-      return;
+      if (MCP_AUTH_MODE !== "oauth") { oauthDisabledNotFound(res); return; }
+      writeJson(res, 200, protectedResourceMetadata(req)); return;
     }
-
     if (req.method === "GET" && (url.pathname === "/.well-known/oauth-authorization-server" || url.pathname === "/.well-known/openid-configuration")) {
-      if (MCP_AUTH_MODE !== "oauth") {
-        oauthDisabledNotFound(res);
-        return;
-      }
-      writeJson(res, 200, oauthMetadata(req));
-      return;
+      if (MCP_AUTH_MODE !== "oauth") { oauthDisabledNotFound(res); return; }
+      writeJson(res, 200, oauthMetadata(req)); return;
     }
-
-    if (url.pathname === "/oauth/register") {
-      if (MCP_AUTH_MODE !== "oauth") {
-        oauthDisabledNotFound(res);
-        return;
-      }
-      await handleOAuthRegister(req, res);
-      return;
-    }
-
-    if (url.pathname === "/oauth/authorize") {
-      if (MCP_AUTH_MODE !== "oauth") {
-        oauthDisabledNotFound(res);
-        return;
-      }
-      await handleOAuthAuthorize(req, res, url);
-      return;
-    }
-
-    if (url.pathname === "/oauth/token") {
-      if (MCP_AUTH_MODE !== "oauth") {
-        oauthDisabledNotFound(res);
-        return;
-      }
-      await handleOAuthToken(req, res);
-      return;
-    }
-
-    if (url.pathname === MCP_PATH && req.method && mcpMethods.has(req.method)) {
-      await handleMcpRequest(req, res);
-      return;
-    }
-
+    if (url.pathname === "/oauth/register") { if (MCP_AUTH_MODE !== "oauth") { oauthDisabledNotFound(res); return; } await handleOAuthRegister(req, res); return; }
+    if (url.pathname === "/oauth/authorize") { if (MCP_AUTH_MODE !== "oauth") { oauthDisabledNotFound(res); return; } await handleOAuthAuthorize(req, res, url); return; }
+    if (url.pathname === "/oauth/token") { if (MCP_AUTH_MODE !== "oauth") { oauthDisabledNotFound(res); return; } await handleOAuthToken(req, res); return; }
+    if (url.pathname === MCP_PATH && req.method && mcpMethods.has(req.method)) { await handleMcpRequest(req, res); return; }
     writeJson(res, 404, { ok: false, error: "Not found" });
   } catch (error) {
     log("error", "http request failed", { error: error.message });
@@ -845,23 +607,8 @@ const httpServer = createServer(async (req, res) => {
 });
 
 httpServer.listen(PORT, HOST, () => {
-  log("info", "server started", {
-    service: APP_NAME,
-    version: APP_VERSION,
-    url: `http://${HOST}:${PORT}${MCP_PATH}`,
-    auth_mode: MCP_AUTH_MODE,
-    public_base_url_configured: Boolean(PUBLIC_BASE_URL),
-    oauth_ready: MCP_AUTH_MODE !== "oauth" || Boolean(OAUTH_LOGIN_PASSWORD),
-    telegram_configured: Boolean(TELEGRAM_BOT_TOKEN && DEFAULT_CHAT_ID)
-  });
+  log("info", "server started", { service: APP_NAME, version: APP_VERSION, url: `http://${HOST}:${PORT}${MCP_PATH}`, auth_mode: MCP_AUTH_MODE, public_base_url_configured: Boolean(PUBLIC_BASE_URL), oauth_ready: MCP_AUTH_MODE !== "oauth" || Boolean(OAUTH_LOGIN_PASSWORD), telegram_configured: Boolean(TELEGRAM_BOT_TOKEN && DEFAULT_CHAT_ID) });
 });
 
-process.on("SIGTERM", () => {
-  log("info", "SIGTERM received, shutting down");
-  httpServer.close(() => process.exit(0));
-});
-
-process.on("SIGINT", () => {
-  log("info", "SIGINT received, shutting down");
-  httpServer.close(() => process.exit(0));
-});
+process.on("SIGTERM", () => { log("info", "SIGTERM received, shutting down"); httpServer.close(() => process.exit(0)); });
+process.on("SIGINT", () => { log("info", "SIGINT received, shutting down"); httpServer.close(() => process.exit(0)); });
