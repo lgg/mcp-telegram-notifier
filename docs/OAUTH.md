@@ -1,24 +1,24 @@
 # OAuth mode
 
-OAuth mode is optional. OpenAI's Apps SDK quickstart supports iterating without authentication, but this project also includes an OAuth-compatible mode for connector setups that require OAuth.
+OAuth mode is enabled by default in `docker-compose.yml` for Coolify + ChatGPT connector testing.
 
-## Enable OAuth mode
+## Minimal Coolify variables
 
 Set these variables in Coolify:
 
 ```env
-MCP_AUTH_MODE=oauth
-PUBLIC_BASE_URL=https://your-domain.example
-OAUTH_LOGIN_PASSWORD=<long random password>
-ALLOWED_CHAT_IDS=<your Telegram chat id>
-ALLOW_ANY_CHAT_ID=false
+TELEGRAM_BOT_TOKEN=...
+DEFAULT_CHAT_ID=...
+OAUTH_LOGIN_PASSWORD=...
 ```
 
-`PUBLIC_BASE_URL` must be the public HTTPS origin without a trailing slash. Example:
+`PUBLIC_BASE_URL` is optional. The server resolves the public origin in this order:
 
-```env
-PUBLIC_BASE_URL=https://telegram-mcp.example.com
-```
+1. `PUBLIC_BASE_URL`, if you set it manually.
+2. Coolify/service URL environment variables, if available.
+3. Reverse-proxy forwarded headers, especially `X-Forwarded-Host` and `X-Forwarded-Proto`.
+
+Set `PUBLIC_BASE_URL` manually only if OAuth metadata shows the wrong domain.
 
 The ChatGPT connector URL stays:
 
