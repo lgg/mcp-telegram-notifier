@@ -1,0 +1,188 @@
+import { createHash } from "node:crypto";
+import { createClient } from "redis";
+import {
+  APP_NAME,
+  REDIS_SOCKET_PATH,
+  REDIS_URL,
+  STATE_PREFIX,
+  STATE_STORE,
+  OAUTH_ACCESS_TOKEN_TTL_SECONDS,
+  OAUTH_REFRESH_TOKEN_TTL_SECONDS,
+  OAUTH_CODE_TTL_SECONDS,
+  OAUTH_CLIENT_TTL_SECONDS,
+  log
+} from "./config.js";
+
+const memoryStore = new Map();
+let redisClient = null;
+let storeKind = "memory";
+let ready = false;
+
+export function stateStoreKind() {
+  return storeKind;
+}
+
+export function isStateStoreReady() {
+  if (storeKind !== "redis") return ready;
+  return Boolean(redisClient?.isReady);
+}
+
+export async function initStateStore() {
+  const useRedis = STATE_STORE === "redis" || (STATE_STORE === "auto" && (REDIS_URL || REDIS_SOCKET_PATH));
+  if (useRedis) {
+    try {
+      redisClient = REDIS_SOCKET_PATH ? createClient({ socket: { path: REDIS_SOCKET_PATH } }) : createClient({ url: REDIS_URL });
+      redisClient.on("ready", () => { ready = true; });
+      redisClient.on("end", () => { ready = false; });
+      redisClient.on("reconnecting", () => { ready = false; });
+      redisClient.on("error", (error) => log("error", "redis client error", { error: error.message }));
+      await redisClient.connect();
+      storeKind = "redis";
+      ready = true;
+      log("info", "state store ready", { state_store: storeKind });
+      return;
+    } catch (error) {
+      redisClient = null;
+      ready = false;
+      if (STATE_STORE === "redis") throw error;
+      log("warn", "redis unavailable, falling back to memory state store", { error: error.message });
+    }
+  }
+  storeKind = "memory";
+  ready = true;
+  log("info", "state store ready", { state_store: storeKind });
+}
+
+export async function closeStateStore() {
+  if (redisClient?.isOpen) await redisClient.quit().catch(() => {});
+}
+
+function key(...parts) {
+  return `${STATE_PREFIX}${parts.join(":")}`;
+}
+
+function fingerprint(value) {
+  return createHash("sha256").update(String(value)).digest("hex");
+}
+
+function secretKey(kind, token) {
+  return key("oauth", kind, fingerprint(token));
+}
+
+async function setJson(storeKey, value, ttlSeconds = 0) {
+  if (storeKind === "redis") {
+    const payload = JSON.stringify(value);
+    if (ttlSeconds > 0) await redisClient.set(storeKey, payload, { EX: ttlSeconds });
+    else await redisClient.set(storeKey, payload);
+    return;
+  }
+  memoryStore.set(storeKey, { value, expiresAt: ttlSeconds > 0 ? Date.now() + ttlSeconds * 1000 : 0 });
+}
+
+async function getJson(storeKey) {
+  if (storeKind === "redis") {
+    const payload = await redisClient.get(storeKey);
+    return payload ? JSON.parse(String(payload)) : null;
+  }
+  const record = memoryStore.get(storeKey);
+  if (!record) return null;
+  if (record.expiresAt && record.expiresAt <= Date.now()) {
+    memoryStore.delete(storeKey);
+    return null;
+  }
+  return record.value;
+}
+
+async function getDelJson(storeKey) {
+  if (storeKind === "redis") {
+    const payload = await redisClient.sendCommand(["GETDEL", storeKey]);
+    return payload ? JSON.parse(String(payload)) : null;
+  }
+  const record = memoryStore.get(storeKey);
+  memoryStore.delete(storeKey);
+  if (!record) return null;
+  return record.expiresAt && record.expiresAt <= Date.now() ? null : record.value;
+}
+
+export async function deleteStateKey(storeKey) {
+  if (storeKind === "redis") {
+    await redisClient.del(storeKey);
+    return;
+  }
+  memoryStore.delete(storeKey);
+}
+
+export async function incrementWithTtl(storeKey, ttlSeconds) {
+  if (storeKind === "redis") {
+    const count = await redisClient.incr(storeKey);
+    if (count === 1) await redisClient.expire(storeKey, ttlSeconds);
+    return count;
+  }
+  const now = Date.now();
+  const current = memoryStore.get(storeKey);
+  let count = 0;
+  if (current && (!current.expiresAt || current.expiresAt > now)) count = Number(current.value) || 0;
+  count += 1;
+  memoryStore.set(storeKey, { value: count, expiresAt: now + ttlSeconds * 1000 });
+  return count;
+}
+
+export function cleanupMemoryState() {
+  if (storeKind !== "memory") return;
+  const now = Date.now();
+  for (const [storeKey, record] of memoryStore.entries()) {
+    if (record.expiresAt && record.expiresAt <= now) memoryStore.delete(storeKey);
+  }
+}
+
+export function stateKey(...parts) {
+  return key(...parts);
+}
+
+export function tokenFingerprint(token) {
+  return fingerprint(token);
+}
+
+export async function storeOAuthClient(client) {
+  await setJson(key("oauth", "client", client.clientId), client, OAUTH_CLIENT_TTL_SECONDS);
+}
+
+export async function getOAuthClient(clientId) {
+  if (!clientId) return null;
+  return getJson(key("oauth", "client", clientId));
+}
+
+export async function storeOAuthCode(code, record) {
+  await setJson(secretKey("code", code), record, OAUTH_CODE_TTL_SECONDS);
+}
+
+export async function consumeOAuthCode(code) {
+  if (!code) return null;
+  return getDelJson(secretKey("code", code));
+}
+
+export async function storeAccessToken(token, record) {
+  await setJson(secretKey("access", token), record, OAUTH_ACCESS_TOKEN_TTL_SECONDS);
+}
+
+export async function getAccessToken(token) {
+  return getJson(secretKey("access", token));
+}
+
+export async function storeRefreshToken(token, record) {
+  await setJson(secretKey("refresh", token), record, OAUTH_REFRESH_TOKEN_TTL_SECONDS);
+}
+
+export async function consumeRefreshToken(token) {
+  if (!token) return null;
+  return getDelJson(secretKey("refresh", token));
+}
+
+export function stateStoreStatus() {
+  return {
+    state_store: storeKind,
+    state_store_ready: isStateStoreReady(),
+    redis_configured: Boolean(REDIS_URL || REDIS_SOCKET_PATH),
+    state_prefix_configured: Boolean(STATE_PREFIX || APP_NAME)
+  };
+}
