@@ -1,14 +1,15 @@
 {
   "name": "telegram-notifier-mcp",
-  "version": "0.2.0",
-  "description": "Remote MCP server PoC for sending Telegram notifications from ChatGPT.",
+  "version": "0.3.0",
+  "description": "Remote MCP server for sending Telegram notifications from ChatGPT with noauth, bearer, and optional OAuth modes.",
   "type": "module",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "dev": "NODE_ENV=development node --watch server.js",
-    "check": "node --check server.js && node --check scripts/health-check.mjs && node --check scripts/send-telegram-test.mjs && node --check scripts/smoke-test.mjs",
+    "check": "node --check server.js && node --check scripts/health-check.mjs && node --check scripts/send-telegram-test.mjs && node --check scripts/smoke-test.mjs && node --check scripts/oauth-smoke-test.mjs",
     "smoke:server": "node scripts/smoke-test.mjs",
+    "smoke:oauth": "node scripts/oauth-smoke-test.mjs",
     "health": "node scripts/health-check.mjs",
     "telegram:test": "node scripts/send-telegram-test.mjs"
   },
@@ -17,6 +18,7 @@
     "model-context-protocol",
     "chatgpt",
     "telegram",
+    "oauth",
     "coolify",
     "docker"
   ],
