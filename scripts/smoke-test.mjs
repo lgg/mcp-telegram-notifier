@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 
 const port = String(process.env.SMOKE_PORT || "18787");
 const baseUrl = `http://127.0.0.1:${port}`;
-const child = spawn(process.execPath, ["server.js"], {
+const child = spawn(process.execPath, ["app.js"], {
   env: {
     ...process.env,
     PORT: port,
