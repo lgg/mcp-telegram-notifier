@@ -4,28 +4,26 @@ services:
     container_name: telegram-notifier-mcp
     restart: unless-stopped
     environment:
-      PORT: ${PORT:-8787}
-      HOST: ${HOST:-0.0.0.0}
-      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
-      MCP_PATH: ${MCP_PATH:-/mcp}
-      APP_NAME: ${APP_NAME:-telegram-notifier-mcp}
-      APP_VERSION: ${APP_VERSION:-0.3.0}
-      LOG_LEVEL: ${LOG_LEVEL:-info}
-      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
-      DEFAULT_CHAT_ID: ${DEFAULT_CHAT_ID:-}
-      ALLOWED_CHAT_IDS: ${ALLOWED_CHAT_IDS:-}
-      ALLOW_ANY_CHAT_ID: ${ALLOW_ANY_CHAT_ID:-false}
-      MCP_AUTH_MODE: ${MCP_AUTH_MODE:-oauth}
-      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-}
-      OAUTH_LOGIN_PASSWORD: ${OAUTH_LOGIN_PASSWORD:-}
-      OAUTH_ACCESS_TOKEN_TTL_SECONDS: ${OAUTH_ACCESS_TOKEN_TTL_SECONDS:-3600}
-      OAUTH_REFRESH_TOKEN_TTL_SECONDS: ${OAUTH_REFRESH_TOKEN_TTL_SECONDS:-2592000}
-      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
-      MAX_MESSAGE_LENGTH: ${MAX_MESSAGE_LENGTH:-3900}
-      TELEGRAM_TIMEOUT_MS: ${TELEGRAM_TIMEOUT_MS:-10000}
-      TELEGRAM_MIN_INTERVAL_MS: ${TELEGRAM_MIN_INTERVAL_MS:-750}
-    expose:
-      - "8787"
+      - TELEGRAM_BOT_TOKEN
+      - DEFAULT_CHAT_ID
+      - OAUTH_LOGIN_PASSWORD
+      - ALLOWED_CHAT_IDS
+      - PUBLIC_BASE_URL
+      - ALLOWED_ORIGINS
+      - MCP_AUTH_TOKEN
+      - PORT=8787
+      - HOST=0.0.0.0
+      - MCP_PATH=/mcp
+      - APP_NAME=telegram-notifier-mcp
+      - APP_VERSION=0.3.1
+      - LOG_LEVEL=info
+      - MCP_AUTH_MODE=oauth
+      - ALLOW_ANY_CHAT_ID=false
+      - OAUTH_ACCESS_TOKEN_TTL_SECONDS=3600
+      - OAUTH_REFRESH_TOKEN_TTL_SECONDS=2592000
+      - MAX_MESSAGE_LENGTH=3900
+      - TELEGRAM_TIMEOUT_MS=10000
+      - TELEGRAM_MIN_INTERVAL_MS=750
     healthcheck:
       test: ["CMD", "node", "scripts/health-check.mjs"]
       interval: 30s
