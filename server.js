@@ -855,6 +855,10 @@ function isProtectedResourceMetadataPath(pathname) {
   return pathname === "/.well-known/oauth-protected-resource" || pathname === `/.well-known/oauth-protected-resource${MCP_PATH}`;
 }
 
+function oauthDisabledNotFound(res) {
+  writeJson(res, 404, { ok: false, error: "Not found" });
+}
+
 const httpServer = createServer(async (req, res) => {
   try {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
@@ -893,26 +897,46 @@ const httpServer = createServer(async (req, res) => {
     }
 
     if (req.method === "GET" && isProtectedResourceMetadataPath(url.pathname)) {
+      if (MCP_AUTH_MODE !== "oauth") {
+        oauthDisabledNotFound(res);
+        return;
+      }
       writeJson(res, 200, protectedResourceMetadata(req));
       return;
     }
 
     if (req.method === "GET" && (url.pathname === "/.well-known/oauth-authorization-server" || url.pathname === "/.well-known/openid-configuration")) {
+      if (MCP_AUTH_MODE !== "oauth") {
+        oauthDisabledNotFound(res);
+        return;
+      }
       writeJson(res, 200, oauthMetadata(req));
       return;
     }
 
     if (url.pathname === "/oauth/register") {
+      if (MCP_AUTH_MODE !== "oauth") {
+        oauthDisabledNotFound(res);
+        return;
+      }
       await handleOAuthRegister(req, res);
       return;
     }
 
     if (url.pathname === "/oauth/authorize") {
+      if (MCP_AUTH_MODE !== "oauth") {
+        oauthDisabledNotFound(res);
+        return;
+      }
       await handleOAuthAuthorize(req, res, url);
       return;
     }
 
     if (url.pathname === "/oauth/token") {
+      if (MCP_AUTH_MODE !== "oauth") {
+        oauthDisabledNotFound(res);
+        return;
+      }
       await handleOAuthToken(req, res);
       return;
     }
