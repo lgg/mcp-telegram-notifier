@@ -13,6 +13,7 @@ import {
   MAX_CAPTION_LENGTH,
   MAX_FILE_BYTES,
   MAX_MESSAGE_LENGTH,
+  MAX_PHOTO_BYTES,
   MCP_AUTH_MODE,
   MCP_PATH,
   OAUTH_ACCESS_TOKEN_TTL_SECONDS,
@@ -48,22 +49,22 @@ const fileInputSchema = z.object({
   data_base64: z.string().optional().describe("Base64 file content. May include a data:...;base64, prefix."),
   filename: z.string().max(180).optional().describe("Filename used for base64 uploads."),
   mime_type: z.string().max(120).optional().describe("MIME type used for base64 uploads, e.g. image/png or application/pdf."),
-  caption: z.string().max(4096).optional().describe("Optional per-file caption. Overrides common caption."),
+  caption: z.string().max(MAX_CAPTION_LENGTH).optional().describe("Optional per-file caption. Overrides common caption."),
   parse_mode: parseModeSchema
 }).refine((value) => Boolean(value.url || value.data_base64), { message: "Each file/photo must include url or data_base64." });
 
 const sendMessageInputSchema = {
-  text: z.string().min(1).max(12000).describe("Custom Telegram message text. Supports plain text, MarkdownV2, Markdown, or HTML depending on parse_mode."),
+  text: z.string().min(1).max(12000).describe("Custom Telegram message text. Plain text longer than MAX_MESSAGE_LENGTH may be truncated; formatted text must fit Telegram limits."),
   chat_id: z.string().optional(),
   parse_mode: parseModeSchema,
   disable_notification: z.boolean().optional(),
   disable_web_page_preview: z.boolean().optional()
 };
 const resultSummaryInputSchema = { title: z.string().min(1).max(200), summary: z.string().min(1).max(12000), status: z.enum(["ok", "warning", "error", "info"]).default("info"), details: z.string().max(8000).optional(), chat_id: z.string().optional(), disable_notification: z.boolean().optional() };
-const sendDocumentInputSchema = { file: fileInputSchema, caption: z.string().max(4096).optional(), chat_id: z.string().optional(), parse_mode: parseModeSchema, disable_notification: z.boolean().optional() };
-const sendDocumentsInputSchema = { files: z.array(fileInputSchema).min(1).max(MAX_BATCH_ITEMS), caption: z.string().max(4096).optional(), chat_id: z.string().optional(), parse_mode: parseModeSchema, disable_notification: z.boolean().optional(), continue_on_error: z.boolean().optional().describe("When true, keep sending remaining items and return per-item failures instead of stopping at first error.") };
-const sendPhotoInputSchema = { photo: fileInputSchema, caption: z.string().max(4096).optional(), chat_id: z.string().optional(), parse_mode: parseModeSchema, disable_notification: z.boolean().optional() };
-const sendPhotosInputSchema = { photos: z.array(fileInputSchema).min(1).max(MAX_BATCH_ITEMS), caption: z.string().max(4096).optional(), chat_id: z.string().optional(), parse_mode: parseModeSchema, disable_notification: z.boolean().optional(), continue_on_error: z.boolean().optional().describe("When true, keep sending remaining items and return per-item failures instead of stopping at first error.") };
+const sendDocumentInputSchema = { file: fileInputSchema, caption: z.string().max(MAX_CAPTION_LENGTH).optional(), chat_id: z.string().optional(), parse_mode: parseModeSchema, disable_notification: z.boolean().optional() };
+const sendDocumentsInputSchema = { files: z.array(fileInputSchema).min(1).max(MAX_BATCH_ITEMS), caption: z.string().max(MAX_CAPTION_LENGTH).optional(), chat_id: z.string().optional(), parse_mode: parseModeSchema, disable_notification: z.boolean().optional(), continue_on_error: z.boolean().optional().describe("When true, keep sending remaining items and return per-item failures instead of stopping at first error.") };
+const sendPhotoInputSchema = { photo: fileInputSchema, caption: z.string().max(MAX_CAPTION_LENGTH).optional(), chat_id: z.string().optional(), parse_mode: parseModeSchema, disable_notification: z.boolean().optional() };
+const sendPhotosInputSchema = { photos: z.array(fileInputSchema).min(1).max(MAX_BATCH_ITEMS), caption: z.string().max(MAX_CAPTION_LENGTH).optional(), chat_id: z.string().optional(), parse_mode: parseModeSchema, disable_notification: z.boolean().optional(), continue_on_error: z.boolean().optional().describe("When true, keep sending remaining items and return per-item failures instead of stopping at first error.") };
 
 const telegramOutputSchema = { ok: z.boolean(), chat_id: z.union([z.string(), z.number()]).optional(), message_id: z.number().optional(), date: z.number().optional(), text_preview: z.string().optional(), caption_preview: z.string().optional(), file_name: z.string().optional(), error: z.string().optional() };
 const batchMessageSchema = z.object({ ok: z.boolean(), chat_id: z.union([z.string(), z.number()]).optional(), message_id: z.number().optional(), date: z.number().optional(), caption_preview: z.string().optional(), file_name: z.string().optional(), item_index: z.number().optional(), error: z.string().optional() });
@@ -89,6 +90,7 @@ export function configStatus() {
     max_message_length: MAX_MESSAGE_LENGTH,
     max_caption_length: MAX_CAPTION_LENGTH,
     max_file_bytes: MAX_FILE_BYTES,
+    max_photo_bytes: MAX_PHOTO_BYTES,
     max_batch_items: MAX_BATCH_ITEMS,
     telegram_timeout_ms: TELEGRAM_TIMEOUT_MS,
     telegram_min_interval_ms: TELEGRAM_MIN_INTERVAL_MS,
@@ -112,7 +114,7 @@ function createMcpServer() {
     title: "Get config status",
     description: "Read diagnostic config status without exposing secrets.",
     inputSchema: {},
-    outputSchema: { app_name: z.string(), app_version: z.string(), mcp_path: z.string(), auth_mode: z.string(), oauth_access_token_ttl_seconds: z.number(), oauth_refresh_token_ttl_seconds: z.number(), oauth_require_resource: z.boolean(), oauth_allow_client_recovery: z.boolean(), auth_ready: z.boolean(), telegram_ready: z.boolean(), telegram_bot_token_configured: z.boolean(), default_chat_id_configured: z.boolean(), allowed_chat_ids_count: z.number(), allow_any_chat_id: z.boolean(), allowed_origins_count: z.number(), max_message_length: z.number(), max_caption_length: z.number(), max_file_bytes: z.number(), max_batch_items: z.number(), telegram_timeout_ms: z.number(), telegram_min_interval_ms: z.number(), state_store: z.string(), state_store_ready: z.boolean(), redis_configured: z.boolean(), state_prefix_configured: z.boolean() },
+    outputSchema: { app_name: z.string(), app_version: z.string(), mcp_path: z.string(), auth_mode: z.string(), oauth_access_token_ttl_seconds: z.number(), oauth_refresh_token_ttl_seconds: z.number(), oauth_require_resource: z.boolean(), oauth_allow_client_recovery: z.boolean(), auth_ready: z.boolean(), telegram_ready: z.boolean(), telegram_bot_token_configured: z.boolean(), default_chat_id_configured: z.boolean(), allowed_chat_ids_count: z.number(), allow_any_chat_id: z.boolean(), allowed_origins_count: z.number(), max_message_length: z.number(), max_caption_length: z.number(), max_file_bytes: z.number(), max_photo_bytes: z.number(), max_batch_items: z.number(), telegram_timeout_ms: z.number(), telegram_min_interval_ms: z.number(), state_store: z.string(), state_store_ready: z.boolean(), redis_configured: z.boolean(), state_prefix_configured: z.boolean() },
     annotations: { readOnlyHint: true, openWorldHint: false },
     ...toolMeta("Checking config…", "Config checked")
   }, async () => toolResponse(`Config status for ${APP_NAME}.`, configStatus()));
@@ -137,7 +139,7 @@ function createMcpServer() {
 
   server.registerTool("send_document", {
     title: "Send Telegram document",
-    description: "Send one file/document to Telegram from a public URL or base64 content. Supports caption with MarkdownV2/Markdown/HTML.",
+    description: `Send one file/document to Telegram from a public URL or base64 content. Base64 document limit: ${MAX_FILE_BYTES} bytes.`,
     inputSchema: sendDocumentInputSchema,
     outputSchema: telegramOutputSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
@@ -155,7 +157,7 @@ function createMcpServer() {
 
   server.registerTool("send_photo", {
     title: "Send Telegram photo",
-    description: "Send one image/photo to Telegram from a public URL or base64 content. Supports caption with MarkdownV2/Markdown/HTML.",
+    description: `Send one image/photo to Telegram from a public URL or base64 content. Base64 photo limit: ${MAX_PHOTO_BYTES} bytes.`,
     inputSchema: sendPhotoInputSchema,
     outputSchema: telegramOutputSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
