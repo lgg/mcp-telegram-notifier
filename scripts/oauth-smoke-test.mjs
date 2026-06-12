@@ -19,6 +19,7 @@ const child = spawn(process.execPath, ["server.js"], {
     TELEGRAM_BOT_TOKEN: "",
     DEFAULT_CHAT_ID: "",
     ALLOWED_CHAT_IDS: "",
+    STATE_STORE: "memory",
     LOG_LEVEL: "error"
   },
   stdio: ["ignore", "pipe", "pipe"]
@@ -136,8 +137,38 @@ try {
     })
   }).then((r) => r.json());
 
-  if (!tokenResponse.access_token || tokenResponse.token_type !== "Bearer") {
+  if (!tokenResponse.access_token || tokenResponse.token_type !== "Bearer" || !tokenResponse.refresh_token) {
     throw new Error(`Token exchange failed: ${JSON.stringify(tokenResponse)}`);
+  }
+
+  const refreshResponse = await fetch(`${baseUrl}/oauth/token`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "refresh_token",
+      client_id: registration.client_id,
+      refresh_token: tokenResponse.refresh_token,
+      resource: `${baseUrl}/mcp`
+    })
+  }).then((r) => r.json());
+
+  if (!refreshResponse.access_token || !refreshResponse.refresh_token || refreshResponse.refresh_token === tokenResponse.refresh_token) {
+    throw new Error(`Refresh token rotation failed: ${JSON.stringify(refreshResponse)}`);
+  }
+
+  const reusedRefreshResponse = await fetch(`${baseUrl}/oauth/token`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "refresh_token",
+      client_id: registration.client_id,
+      refresh_token: tokenResponse.refresh_token,
+      resource: `${baseUrl}/mcp`
+    })
+  });
+
+  if (reusedRefreshResponse.ok) {
+    throw new Error("Old refresh token was accepted after rotation.");
   }
 
   const init = await postMcp({
@@ -149,7 +180,7 @@ try {
       capabilities: {},
       clientInfo: { name: "oauth-smoke-test", version: "0.1.0" }
     }
-  }, tokenResponse.access_token);
+  }, refreshResponse.access_token);
 
   if (!init?.result?.serverInfo?.name) {
     throw new Error(`Unexpected initialize response: ${JSON.stringify(init)}`);
