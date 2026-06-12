@@ -3,10 +3,25 @@ services:
     build: .
     container_name: telegram-notifier-mcp
     restart: unless-stopped
-    env_file:
-      - .env
-    ports:
-      - "8787:8787"
+    environment:
+      PORT: ${PORT:-8787}
+      HOST: ${HOST:-0.0.0.0}
+      MCP_PATH: ${MCP_PATH:-/mcp}
+      APP_NAME: ${APP_NAME:-telegram-notifier-mcp}
+      APP_VERSION: ${APP_VERSION:-0.2.0}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      DEFAULT_CHAT_ID: ${DEFAULT_CHAT_ID:-}
+      ALLOWED_CHAT_IDS: ${ALLOWED_CHAT_IDS:-}
+      ALLOW_ANY_CHAT_ID: ${ALLOW_ANY_CHAT_ID:-false}
+      MCP_AUTH_MODE: ${MCP_AUTH_MODE:-noauth}
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+      MAX_MESSAGE_LENGTH: ${MAX_MESSAGE_LENGTH:-3900}
+      TELEGRAM_TIMEOUT_MS: ${TELEGRAM_TIMEOUT_MS:-10000}
+      TELEGRAM_MIN_INTERVAL_MS: ${TELEGRAM_MIN_INTERVAL_MS:-750}
+    expose:
+      - "8787"
     healthcheck:
       test: ["CMD", "node", "scripts/health-check.mjs"]
       interval: 30s
