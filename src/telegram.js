@@ -68,6 +68,8 @@ async function telegramJson(method, payload) {
       signal: controller.signal
     });
     return await parseTelegramResponse(response);
+  } catch (error) {
+    throw normalizeTelegramTransportError(error);
   } finally {
     clearTimeout(timeout);
   }
@@ -85,21 +87,23 @@ async function telegramForm(method, form) {
       signal: controller.signal
     });
     return await parseTelegramResponse(response);
+  } catch (error) {
+    throw normalizeTelegramTransportError(error);
   } finally {
     clearTimeout(timeout);
   }
 }
 
 async function parseTelegramResponse(response) {
-  try {
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok || data.ok !== true) throw new Error(`Telegram API error: ${data.description || `${response.status} ${response.statusText}`}`);
-    lastTelegramSendAt = Date.now();
-    return data.result;
-  } catch (error) {
-    if (error?.name === "AbortError") throw new Error(`Telegram API timeout after ${TELEGRAM_TIMEOUT_MS}ms.`);
-    throw error;
-  }
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok || data.ok !== true) throw new Error(`Telegram API error: ${data.description || `${response.status} ${response.statusText}`}`);
+  lastTelegramSendAt = Date.now();
+  return data.result;
+}
+
+function normalizeTelegramTransportError(error) {
+  if (error?.name === "AbortError") return new Error(`Telegram API timeout after ${TELEGRAM_TIMEOUT_MS}ms.`);
+  return error;
 }
 
 function ensureTelegramToken() {

@@ -7,7 +7,9 @@ globalThis.fetch = async (...args) => {
     return await originalFetch(...args);
   } catch (error) {
     if (error?.name === "AbortError") {
-      throw new Error(`Network request aborted or timed out after ${TELEGRAM_TIMEOUT_MS}ms.`);
+      const wrapped = new Error(`Network request aborted or timed out after ${TELEGRAM_TIMEOUT_MS}ms.`);
+      wrapped.name = "AbortError";
+      throw wrapped;
     }
     throw error;
   }
