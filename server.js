@@ -5,19 +5,28 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { z } from "zod";
 
 const APP_NAME = env("APP_NAME", "telegram-notifier-mcp");
-const APP_VERSION = env("APP_VERSION", "0.1.0");
-const PORT = numberEnv("PORT", 8787);
-const MCP_PATH = env("MCP_PATH", "/mcp");
+const APP_VERSION = env("APP_VERSION", "0.2.0");
+const PORT = clampNumber(numberEnv("PORT", 8787), 1, 65535);
+const HOST = env("HOST", "0.0.0.0");
+const MCP_PATH = normalizePath(env("MCP_PATH", "/mcp"));
 const TELEGRAM_BOT_TOKEN = env("TELEGRAM_BOT_TOKEN", "");
 const DEFAULT_CHAT_ID = env("DEFAULT_CHAT_ID", "");
-const ALLOWED_CHAT_IDS = parseCsv(env("ALLOWED_CHAT_IDS", DEFAULT_CHAT_ID));
+const ALLOWED_CHAT_IDS_RAW = parseCsv(env("ALLOWED_CHAT_IDS", ""));
+const ALLOWED_CHAT_IDS = ALLOWED_CHAT_IDS_RAW.length > 0
+  ? ALLOWED_CHAT_IDS_RAW
+  : (DEFAULT_CHAT_ID ? [DEFAULT_CHAT_ID] : []);
+const ALLOW_ANY_CHAT_ID = boolEnv("ALLOW_ANY_CHAT_ID", false);
+const MCP_AUTH_MODE = normalizeAuthMode(env("MCP_AUTH_MODE", env("MCP_AUTH_TOKEN", "") ? "bearer" : "noauth"));
 const MCP_AUTH_TOKEN = env("MCP_AUTH_TOKEN", "");
 const ALLOWED_ORIGINS = parseCsv(env("ALLOWED_ORIGINS", ""));
-const MAX_MESSAGE_LENGTH = numberEnv("MAX_MESSAGE_LENGTH", 3900);
-const LOG_LEVEL = env("LOG_LEVEL", "info");
+const MAX_MESSAGE_LENGTH = clampNumber(numberEnv("MAX_MESSAGE_LENGTH", 3900), 100, 4096);
+const TELEGRAM_TIMEOUT_MS = clampNumber(numberEnv("TELEGRAM_TIMEOUT_MS", 10000), 1000, 30000);
+const TELEGRAM_MIN_INTERVAL_MS = clampNumber(numberEnv("TELEGRAM_MIN_INTERVAL_MS", 750), 0, 60000);
+const LOG_LEVEL = normalizeLogLevel(env("LOG_LEVEL", "info"));
 
 const jsonHeaders = { "content-type": "application/json; charset=utf-8" };
-const allowedMethods = new Set(["POST", "GET", "DELETE"]);
+const mcpMethods = new Set(["POST", "GET", "DELETE"]);
+let lastTelegramSendAt = 0;
 
 function env(name, fallback) {
   const value = process.env[name];
@@ -27,6 +36,34 @@ function env(name, fallback) {
 function numberEnv(name, fallback) {
   const parsed = Number(process.env[name]);
   return Number.isFinite(parsed) ? parsed : fallback;
+}
+
+function boolEnv(name, fallback) {
+  const value = process.env[name];
+  if (value === undefined || value === null || value === "") return fallback;
+  return ["1", "true", "yes", "on"].includes(String(value).trim().toLowerCase());
+}
+
+function clampNumber(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function normalizePath(value) {
+  const trimmed = String(value || "/mcp").trim();
+  const withSlash = trimmed.startsWith("/") ? trimmed : `/${trimmed}`;
+  return withSlash.length > 1 && withSlash.endsWith("/") ? withSlash.slice(0, -1) : withSlash;
+}
+
+function normalizeAuthMode(value) {
+  const normalized = String(value || "noauth").trim().toLowerCase();
+  if (["noauth", "bearer"].includes(normalized)) return normalized;
+  return "noauth";
+}
+
+function normalizeLogLevel(value) {
+  const normalized = String(value || "info").trim().toLowerCase();
+  if (["debug", "info", "warn", "error"].includes(normalized)) return normalized;
+  return "info";
 }
 
 function parseCsv(value) {
@@ -70,16 +107,35 @@ function getCorsHeaders(req) {
 }
 
 function isOriginAllowed(req) {
+  // Server-to-server clients often omit Origin. That is okay. Browser clients must match ALLOWED_ORIGINS when configured.
   if (ALLOWED_ORIGINS.length === 0) return true;
   const origin = req.headers.origin;
   if (!origin) return true;
   return ALLOWED_ORIGINS.includes(origin);
 }
 
+function getSecuritySchemes() {
+  if (MCP_AUTH_MODE === "bearer") {
+    return [{ type: "http", scheme: "bearer" }];
+  }
+  return [{ type: "noauth" }];
+}
+
 function isAuthorized(req) {
-  if (!MCP_AUTH_TOKEN) return true;
-  const header = req.headers.authorization || "";
-  return header === `Bearer ${MCP_AUTH_TOKEN}`;
+  if (MCP_AUTH_MODE === "noauth") return true;
+  if (MCP_AUTH_MODE === "bearer") {
+    if (!MCP_AUTH_TOKEN) return false;
+    const header = req.headers.authorization || "";
+    return header === `Bearer ${MCP_AUTH_TOKEN}`;
+  }
+  return false;
+}
+
+function unauthorizedHeaders(req) {
+  return {
+    ...getCorsHeaders(req),
+    "WWW-Authenticate": `Bearer realm="${APP_NAME}", error="invalid_token"`
+  };
 }
 
 function sanitizeChatId(chatId) {
@@ -92,7 +148,14 @@ function assertChatAllowed(chatId) {
   if (!chatId) {
     throw new Error("No Telegram chat_id configured. Set DEFAULT_CHAT_ID or pass chat_id.");
   }
-  if (ALLOWED_CHAT_IDS.length > 0 && !ALLOWED_CHAT_IDS.includes(String(chatId))) {
+
+  if (ALLOW_ANY_CHAT_ID) return;
+
+  if (ALLOWED_CHAT_IDS.length === 0) {
+    throw new Error("No allowed Telegram chat IDs configured. Set ALLOWED_CHAT_IDS or DEFAULT_CHAT_ID.");
+  }
+
+  if (!ALLOWED_CHAT_IDS.includes(String(chatId))) {
     throw new Error("This chat_id is not allowed by ALLOWED_CHAT_IDS.");
   }
 }
@@ -124,69 +187,103 @@ function formatResultSummary({ title, summary, status, details }) {
   return lines.join("\n");
 }
 
+async function waitForTelegramRateLimit() {
+  if (TELEGRAM_MIN_INTERVAL_MS <= 0) return;
+  const now = Date.now();
+  const waitMs = lastTelegramSendAt + TELEGRAM_MIN_INTERVAL_MS - now;
+  if (waitMs > 0) {
+    await new Promise((resolve) => setTimeout(resolve, waitMs));
+  }
+}
+
 async function sendTelegramMessage({ chatId, text, parseMode, disableNotification }) {
   if (!TELEGRAM_BOT_TOKEN) {
     throw new Error("TELEGRAM_BOT_TOKEN is not configured.");
   }
 
-  const url = `https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`;
-  const payload = {
-    chat_id: chatId,
-    text: truncateTelegramText(text),
-    disable_notification: Boolean(disableNotification)
-  };
+  await waitForTelegramRateLimit();
 
-  if (parseMode) payload.parse_mode = parseMode;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), TELEGRAM_TIMEOUT_MS);
 
-  const response = await fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(payload)
-  });
+  try {
+    const url = `https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`;
+    const payload = {
+      chat_id: chatId,
+      text: truncateTelegramText(text),
+      disable_notification: Boolean(disableNotification)
+    };
 
-  const data = await response.json().catch(() => ({}));
+    if (parseMode) payload.parse_mode = parseMode;
 
-  if (!response.ok || data.ok !== true) {
-    const description = data.description || `${response.status} ${response.statusText}`;
-    throw new Error(`Telegram API error: ${description}`);
+    const response = await fetch(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(payload),
+      signal: controller.signal
+    });
+
+    const data = await response.json().catch(() => ({}));
+
+    if (!response.ok || data.ok !== true) {
+      const description = data.description || `${response.status} ${response.statusText}`;
+      throw new Error(`Telegram API error: ${description}`);
+    }
+
+    lastTelegramSendAt = Date.now();
+
+    return {
+      ok: true,
+      chat_id: data.result?.chat?.id ?? chatId,
+      message_id: data.result?.message_id,
+      date: data.result?.date,
+      text_preview: payload.text.slice(0, 280)
+    };
+  } catch (error) {
+    if (error?.name === "AbortError") {
+      throw new Error(`Telegram API timeout after ${TELEGRAM_TIMEOUT_MS}ms.`);
+    }
+    throw error;
+  } finally {
+    clearTimeout(timeout);
   }
-
-  return {
-    ok: true,
-    chat_id: data.result?.chat?.id ?? chatId,
-    message_id: data.result?.message_id,
-    date: data.result?.date,
-    text_preview: payload.text.slice(0, 280)
-  };
 }
 
 function telegramConfigStatus() {
+  const telegramReady = Boolean(TELEGRAM_BOT_TOKEN && DEFAULT_CHAT_ID && (ALLOW_ANY_CHAT_ID || ALLOWED_CHAT_IDS.length > 0));
+  const authReady = MCP_AUTH_MODE === "noauth" || Boolean(MCP_AUTH_TOKEN);
+
   return {
     app_name: APP_NAME,
     app_version: APP_VERSION,
     mcp_path: MCP_PATH,
+    auth_mode: MCP_AUTH_MODE,
+    auth_ready: authReady,
+    telegram_ready: telegramReady,
     telegram_bot_token_configured: Boolean(TELEGRAM_BOT_TOKEN),
     default_chat_id_configured: Boolean(DEFAULT_CHAT_ID),
     allowed_chat_ids_count: ALLOWED_CHAT_IDS.length,
-    mcp_auth_enabled: Boolean(MCP_AUTH_TOKEN),
+    allow_any_chat_id: ALLOW_ANY_CHAT_ID,
     allowed_origins_count: ALLOWED_ORIGINS.length,
-    max_message_length: MAX_MESSAGE_LENGTH
+    max_message_length: MAX_MESSAGE_LENGTH,
+    telegram_timeout_ms: TELEGRAM_TIMEOUT_MS,
+    telegram_min_interval_ms: TELEGRAM_MIN_INTERVAL_MS
   };
 }
 
 const sendMessageInputSchema = {
-  text: z.string().min(1).max(8000).describe("Message text to send to Telegram."),
-  chat_id: z.string().optional().describe("Optional Telegram chat ID. If omitted, DEFAULT_CHAT_ID is used."),
-  parse_mode: z.enum(["HTML", "MarkdownV2"]).optional().describe("Optional Telegram parse_mode. Use plain text unless formatting is needed."),
+  text: z.string().min(1).max(12000).describe("Message text to send to Telegram. It will be truncated to MAX_MESSAGE_LENGTH before delivery."),
+  chat_id: z.string().optional().describe("Optional Telegram chat ID. Must be listed in ALLOWED_CHAT_IDS unless ALLOW_ANY_CHAT_ID=true."),
+  parse_mode: z.enum(["HTML", "MarkdownV2"]).optional().describe("Optional Telegram parse_mode. Prefer plain text unless you properly escape markup."),
   disable_notification: z.boolean().optional().describe("Send silently without notification sound.")
 };
 
 const resultSummaryInputSchema = {
   title: z.string().min(1).max(200).describe("Short title for the notification."),
-  summary: z.string().min(1).max(8000).describe("Short result summary to send to Telegram."),
+  summary: z.string().min(1).max(12000).describe("Short result summary to send to Telegram. It will be truncated before delivery if needed."),
   status: z.enum(["ok", "warning", "error", "info"]).default("info").describe("Notification status."),
-  details: z.string().max(4000).optional().describe("Optional extra details."),
-  chat_id: z.string().optional().describe("Optional Telegram chat ID. If omitted, DEFAULT_CHAT_ID is used."),
+  details: z.string().max(8000).optional().describe("Optional extra details."),
+  chat_id: z.string().optional().describe("Optional Telegram chat ID. Must be listed in ALLOWED_CHAT_IDS unless ALLOW_ANY_CHAT_ID=true."),
   disable_notification: z.boolean().optional().describe("Send silently without notification sound.")
 };
 
@@ -199,10 +296,23 @@ const telegramOutputSchema = {
   error: z.string().optional()
 };
 
-function toolResponse(message, structuredContent) {
+function toolResponse(message, structuredContent, isError = false) {
   return {
+    isError,
     content: [{ type: "text", text: message }],
     structuredContent
+  };
+}
+
+function baseToolMeta(invoking, invoked) {
+  const securitySchemes = getSecuritySchemes();
+  return {
+    securitySchemes,
+    _meta: {
+      securitySchemes,
+      "openai/toolInvocation/invoking": invoking,
+      "openai/toolInvocation/invoked": invoked
+    }
   };
 }
 
@@ -219,13 +329,20 @@ function createMcpServer() {
         app_name: z.string(),
         app_version: z.string(),
         mcp_path: z.string(),
+        auth_mode: z.string(),
+        auth_ready: z.boolean(),
+        telegram_ready: z.boolean(),
         telegram_bot_token_configured: z.boolean(),
         default_chat_id_configured: z.boolean(),
         allowed_chat_ids_count: z.number(),
-        mcp_auth_enabled: z.boolean(),
+        allow_any_chat_id: z.boolean(),
         allowed_origins_count: z.number(),
-        max_message_length: z.number()
-      }
+        max_message_length: z.number(),
+        telegram_timeout_ms: z.number(),
+        telegram_min_interval_ms: z.number()
+      },
+      annotations: { readOnlyHint: true, openWorldHint: false },
+      ...baseToolMeta("Checking config…", "Config checked")
     },
     async () => {
       const status = telegramConfigStatus();
@@ -237,9 +354,11 @@ function createMcpServer() {
     "send_message",
     {
       title: "Send Telegram message",
-      description: "Send a plain Telegram message to the configured default chat or to an allowed chat_id.",
+      description: "Send a Telegram message to the configured default chat or to an explicitly allowed chat_id.",
       inputSchema: sendMessageInputSchema,
-      outputSchema: telegramOutputSchema
+      outputSchema: telegramOutputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      ...baseToolMeta("Sending Telegram message…", "Telegram message sent")
     },
     async (args) => {
       const requestId = randomUUID();
@@ -257,7 +376,7 @@ function createMcpServer() {
       } catch (error) {
         const failure = { ok: false, error: error.message };
         log("error", "telegram message failed", { requestId, error: error.message });
-        return toolResponse(`Telegram message was not sent: ${error.message}`, failure);
+        return toolResponse(`Telegram message was not sent: ${error.message}`, failure, true);
       }
     }
   );
@@ -268,7 +387,9 @@ function createMcpServer() {
       title: "Send result summary",
       description: "Send a short completion/result notification to Telegram, formatted as ok/warning/error/info.",
       inputSchema: resultSummaryInputSchema,
-      outputSchema: telegramOutputSchema
+      outputSchema: telegramOutputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      ...baseToolMeta("Sending result summary…", "Result summary sent")
     },
     async (args) => {
       const requestId = randomUUID();
@@ -286,7 +407,7 @@ function createMcpServer() {
       } catch (error) {
         const failure = { ok: false, error: error.message };
         log("error", "telegram summary failed", { requestId, error: error.message });
-        return toolResponse(`Telegram result summary was not sent: ${error.message}`, failure);
+        return toolResponse(`Telegram result summary was not sent: ${error.message}`, failure, true);
       }
     }
   );
@@ -302,12 +423,13 @@ async function handleMcpRequest(req, res) {
   }
 
   if (!isAuthorized(req)) {
-    writeJson(res, 401, { ok: false, error: "Unauthorized." }, { ...corsHeaders, "WWW-Authenticate": "Bearer" });
+    writeJson(res, 401, { ok: false, error: "Unauthorized." }, unauthorizedHeaders(req));
     return;
   }
 
-  res.setHeader("Access-Control-Allow-Origin", corsHeaders["Access-Control-Allow-Origin"] ?? "*");
-  res.setHeader("Access-Control-Expose-Headers", "Mcp-Session-Id");
+  for (const [name, value] of Object.entries(corsHeaders)) {
+    res.setHeader(name, value);
+  }
 
   const server = createMcpServer();
   const transport = new StreamableHTTPServerTransport({
@@ -360,26 +482,27 @@ const httpServer = createServer(async (req, res) => {
 
   if (req.method === "GET" && url.pathname === "/ready") {
     const status = telegramConfigStatus();
-    const ready = status.telegram_bot_token_configured && status.default_chat_id_configured;
+    const ready = status.auth_ready && status.telegram_ready;
     writeJson(res, ready ? 200 : 503, { ok: ready, ...status });
     return;
   }
 
-  if (url.pathname === MCP_PATH && req.method && allowedMethods.has(req.method)) {
+  if (url.pathname === MCP_PATH && req.method && mcpMethods.has(req.method)) {
     await handleMcpRequest(req, res);
     return;
   }
 
   // Explicit 404 for OAuth discovery and every unsupported route while iterating without OAuth.
+  // This matches OpenAI's no-auth quickstart behavior and avoids accidental pseudo-OAuth exposure.
   writeJson(res, 404, { ok: false, error: "Not found" });
 });
 
-httpServer.listen(PORT, "0.0.0.0", () => {
+httpServer.listen(PORT, HOST, () => {
   log("info", "server started", {
     service: APP_NAME,
     version: APP_VERSION,
-    url: `http://0.0.0.0:${PORT}${MCP_PATH}`,
-    auth_enabled: Boolean(MCP_AUTH_TOKEN),
+    url: `http://${HOST}:${PORT}${MCP_PATH}`,
+    auth_mode: MCP_AUTH_MODE,
     telegram_configured: Boolean(TELEGRAM_BOT_TOKEN && DEFAULT_CHAT_ID)
   });
 });
