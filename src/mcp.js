@@ -9,6 +9,9 @@ import {
   ALLOWED_CHAT_IDS,
   ALLOWED_ORIGINS,
   DEFAULT_CHAT_ID,
+  MAX_BATCH_ITEMS,
+  MAX_CAPTION_LENGTH,
+  MAX_FILE_BYTES,
   MAX_MESSAGE_LENGTH,
   MCP_AUTH_MODE,
   MCP_PATH,
@@ -29,11 +32,41 @@ import {
 import { writeJson, writeText } from "./http-utils.js";
 import { isAuthorized, unauthorizedHeaders } from "./oauth.js";
 import { stateStoreStatus } from "./state-store.js";
-import { formatResultSummary, sanitizeAndAuthorizeChatId, sendTelegramMessage } from "./telegram.js";
+import {
+  formatResultSummary,
+  sanitizeAndAuthorizeChatId,
+  sendTelegramDocument,
+  sendTelegramDocuments,
+  sendTelegramMessage,
+  sendTelegramPhoto,
+  sendTelegramPhotos
+} from "./telegram.js";
 
-const sendMessageInputSchema = { text: z.string().min(1).max(12000), chat_id: z.string().optional(), parse_mode: z.enum(["HTML", "MarkdownV2"]).optional(), disable_notification: z.boolean().optional() };
+const parseModeSchema = z.enum(["plain", "MarkdownV2", "Markdown", "HTML"]).optional().describe("Telegram parse mode. Use MarkdownV2 for modern Telegram markdown, HTML for simple tags, plain/omitted for no markup.");
+const fileInputSchema = z.object({
+  url: z.string().url().optional().describe("Public http(s) URL. Telegram will fetch it directly."),
+  data_base64: z.string().optional().describe("Base64 file content. May include a data:...;base64, prefix."),
+  filename: z.string().max(180).optional().describe("Filename used for base64 uploads."),
+  mime_type: z.string().max(120).optional().describe("MIME type used for base64 uploads, e.g. image/png or application/pdf."),
+  caption: z.string().max(4096).optional().describe("Optional per-file caption. Overrides common caption."),
+  parse_mode: parseModeSchema
+}).refine((value) => Boolean(value.url || value.data_base64), { message: "Each file/photo must include url or data_base64." });
+
+const sendMessageInputSchema = {
+  text: z.string().min(1).max(12000).describe("Custom Telegram message text. Supports plain text, MarkdownV2, Markdown, or HTML depending on parse_mode."),
+  chat_id: z.string().optional(),
+  parse_mode: parseModeSchema,
+  disable_notification: z.boolean().optional(),
+  disable_web_page_preview: z.boolean().optional()
+};
 const resultSummaryInputSchema = { title: z.string().min(1).max(200), summary: z.string().min(1).max(12000), status: z.enum(["ok", "warning", "error", "info"]).default("info"), details: z.string().max(8000).optional(), chat_id: z.string().optional(), disable_notification: z.boolean().optional() };
-const telegramOutputSchema = { ok: z.boolean(), chat_id: z.union([z.string(), z.number()]).optional(), message_id: z.number().optional(), date: z.number().optional(), text_preview: z.string().optional(), error: z.string().optional() };
+const sendDocumentInputSchema = { file: fileInputSchema, caption: z.string().max(4096).optional(), chat_id: z.string().optional(), parse_mode: parseModeSchema, disable_notification: z.boolean().optional() };
+const sendDocumentsInputSchema = { files: z.array(fileInputSchema).min(1).max(MAX_BATCH_ITEMS), caption: z.string().max(4096).optional(), chat_id: z.string().optional(), parse_mode: parseModeSchema, disable_notification: z.boolean().optional() };
+const sendPhotoInputSchema = { photo: fileInputSchema, caption: z.string().max(4096).optional(), chat_id: z.string().optional(), parse_mode: parseModeSchema, disable_notification: z.boolean().optional() };
+const sendPhotosInputSchema = { photos: z.array(fileInputSchema).min(1).max(MAX_BATCH_ITEMS), caption: z.string().max(4096).optional(), chat_id: z.string().optional(), parse_mode: parseModeSchema, disable_notification: z.boolean().optional() };
+
+const telegramOutputSchema = { ok: z.boolean(), chat_id: z.union([z.string(), z.number()]).optional(), message_id: z.number().optional(), date: z.number().optional(), text_preview: z.string().optional(), caption_preview: z.string().optional(), file_name: z.string().optional(), error: z.string().optional() };
+const batchOutputSchema = { ok: z.boolean(), count: z.number().optional(), messages: z.array(z.object({ ok: z.boolean(), chat_id: z.union([z.string(), z.number()]).optional(), message_id: z.number().optional(), date: z.number().optional(), caption_preview: z.string().optional(), file_name: z.string().optional() })).optional(), error: z.string().optional() };
 
 export function configStatus() {
   return {
@@ -53,6 +86,9 @@ export function configStatus() {
     allow_any_chat_id: ALLOW_ANY_CHAT_ID,
     allowed_origins_count: ALLOWED_ORIGINS.length,
     max_message_length: MAX_MESSAGE_LENGTH,
+    max_caption_length: MAX_CAPTION_LENGTH,
+    max_file_bytes: MAX_FILE_BYTES,
+    max_batch_items: MAX_BATCH_ITEMS,
     telegram_timeout_ms: TELEGRAM_TIMEOUT_MS,
     telegram_min_interval_ms: TELEGRAM_MIN_INTERVAL_MS,
     ...stateStoreStatus()
@@ -70,22 +106,25 @@ function toolMeta(invoking, invoked) {
 
 function createMcpServer() {
   const server = new McpServer({ name: APP_NAME, version: APP_VERSION });
+
   server.registerTool("get_config_status", {
     title: "Get config status",
     description: "Read diagnostic config status without exposing secrets.",
     inputSchema: {},
-    outputSchema: { app_name: z.string(), app_version: z.string(), mcp_path: z.string(), auth_mode: z.string(), oauth_access_token_ttl_seconds: z.number(), oauth_refresh_token_ttl_seconds: z.number(), oauth_require_resource: z.boolean(), oauth_allow_client_recovery: z.boolean(), auth_ready: z.boolean(), telegram_ready: z.boolean(), telegram_bot_token_configured: z.boolean(), default_chat_id_configured: z.boolean(), allowed_chat_ids_count: z.number(), allow_any_chat_id: z.boolean(), allowed_origins_count: z.number(), max_message_length: z.number(), telegram_timeout_ms: z.number(), telegram_min_interval_ms: z.number(), state_store: z.string(), state_store_ready: z.boolean(), redis_configured: z.boolean(), state_prefix_configured: z.boolean() },
+    outputSchema: { app_name: z.string(), app_version: z.string(), mcp_path: z.string(), auth_mode: z.string(), oauth_access_token_ttl_seconds: z.number(), oauth_refresh_token_ttl_seconds: z.number(), oauth_require_resource: z.boolean(), oauth_allow_client_recovery: z.boolean(), auth_ready: z.boolean(), telegram_ready: z.boolean(), telegram_bot_token_configured: z.boolean(), default_chat_id_configured: z.boolean(), allowed_chat_ids_count: z.number(), allow_any_chat_id: z.boolean(), allowed_origins_count: z.number(), max_message_length: z.number(), max_caption_length: z.number(), max_file_bytes: z.number(), max_batch_items: z.number(), telegram_timeout_ms: z.number(), telegram_min_interval_ms: z.number(), state_store: z.string(), state_store_ready: z.boolean(), redis_configured: z.boolean(), state_prefix_configured: z.boolean() },
     annotations: { readOnlyHint: true, openWorldHint: false },
     ...toolMeta("Checking config…", "Config checked")
   }, async () => toolResponse(`Config status for ${APP_NAME}.`, configStatus()));
+
   server.registerTool("send_message", {
     title: "Send Telegram message",
-    description: "Send a Telegram message to the configured allowed chat.",
+    description: "Send custom text to Telegram. Supports plain text, MarkdownV2, legacy Markdown, and HTML parse modes.",
     inputSchema: sendMessageInputSchema,
     outputSchema: telegramOutputSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     ...toolMeta("Sending Telegram message…", "Telegram message sent")
-  }, async (args) => runTelegramTool("telegram message", async () => sendTelegramMessage({ chatId: sanitizeAndAuthorizeChatId(args.chat_id), text: args.text, parseMode: args.parse_mode, disableNotification: args.disable_notification })));
+  }, async (args) => runTelegramTool("telegram message", async () => sendTelegramMessage({ chatId: sanitizeAndAuthorizeChatId(args.chat_id), text: args.text, parseMode: args.parse_mode, disableNotification: args.disable_notification, disableWebPagePreview: args.disable_web_page_preview })));
+
   server.registerTool("send_result_summary", {
     title: "Send result summary",
     description: "Send a formatted result notification to Telegram.",
@@ -94,6 +133,43 @@ function createMcpServer() {
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     ...toolMeta("Sending result summary…", "Result summary sent")
   }, async (args) => runTelegramTool("telegram summary", async () => sendTelegramMessage({ chatId: sanitizeAndAuthorizeChatId(args.chat_id), text: formatResultSummary(args), disableNotification: args.disable_notification })));
+
+  server.registerTool("send_document", {
+    title: "Send Telegram document",
+    description: "Send one file/document to Telegram from a public URL or base64 content. Supports caption with MarkdownV2/Markdown/HTML.",
+    inputSchema: sendDocumentInputSchema,
+    outputSchema: telegramOutputSchema,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    ...toolMeta("Sending Telegram document…", "Telegram document sent")
+  }, async (args) => runTelegramTool("telegram document", async () => sendTelegramDocument({ chatId: sanitizeAndAuthorizeChatId(args.chat_id), file: args.file, caption: args.caption, parseMode: args.parse_mode, disableNotification: args.disable_notification })));
+
+  server.registerTool("send_documents", {
+    title: "Send Telegram documents",
+    description: `Send multiple files/documents to Telegram sequentially. Max ${MAX_BATCH_ITEMS} items. Each item can be URL or base64.`,
+    inputSchema: sendDocumentsInputSchema,
+    outputSchema: batchOutputSchema,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    ...toolMeta("Sending Telegram documents…", "Telegram documents sent")
+  }, async (args) => runTelegramTool("telegram documents", async () => sendTelegramDocuments({ chatId: sanitizeAndAuthorizeChatId(args.chat_id), files: args.files, caption: args.caption, parseMode: args.parse_mode, disableNotification: args.disable_notification })));
+
+  server.registerTool("send_photo", {
+    title: "Send Telegram photo",
+    description: "Send one image/photo to Telegram from a public URL or base64 content. Supports caption with MarkdownV2/Markdown/HTML.",
+    inputSchema: sendPhotoInputSchema,
+    outputSchema: telegramOutputSchema,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    ...toolMeta("Sending Telegram photo…", "Telegram photo sent")
+  }, async (args) => runTelegramTool("telegram photo", async () => sendTelegramPhoto({ chatId: sanitizeAndAuthorizeChatId(args.chat_id), photo: args.photo, caption: args.caption, parseMode: args.parse_mode, disableNotification: args.disable_notification })));
+
+  server.registerTool("send_photos", {
+    title: "Send Telegram photos",
+    description: `Send multiple images/photos to Telegram sequentially. Max ${MAX_BATCH_ITEMS} items. Each item can be URL or base64.`,
+    inputSchema: sendPhotosInputSchema,
+    outputSchema: batchOutputSchema,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    ...toolMeta("Sending Telegram photos…", "Telegram photos sent")
+  }, async (args) => runTelegramTool("telegram photos", async () => sendTelegramPhotos({ chatId: sanitizeAndAuthorizeChatId(args.chat_id), photos: args.photos, caption: args.caption, parseMode: args.parse_mode, disableNotification: args.disable_notification })));
+
   return server;
 }
 
@@ -101,8 +177,10 @@ async function runTelegramTool(label, fn) {
   const requestId = randomUUID();
   try {
     const result = await fn();
-    log("info", `${label} sent`, { requestId, chat_id: result.chat_id, message_id: result.message_id });
-    return toolResponse(`Telegram sent. message_id=${result.message_id}`, result);
+    log("info", `${label} sent`, { requestId, count: result.count, chat_id: result.chat_id, message_id: result.message_id });
+    const countInfo = result.count ? ` count=${result.count}` : "";
+    const messageInfo = result.message_id ? ` message_id=${result.message_id}` : "";
+    return toolResponse(`Telegram sent.${messageInfo}${countInfo}`, result);
   } catch (error) {
     const failure = { ok: false, error: error.message };
     log("error", `${label} failed`, { requestId, error: error.message });
