@@ -1,9 +1,12 @@
 export const APP_NAME = env("APP_NAME", "telegram-notifier-mcp");
-export const APP_VERSION = env("APP_VERSION", "0.5.0");
+export const APP_VERSION = env("APP_VERSION", "0.5.1");
 export const PORT = clamp(numberEnv("PORT", 8787), 1, 65535);
 export const HOST = env("HOST", "0.0.0.0");
 export const MCP_PATH = normalizePath(env("MCP_PATH", "/mcp"));
 export const PUBLIC_BASE_URL = normalizePublicBaseUrl(env("PUBLIC_BASE_URL", "") || inferCoolifyPublicBaseUrl());
+
+const KIB = 1024;
+const MIB = 1024 * KIB;
 
 export const TELEGRAM_BOT_TOKEN = env("TELEGRAM_BOT_TOKEN", "");
 export const DEFAULT_CHAT_ID = env("DEFAULT_CHAT_ID", "");
@@ -31,7 +34,8 @@ export const REDIS_SOCKET_PATH = env("REDIS_SOCKET_PATH", "");
 export const ALLOWED_ORIGINS = parseCsv(env("ALLOWED_ORIGINS", ""));
 export const MAX_MESSAGE_LENGTH = clamp(numberEnv("MAX_MESSAGE_LENGTH", 3900), 100, 4096);
 export const MAX_CAPTION_LENGTH = clamp(numberEnv("MAX_CAPTION_LENGTH", 1024), 100, 1024);
-export const MAX_FILE_BYTES = clamp(numberEnv("MAX_FILE_BYTES", 15 * 1024 * 1024), 1024, 50 * 1024 * 1024);
+export const MAX_FILE_BYTES = clamp(numberEnv("MAX_FILE_BYTES", 15 * MIB), KIB, 50 * MIB);
+export const MAX_PHOTO_BYTES = clamp(numberEnv("MAX_PHOTO_BYTES", 10 * MIB), KIB, 20 * MIB);
 export const MAX_BATCH_ITEMS = clamp(numberEnv("MAX_BATCH_ITEMS", 10), 1, 10);
 export const TELEGRAM_TIMEOUT_MS = clamp(numberEnv("TELEGRAM_TIMEOUT_MS", 10000), 1000, 60000);
 export const TELEGRAM_MIN_INTERVAL_MS = clamp(numberEnv("TELEGRAM_MIN_INTERVAL_MS", 750), 0, 60000);
