@@ -1,0 +1,161 @@
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+
+const port = String(process.env.OAUTH_SMOKE_PORT || "18788");
+const baseUrl = `http://127.0.0.1:${port}`;
+const loginPassword = "oauth-smoke-password";
+const redirectUri = "http://127.0.0.1/callback";
+const codeVerifier = "oauth-smoke-code-verifier-with-enough-length";
+const codeChallenge = createHash("sha256").update(codeVerifier).digest("base64url");
+
+const child = spawn(process.execPath, ["server.js"], {
+  env: {
+    ...process.env,
+    PORT: port,
+    HOST: "127.0.0.1",
+    PUBLIC_BASE_URL: baseUrl,
+    MCP_AUTH_MODE: "oauth",
+    OAUTH_LOGIN_PASSWORD: loginPassword,
+    TELEGRAM_BOT_TOKEN: "",
+    DEFAULT_CHAT_ID: "",
+    ALLOWED_CHAT_IDS: "",
+    LOG_LEVEL: "error"
+  },
+  stdio: ["ignore", "pipe", "pipe"]
+});
+
+let stdout = "";
+let stderr = "";
+child.stdout.on("data", (chunk) => { stdout += chunk.toString(); });
+child.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function waitForHealth() {
+  const startedAt = Date.now();
+  while (Date.now() - startedAt < 10000) {
+    try {
+      const response = await fetch(`${baseUrl}/health`);
+      if (response.ok) return;
+    } catch {
+      // keep polling
+    }
+    await sleep(150);
+  }
+  throw new Error(`Server did not become healthy. stdout=${stdout} stderr=${stderr}`);
+}
+
+async function postMcp(payload, accessToken) {
+  const response = await fetch(`${baseUrl}/mcp`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "accept": "application/json, text/event-stream",
+      "authorization": `Bearer ${accessToken}`
+    },
+    body: JSON.stringify(payload)
+  });
+
+  const text = await response.text();
+  if (!response.ok) {
+    throw new Error(`MCP request failed with ${response.status}: ${text}`);
+  }
+  return text ? JSON.parse(text) : null;
+}
+
+try {
+  await waitForHealth();
+
+  const metadata = await fetch(`${baseUrl}/.well-known/oauth-protected-resource`).then((r) => r.json());
+  if (metadata.resource !== `${baseUrl}/mcp`) {
+    throw new Error(`Unexpected protected resource metadata: ${JSON.stringify(metadata)}`);
+  }
+
+  const authMetadata = await fetch(`${baseUrl}/.well-known/oauth-authorization-server`).then((r) => r.json());
+  if (!authMetadata.authorization_endpoint || !authMetadata.token_endpoint || !authMetadata.registration_endpoint) {
+    throw new Error(`Unexpected auth metadata: ${JSON.stringify(authMetadata)}`);
+  }
+
+  const registration = await fetch(`${baseUrl}/oauth/register`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      client_name: "oauth smoke test",
+      redirect_uris: [redirectUri],
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none"
+    })
+  }).then((r) => r.json());
+
+  if (!registration.client_id) {
+    throw new Error(`Registration failed: ${JSON.stringify(registration)}`);
+  }
+
+  const authorizeParams = new URLSearchParams({
+    response_type: "code",
+    client_id: registration.client_id,
+    redirect_uri: redirectUri,
+    scope: "telegram.notify",
+    state: "smoke-state",
+    resource: `${baseUrl}/mcp`,
+    code_challenge: codeChallenge,
+    code_challenge_method: "S256"
+  });
+
+  const authorizeResponse = await fetch(`${baseUrl}/oauth/authorize`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ ...Object.fromEntries(authorizeParams), password: loginPassword })
+  });
+
+  if (authorizeResponse.status !== 302) {
+    throw new Error(`Authorize failed: ${authorizeResponse.status} ${await authorizeResponse.text()}`);
+  }
+
+  const location = authorizeResponse.headers.get("location");
+  const callback = new URL(location);
+  const code = callback.searchParams.get("code");
+  if (!code || callback.searchParams.get("state") !== "smoke-state") {
+    throw new Error(`Unexpected authorization redirect: ${location}`);
+  }
+
+  const tokenResponse = await fetch(`${baseUrl}/oauth/token`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "authorization_code",
+      client_id: registration.client_id,
+      redirect_uri: redirectUri,
+      code,
+      code_verifier: codeVerifier,
+      resource: `${baseUrl}/mcp`
+    })
+  }).then((r) => r.json());
+
+  if (!tokenResponse.access_token || tokenResponse.token_type !== "Bearer") {
+    throw new Error(`Token exchange failed: ${JSON.stringify(tokenResponse)}`);
+  }
+
+  const init = await postMcp({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "oauth-smoke-test", version: "0.1.0" }
+    }
+  }, tokenResponse.access_token);
+
+  if (!init?.result?.serverInfo?.name) {
+    throw new Error(`Unexpected initialize response: ${JSON.stringify(init)}`);
+  }
+
+  console.log("oauth smoke ok");
+} finally {
+  child.kill("SIGTERM");
+}
