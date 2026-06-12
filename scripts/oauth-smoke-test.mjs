@@ -7,8 +7,9 @@ const loginPassword = "oauth-smoke-password";
 const redirectUri = "http://127.0.0.1/callback";
 const codeVerifier = "oauth-smoke-code-verifier-with-enough-length";
 const codeChallenge = createHash("sha256").update(codeVerifier).digest("base64url");
+const stateStore = process.env.STATE_STORE || "memory";
 
-const child = spawn(process.execPath, ["server.js"], {
+const child = spawn(process.execPath, ["app.js"], {
   env: {
     ...process.env,
     PORT: port,
@@ -19,7 +20,8 @@ const child = spawn(process.execPath, ["server.js"], {
     TELEGRAM_BOT_TOKEN: "",
     DEFAULT_CHAT_ID: "",
     ALLOWED_CHAT_IDS: "",
-    STATE_STORE: "memory",
+    STATE_STORE: stateStore,
+    REDIS_URL: process.env.REDIS_URL || "",
     LOG_LEVEL: "error"
   },
   stdio: ["ignore", "pipe", "pipe"]
@@ -75,7 +77,7 @@ try {
   }
 
   const authMetadata = await fetch(`${baseUrl}/.well-known/oauth-authorization-server`).then((r) => r.json());
-  if (!authMetadata.authorization_endpoint || !authMetadata.token_endpoint || !authMetadata.registration_endpoint) {
+  if (!authMetadata.authorization_endpoint || !authMetadata.token_endpoint || !authMetadata.registration_endpoint || authMetadata.resource_parameter_supported !== true) {
     throw new Error(`Unexpected auth metadata: ${JSON.stringify(authMetadata)}`);
   }
 
@@ -186,7 +188,7 @@ try {
     throw new Error(`Unexpected initialize response: ${JSON.stringify(init)}`);
   }
 
-  console.log("oauth smoke ok");
+  console.log(`oauth smoke ok (${stateStore})`);
 } finally {
   child.kill("SIGTERM");
 }
