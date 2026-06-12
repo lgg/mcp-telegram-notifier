@@ -1,6 +1,6 @@
 # Security notes
 
-This is a small PoC, but it performs a write action: it sends Telegram messages.
+This is a small personal MCP server, but it performs a write action: it sends Telegram messages.
 
 ## Main safety boundary
 
@@ -22,13 +22,13 @@ The first safety boundary is Telegram chat allowlisting:
 
 ### `noauth`
 
-Good for the first ChatGPT Developer Mode test because OpenAI's quickstart supports iterating without OAuth.
+Good only for first local/debug tests.
 
-Risk: `/mcp` is publicly reachable. Mitigation: Telegram delivery remains restricted by `ALLOWED_CHAT_IDS`.
+Risk: `/mcp` is publicly reachable. Mitigation: Telegram delivery remains restricted by `ALLOWED_CHAT_IDS`, but this mode is not recommended for a public domain.
 
 ### `oauth`
 
-OAuth-compatible mode for connector setups that require authorization.
+Recommended for ChatGPT connector usage.
 
 Implemented features:
 
@@ -37,15 +37,17 @@ Implemented features:
 - Dynamic Client Registration
 - Authorization Code flow
 - PKCE
-- Refresh tokens
+- Redis-backed OAuth clients/codes/tokens when `STATE_STORE=redis`
+- Refresh token grant with rotation
 - Bearer access token validation on `/mcp`
 - Resource/audience binding to the MCP URL
+- Simple password-attempt rate limiting for `/oauth/authorize`
 
 Limitations:
 
 - Single-user password gate via `OAUTH_LOGIN_PASSWORD`.
-- OAuth state is stored in memory; reconnect after container restart may be needed.
-- Not a production multi-user identity provider.
+- This is not a full multi-user identity provider.
+- Redis stores operational OAuth state for this personal MCP. Protect Redis by keeping it private inside Docker/Coolify and do not expose port `6379` publicly.
 
 ### `bearer`
 
@@ -68,10 +70,11 @@ Server-to-server clients may omit the `Origin` header; those requests are allowe
 - `TELEGRAM_TIMEOUT_MS` limits slow Telegram API calls.
 - `TELEGRAM_MIN_INTERVAL_MS` adds a simple per-process spacing between Telegram sends.
 - `MAX_MESSAGE_LENGTH` is clamped to Telegram-safe limits.
+- `OAUTH_LOGIN_MAX_ATTEMPTS` and `OAUTH_LOGIN_WINDOW_SECONDS` limit setup-password guessing.
 
 ## What not to do
 
 - Do not set `ALLOW_ANY_CHAT_ID=true` for a public endpoint.
+- Do not expose Redis publicly.
 - Do not expose tools that read environment variables or logs with secrets.
-- Do not treat this PoC OAuth server as a production identity provider.
-- Do not use this as a public bot backend without persistent token storage, stronger login, rate limiting, monitoring, and abuse controls.
+- Do not treat this as a public SaaS identity provider without a real IdP, monitoring, abuse controls, and audit logging.
