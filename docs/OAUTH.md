@@ -2,6 +2,8 @@
 
 OAuth mode is enabled by default in `docker-compose.yml` for Coolify + ChatGPT connector usage.
 
+Production runtime entrypoint is `app.js`; `server.js` is legacy/reference code.
+
 ## Minimal Coolify variables
 
 Set these variables in Coolify:
@@ -39,7 +41,9 @@ Stored state:
 - Refresh tokens with longer TTL
 - Login rate-limit counters
 
-Token and code Redis keys use SHA-256 fingerprints, not raw token strings.
+Token/code Redis keys use SHA-256 fingerprints, not raw token strings.
+
+Authorization codes and refresh tokens are consumed with Redis `GETDEL` when Redis is used, so normal replay/race reuse is rejected.
 
 ## Implemented OAuth endpoints
 
@@ -64,6 +68,7 @@ Token and code Redis keys use SHA-256 fingerprints, not raw token strings.
 - Bearer access token validation on `/mcp`
 - Resource/audience binding to the MCP URL
 - Optional strict resource requirement via `OAUTH_REQUIRE_RESOURCE=true`
+- Optional emergency client recovery via `OAUTH_ALLOW_CLIENT_RECOVERY=true`
 
 ## Login behavior
 
@@ -81,10 +86,18 @@ OAUTH_REQUIRE_RESOURCE=false
 
 The server still validates `resource` when present and binds issued tokens to this MCP server. Only set `OAUTH_REQUIRE_RESOURCE=true` after confirming your ChatGPT connector sends `resource` in every relevant request.
 
-## Smoke test
+`OAUTH_ALLOW_CLIENT_RECOVERY=false` should stay false in normal production. Enable it only temporarily after Redis data loss if ChatGPT still tries to use an old registered client id.
 
-Local OAuth flow and refresh-token rotation test:
+## Smoke tests
+
+Memory-backed OAuth flow and refresh-token rotation test:
 
 ```bash
 npm run smoke:oauth
+```
+
+Redis-backed OAuth flow and refresh-token rotation test:
+
+```bash
+STATE_STORE=redis REDIS_URL=redis://127.0.0.1:6379/0 OAUTH_SMOKE_PORT=18789 npm run smoke:oauth
 ```
