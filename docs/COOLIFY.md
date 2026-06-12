@@ -10,7 +10,8 @@ Recommended settings:
 
 - Source: GitHub repo
 - Build pack: Docker Compose
-- Compose file: `docker-compose.yml`
+- Preferred Compose file: `docker-compose.coolify.yml`
+- Legacy Compose file: `docker-compose.yml` still works, but may contain older cosmetic labels such as `APP_VERSION=0.4.0` and fixed `container_name` values
 - Runtime entrypoint: Dockerfile runs `node app.js`
 - Health endpoint: `/health`
 - Public URL for ChatGPT: `https://your-domain.example/mcp`
@@ -34,7 +35,7 @@ PUBLIC_BASE_URL=https://your-domain.example
 
 ## 4. Redis / OAuth state
 
-`docker-compose.yml` starts Redis and the app uses:
+`docker-compose.coolify.yml` starts Redis and the app uses:
 
 ```env
 STATE_STORE=redis
