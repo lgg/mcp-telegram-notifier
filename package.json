@@ -1,14 +1,14 @@
 {
   "name": "telegram-notifier-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Remote MCP server PoC for sending Telegram notifications from ChatGPT.",
   "type": "module",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
     "dev": "NODE_ENV=development node --watch server.js",
-    "check": "node --check server.js",
-    "inspect:mcp": "npx @modelcontextprotocol/inspector@latest --server-url http://localhost:${PORT:-8787}${MCP_PATH:-/mcp} --transport http",
+    "check": "node --check server.js && node --check scripts/health-check.mjs && node --check scripts/send-telegram-test.mjs && node --check scripts/smoke-test.mjs",
+    "smoke:server": "node scripts/smoke-test.mjs",
     "health": "node scripts/health-check.mjs",
     "telegram:test": "node scripts/send-telegram-test.mjs"
   },
