@@ -42,7 +42,7 @@ import {
   sendTelegramPhotos
 } from "./telegram.js";
 
-const parseModeSchema = z.enum(["plain", "MarkdownV2", "Markdown", "HTML"]).optional().describe("Telegram parse mode. Use MarkdownV2 for modern Telegram markdown, HTML for simple tags, plain/omitted for no markup.");
+const parseModeSchema = z.enum(["plain", "MarkdownV2", "Markdown", "HTML", "markdownv2", "markdown", "html", "mdv2"]).optional().describe("Telegram parse mode. Use MarkdownV2 for modern Telegram markdown, HTML for simple tags, plain/omitted for no markup.");
 const fileInputSchema = z.object({
   url: z.string().url().optional().describe("Public http(s) URL. Telegram will fetch it directly."),
   data_base64: z.string().optional().describe("Base64 file content. May include a data:...;base64, prefix."),
@@ -61,12 +61,13 @@ const sendMessageInputSchema = {
 };
 const resultSummaryInputSchema = { title: z.string().min(1).max(200), summary: z.string().min(1).max(12000), status: z.enum(["ok", "warning", "error", "info"]).default("info"), details: z.string().max(8000).optional(), chat_id: z.string().optional(), disable_notification: z.boolean().optional() };
 const sendDocumentInputSchema = { file: fileInputSchema, caption: z.string().max(4096).optional(), chat_id: z.string().optional(), parse_mode: parseModeSchema, disable_notification: z.boolean().optional() };
-const sendDocumentsInputSchema = { files: z.array(fileInputSchema).min(1).max(MAX_BATCH_ITEMS), caption: z.string().max(4096).optional(), chat_id: z.string().optional(), parse_mode: parseModeSchema, disable_notification: z.boolean().optional() };
+const sendDocumentsInputSchema = { files: z.array(fileInputSchema).min(1).max(MAX_BATCH_ITEMS), caption: z.string().max(4096).optional(), chat_id: z.string().optional(), parse_mode: parseModeSchema, disable_notification: z.boolean().optional(), continue_on_error: z.boolean().optional().describe("When true, keep sending remaining items and return per-item failures instead of stopping at first error.") };
 const sendPhotoInputSchema = { photo: fileInputSchema, caption: z.string().max(4096).optional(), chat_id: z.string().optional(), parse_mode: parseModeSchema, disable_notification: z.boolean().optional() };
-const sendPhotosInputSchema = { photos: z.array(fileInputSchema).min(1).max(MAX_BATCH_ITEMS), caption: z.string().max(4096).optional(), chat_id: z.string().optional(), parse_mode: parseModeSchema, disable_notification: z.boolean().optional() };
+const sendPhotosInputSchema = { photos: z.array(fileInputSchema).min(1).max(MAX_BATCH_ITEMS), caption: z.string().max(4096).optional(), chat_id: z.string().optional(), parse_mode: parseModeSchema, disable_notification: z.boolean().optional(), continue_on_error: z.boolean().optional().describe("When true, keep sending remaining items and return per-item failures instead of stopping at first error.") };
 
 const telegramOutputSchema = { ok: z.boolean(), chat_id: z.union([z.string(), z.number()]).optional(), message_id: z.number().optional(), date: z.number().optional(), text_preview: z.string().optional(), caption_preview: z.string().optional(), file_name: z.string().optional(), error: z.string().optional() };
-const batchOutputSchema = { ok: z.boolean(), count: z.number().optional(), messages: z.array(z.object({ ok: z.boolean(), chat_id: z.union([z.string(), z.number()]).optional(), message_id: z.number().optional(), date: z.number().optional(), caption_preview: z.string().optional(), file_name: z.string().optional() })).optional(), error: z.string().optional() };
+const batchMessageSchema = z.object({ ok: z.boolean(), chat_id: z.union([z.string(), z.number()]).optional(), message_id: z.number().optional(), date: z.number().optional(), caption_preview: z.string().optional(), file_name: z.string().optional(), item_index: z.number().optional(), error: z.string().optional() });
+const batchOutputSchema = { ok: z.boolean(), count: z.number().optional(), failed: z.number().optional(), messages: z.array(batchMessageSchema).optional(), error: z.string().optional() };
 
 export function configStatus() {
   return {
@@ -150,7 +151,7 @@ function createMcpServer() {
     outputSchema: batchOutputSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     ...toolMeta("Sending Telegram documents…", "Telegram documents sent")
-  }, async (args) => runTelegramTool("telegram documents", async () => sendTelegramDocuments({ chatId: sanitizeAndAuthorizeChatId(args.chat_id), files: args.files, caption: args.caption, parseMode: args.parse_mode, disableNotification: args.disable_notification })));
+  }, async (args) => runTelegramTool("telegram documents", async () => sendTelegramDocuments({ chatId: sanitizeAndAuthorizeChatId(args.chat_id), files: args.files, caption: args.caption, parseMode: args.parse_mode, disableNotification: args.disable_notification, continueOnError: args.continue_on_error })));
 
   server.registerTool("send_photo", {
     title: "Send Telegram photo",
@@ -168,7 +169,7 @@ function createMcpServer() {
     outputSchema: batchOutputSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     ...toolMeta("Sending Telegram photos…", "Telegram photos sent")
-  }, async (args) => runTelegramTool("telegram photos", async () => sendTelegramPhotos({ chatId: sanitizeAndAuthorizeChatId(args.chat_id), photos: args.photos, caption: args.caption, parseMode: args.parse_mode, disableNotification: args.disable_notification })));
+  }, async (args) => runTelegramTool("telegram photos", async () => sendTelegramPhotos({ chatId: sanitizeAndAuthorizeChatId(args.chat_id), photos: args.photos, caption: args.caption, parseMode: args.parse_mode, disableNotification: args.disable_notification, continueOnError: args.continue_on_error })));
 
   return server;
 }
@@ -177,10 +178,11 @@ async function runTelegramTool(label, fn) {
   const requestId = randomUUID();
   try {
     const result = await fn();
-    log("info", `${label} sent`, { requestId, count: result.count, chat_id: result.chat_id, message_id: result.message_id });
+    log("info", `${label} sent`, { requestId, count: result.count, failed: result.failed, chat_id: result.chat_id, message_id: result.message_id });
     const countInfo = result.count ? ` count=${result.count}` : "";
+    const failedInfo = result.failed ? ` failed=${result.failed}` : "";
     const messageInfo = result.message_id ? ` message_id=${result.message_id}` : "";
-    return toolResponse(`Telegram sent.${messageInfo}${countInfo}`, result);
+    return toolResponse(`Telegram sent.${messageInfo}${countInfo}${failedInfo}`, result, result.ok === false);
   } catch (error) {
     const failure = { ok: false, error: error.message };
     log("error", `${label} failed`, { requestId, error: error.message });

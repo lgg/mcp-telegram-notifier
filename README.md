@@ -64,40 +64,21 @@ During OAuth authorization, ChatGPT should open a login page from this MCP serve
 | `send_message` | write | Sends custom Telegram text with optional `MarkdownV2`, `Markdown`, or `HTML`. |
 | `send_result_summary` | write | Sends a formatted result/completion notification with `ok`, `warning`, `error`, or `info` status. |
 | `send_document` | write | Sends one file/document from public URL or base64 content. |
-| `send_documents` | write | Sends multiple files/documents sequentially, max `MAX_BATCH_ITEMS`. |
+| `send_documents` | write | Sends multiple files/documents sequentially, max `MAX_BATCH_ITEMS`. Supports `continue_on_error`. |
 | `send_photo` | write | Sends one image/photo from public URL or base64 content. |
-| `send_photos` | write | Sends multiple images/photos sequentially, max `MAX_BATCH_ITEMS`. |
+| `send_photos` | write | Sends multiple images/photos sequentially, max `MAX_BATCH_ITEMS`. Supports `continue_on_error`. |
 
 ## Markdown / HTML notes
 
-Telegram is strict about formatting. For modern Markdown use:
+Telegram is strict about formatting. For modern Markdown use `parse_mode=MarkdownV2`. MarkdownV2 requires escaping many special characters. If escaping is annoying, use `parse_mode=HTML` with simple Telegram-supported tags.
 
-```json
-{"parse_mode":"MarkdownV2","text":"*bold* _italic_ `code`"}
-```
-
-MarkdownV2 requires escaping many special characters. If escaping is annoying, use `parse_mode=HTML` with simple tags like `<b>`, `<i>`, `<code>`, `<pre>`, `<a href="...">`.
+Formatted text/captions are not silently truncated. If `parse_mode` is set and text is too long, the tool returns an error instead of cutting the string and breaking Markdown/HTML tags. Plain text can still be truncated safely.
 
 ## File/photo input formats
 
-Every file/photo item supports either a public URL:
+Every file/photo item supports either a public `http(s)` URL or base64 content with `data_base64`, `filename`, and `mime_type`.
 
-```json
-{
-  "url": "https://example.com/report.pdf",
-  "filename": "report.pdf"
-}
-```
-
-or base64 content:
-
-```json
-{
-  "data_base64": "JVBERi0xLjQK...",
-  "filename": "report.pdf",
-  "mime_type": "application/pdf"
-}
-```
+Base64 inputs are validated before upload. Empty/invalid payloads are rejected, blank filenames fall back to `upload.bin`, and blank MIME types fall back to `application/octet-stream`.
 
 For bigger files, prefer public URL mode. Base64 uploads are limited by `MAX_FILE_BYTES` and by practical MCP/tool payload limits.
 
@@ -110,7 +91,7 @@ MAX_FILE_BYTES=15728640
 MAX_BATCH_ITEMS=10
 ```
 
-`send_documents` and `send_photos` send items sequentially, not as Telegram media groups. This is more reliable for mixed URL/base64 inputs and gives one result per item.
+`send_documents` and `send_photos` send items sequentially, not as Telegram media groups. This is more reliable for mixed URL/base64 inputs and gives one result per item. Set `continue_on_error=true` to keep sending remaining items and receive per-item failure records.
 
 ## Endpoints
 
@@ -163,6 +144,7 @@ Smoke tests:
 npm run check
 npm run smoke:server
 npm run smoke:oauth
+npm run smoke:telegram-helpers
 ```
 
 Redis OAuth smoke test:
