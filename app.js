@@ -1,0 +1,63 @@
+import { createServer } from "node:http";
+import { APP_NAME, APP_VERSION, HOST, MCP_AUTH_MODE, MCP_PATH, PORT, PUBLIC_BASE_URL, getCorsHeaders, isOriginAllowed, log } from "./src/config.js";
+import { writeJson, writeText } from "./src/http-utils.js";
+import { configStatus, handleMcpRequest } from "./src/mcp.js";
+import { handleOAuthAuthorize, handleOAuthRegister, handleOAuthToken, oauthMetadata, protectedResourceMetadata } from "./src/oauth.js";
+import { closeStateStore, initStateStore } from "./src/state-store.js";
+
+const mcpMethods = new Set(["POST", "GET", "DELETE"]);
+
+function isProtectedResourceMetadataPath(pathname) {
+  return pathname === "/.well-known/oauth-protected-resource" || pathname === `/.well-known/oauth-protected-resource${MCP_PATH}`;
+}
+
+function oauthDisabledNotFound(res) {
+  writeJson(res, 404, { ok: false, error: "Not found" });
+}
+
+const httpServer = createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
+    const corsHeaders = getCorsHeaders(req);
+    if (req.method === "OPTIONS" && (url.pathname === MCP_PATH || url.pathname.startsWith("/oauth/"))) {
+      if (!isOriginAllowed(req)) return writeJson(res, 403, { ok: false, error: "Origin is not allowed." }, corsHeaders);
+      res.writeHead(204, corsHeaders); res.end(); return;
+    }
+    if (req.method === "GET" && url.pathname === "/") return writeText(res, 200, `${APP_NAME} is running. MCP endpoint: ${MCP_PATH}\n`);
+    if (req.method === "GET" && url.pathname === "/health") return writeJson(res, 200, { ok: true, service: APP_NAME, version: APP_VERSION, time: new Date().toISOString() });
+    if (req.method === "GET" && url.pathname === "/ready") {
+      const status = configStatus();
+      const ready = status.auth_ready && status.telegram_ready && status.state_store_ready;
+      return writeJson(res, ready ? 200 : 503, { ok: ready, ...status });
+    }
+    if (req.method === "GET" && isProtectedResourceMetadataPath(url.pathname)) {
+      if (MCP_AUTH_MODE !== "oauth") return oauthDisabledNotFound(res);
+      return writeJson(res, 200, protectedResourceMetadata(req));
+    }
+    if (req.method === "GET" && (url.pathname === "/.well-known/oauth-authorization-server" || url.pathname === "/.well-known/openid-configuration")) {
+      if (MCP_AUTH_MODE !== "oauth") return oauthDisabledNotFound(res);
+      return writeJson(res, 200, oauthMetadata(req));
+    }
+    if (url.pathname === "/oauth/register") { if (MCP_AUTH_MODE !== "oauth") return oauthDisabledNotFound(res); return handleOAuthRegister(req, res); }
+    if (url.pathname === "/oauth/authorize") { if (MCP_AUTH_MODE !== "oauth") return oauthDisabledNotFound(res); return handleOAuthAuthorize(req, res, url); }
+    if (url.pathname === "/oauth/token") { if (MCP_AUTH_MODE !== "oauth") return oauthDisabledNotFound(res); return handleOAuthToken(req, res); }
+    if (url.pathname === MCP_PATH && req.method && mcpMethods.has(req.method)) return handleMcpRequest(req, res);
+    writeJson(res, 404, { ok: false, error: "Not found" });
+  } catch (error) {
+    log("error", "http request failed", { error: error.message });
+    if (!res.headersSent) writeJson(res, 500, { ok: false, error: "Internal server error" });
+  }
+});
+
+async function shutdown(signal) {
+  log("info", `${signal} received, shutting down`);
+  httpServer.close(async () => {
+    await closeStateStore();
+    process.exit(0);
+  });
+}
+
+await initStateStore();
+httpServer.listen(PORT, HOST, () => log("info", "server started", { service: APP_NAME, version: APP_VERSION, url: `http://${HOST}:${PORT}${MCP_PATH}`, auth_mode: MCP_AUTH_MODE, public_base_url_configured: Boolean(PUBLIC_BASE_URL) }));
+process.on("SIGTERM", () => { void shutdown("SIGTERM"); });
+process.on("SIGINT", () => { void shutdown("SIGINT"); });
