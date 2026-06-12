@@ -5,17 +5,15 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import { z } from "zod";
 
 const APP_NAME = env("APP_NAME", "telegram-notifier-mcp");
-const APP_VERSION = env("APP_VERSION", "0.3.0");
+const APP_VERSION = env("APP_VERSION", "0.3.1");
 const PORT = clampNumber(numberEnv("PORT", 8787), 1, 65535);
 const HOST = env("HOST", "0.0.0.0");
 const MCP_PATH = normalizePath(env("MCP_PATH", "/mcp"));
-const PUBLIC_BASE_URL = trimTrailingSlash(env("PUBLIC_BASE_URL", ""));
+const PUBLIC_BASE_URL = normalizePublicBaseUrl(env("PUBLIC_BASE_URL", "") || inferCoolifyPublicBaseUrl());
 const TELEGRAM_BOT_TOKEN = env("TELEGRAM_BOT_TOKEN", "");
 const DEFAULT_CHAT_ID = env("DEFAULT_CHAT_ID", "");
 const ALLOWED_CHAT_IDS_RAW = parseCsv(env("ALLOWED_CHAT_IDS", ""));
-const ALLOWED_CHAT_IDS = ALLOWED_CHAT_IDS_RAW.length > 0
-  ? ALLOWED_CHAT_IDS_RAW
-  : (DEFAULT_CHAT_ID ? [DEFAULT_CHAT_ID] : []);
+const ALLOWED_CHAT_IDS = ALLOWED_CHAT_IDS_RAW.length > 0 ? ALLOWED_CHAT_IDS_RAW : (DEFAULT_CHAT_ID ? [DEFAULT_CHAT_ID] : []);
 const ALLOW_ANY_CHAT_ID = boolEnv("ALLOW_ANY_CHAT_ID", false);
 const MCP_AUTH_MODE = normalizeAuthMode(env("MCP_AUTH_MODE", env("MCP_AUTH_TOKEN", "") ? "bearer" : "noauth"));
 const MCP_AUTH_TOKEN = env("MCP_AUTH_TOKEN", "");
@@ -68,6 +66,28 @@ function trimTrailingSlash(value) {
   return trimmed.endsWith("/") ? trimmed.slice(0, -1) : trimmed;
 }
 
+function normalizePublicBaseUrl(value) {
+  const trimmed = trimTrailingSlash(value);
+  if (!trimmed) return "";
+  if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed;
+  return `https://${trimmed}`;
+}
+
+function inferCoolifyPublicBaseUrl() {
+  const directNames = ["COOLIFY_FQDN", "COOLIFY_URL", "SERVICE_FQDN", "SERVICE_URL", "APP_FQDN", "APP_URL"];
+
+  for (const name of directNames) {
+    if (process.env[name]) return process.env[name];
+  }
+
+  for (const [name, value] of Object.entries(process.env)) {
+    if (!value) continue;
+    if (name.startsWith("SERVICE_FQDN_") || name.startsWith("SERVICE_URL_")) return value;
+  }
+
+  return "";
+}
+
 function normalizeAuthMode(value) {
   const normalized = String(value || "noauth").trim().toLowerCase();
   if (["noauth", "bearer", "oauth"].includes(normalized)) return normalized;
@@ -81,10 +101,7 @@ function normalizeLogLevel(value) {
 }
 
 function parseCsv(value) {
-  return String(value ?? "")
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
+  return String(value ?? "").split(",").map((item) => item.trim()).filter(Boolean);
 }
 
 function log(level, message, extra = {}) {
@@ -108,11 +125,15 @@ function writeHtml(res, statusCode, body, headers = {}) {
   res.end(body);
 }
 
+function forwardedHeader(req, name) {
+  return String(req.headers[name] || "").split(",")[0]?.trim() || "";
+}
+
 function getExternalBaseUrl(req) {
   if (PUBLIC_BASE_URL) return PUBLIC_BASE_URL;
-  const proto = req.headers["x-forwarded-proto"]?.split(",")[0]?.trim() || "http";
-  const host = req.headers["x-forwarded-host"]?.split(",")[0]?.trim() || req.headers.host || `localhost:${PORT}`;
-  return `${proto}://${host}`;
+  const proto = forwardedHeader(req, "x-forwarded-proto") || forwardedHeader(req, "x-forwarded-scheme") || "http";
+  const host = forwardedHeader(req, "x-forwarded-host") || req.headers.host || `localhost:${PORT}`;
+  return normalizePublicBaseUrl(`${proto}://${host}`);
 }
 
 function getResourceUrl(req) {
@@ -134,23 +155,18 @@ function isValidHttpsOrLocalUrl(value) {
 
 function getCorsHeaders(req) {
   const origin = req.headers.origin;
-  const allowOrigin = ALLOWED_ORIGINS.length === 0
-    ? (origin || "*")
-    : (origin && ALLOWED_ORIGINS.includes(origin) ? origin : "");
-
+  const allowOrigin = ALLOWED_ORIGINS.length === 0 ? (origin || "*") : (origin && ALLOWED_ORIGINS.includes(origin) ? origin : "");
   const headers = {
     "Access-Control-Allow-Methods": "POST, GET, DELETE, OPTIONS",
     "Access-Control-Allow-Headers": "content-type, authorization, mcp-session-id, mcp-protocol-version",
     "Access-Control-Expose-Headers": "Mcp-Session-Id",
     "Vary": "Origin"
   };
-
   if (allowOrigin) headers["Access-Control-Allow-Origin"] = allowOrigin;
   return headers;
 }
 
 function isOriginAllowed(req) {
-  // Server-to-server clients often omit Origin. Browser clients must match ALLOWED_ORIGINS when configured.
   if (ALLOWED_ORIGINS.length === 0) return true;
   const origin = req.headers.origin;
   if (!origin) return true;
@@ -158,9 +174,7 @@ function isOriginAllowed(req) {
 }
 
 function getSecuritySchemes() {
-  if (MCP_AUTH_MODE === "bearer" || MCP_AUTH_MODE === "oauth") {
-    return [{ type: "http", scheme: "bearer" }];
-  }
+  if (MCP_AUTH_MODE === "bearer" || MCP_AUTH_MODE === "oauth") return [{ type: "http", scheme: "bearer" }];
   return [{ type: "noauth" }];
 }
 
@@ -170,9 +184,15 @@ function getBearerToken(req) {
   return match?.[1] ?? "";
 }
 
+function safeEqual(a, b) {
+  const left = Buffer.from(String(a));
+  const right = Buffer.from(String(b));
+  if (left.length !== right.length) return false;
+  return timingSafeEqual(left, right);
+}
+
 function isAuthorized(req) {
   if (MCP_AUTH_MODE === "noauth") return true;
-
   const token = getBearerToken(req);
   if (!token) return false;
 
@@ -193,13 +213,6 @@ function isAuthorized(req) {
   return false;
 }
 
-function safeEqual(a, b) {
-  const left = Buffer.from(String(a));
-  const right = Buffer.from(String(b));
-  if (left.length !== right.length) return false;
-  return timingSafeEqual(left, right);
-}
-
 function unauthorizedHeaders(req) {
   const headers = getCorsHeaders(req);
   if (MCP_AUTH_MODE === "oauth") {
@@ -212,24 +225,14 @@ function unauthorizedHeaders(req) {
 
 function sanitizeChatId(chatId) {
   const normalized = String(chatId ?? "").trim();
-  if (!normalized) return DEFAULT_CHAT_ID;
-  return normalized;
+  return normalized || DEFAULT_CHAT_ID;
 }
 
 function assertChatAllowed(chatId) {
-  if (!chatId) {
-    throw new Error("No Telegram chat_id configured. Set DEFAULT_CHAT_ID or pass chat_id.");
-  }
-
+  if (!chatId) throw new Error("No Telegram chat_id configured. Set DEFAULT_CHAT_ID or pass chat_id.");
   if (ALLOW_ANY_CHAT_ID) return;
-
-  if (ALLOWED_CHAT_IDS.length === 0) {
-    throw new Error("No allowed Telegram chat IDs configured. Set ALLOWED_CHAT_IDS or DEFAULT_CHAT_ID.");
-  }
-
-  if (!ALLOWED_CHAT_IDS.includes(String(chatId))) {
-    throw new Error("This chat_id is not allowed by ALLOWED_CHAT_IDS.");
-  }
+  if (ALLOWED_CHAT_IDS.length === 0) throw new Error("No allowed Telegram chat IDs configured. Set ALLOWED_CHAT_IDS or DEFAULT_CHAT_ID.");
+  if (!ALLOWED_CHAT_IDS.includes(String(chatId))) throw new Error("This chat_id is not allowed by ALLOWED_CHAT_IDS.");
 }
 
 function truncateTelegramText(text) {
@@ -239,23 +242,9 @@ function truncateTelegramText(text) {
 }
 
 function formatResultSummary({ title, summary, status, details }) {
-  const emojiByStatus = {
-    ok: "✅",
-    warning: "⚠️",
-    error: "❌",
-    info: "ℹ️"
-  };
-  const emoji = emojiByStatus[status] ?? "ℹ️";
-  const lines = [
-    `${emoji} ${title.trim()}`,
-    "",
-    summary.trim()
-  ];
-
-  if (details?.trim()) {
-    lines.push("", "Details:", details.trim());
-  }
-
+  const emojiByStatus = { ok: "✅", warning: "⚠️", error: "❌", info: "ℹ️" };
+  const lines = [`${emojiByStatus[status] ?? "ℹ️"} ${title.trim()}`, "", summary.trim()];
+  if (details?.trim()) lines.push("", "Details:", details.trim());
   return lines.join("\n");
 }
 
@@ -263,32 +252,21 @@ async function waitForTelegramRateLimit() {
   if (TELEGRAM_MIN_INTERVAL_MS <= 0) return;
   const now = Date.now();
   const waitMs = lastTelegramSendAt + TELEGRAM_MIN_INTERVAL_MS - now;
-  if (waitMs > 0) {
-    await new Promise((resolve) => setTimeout(resolve, waitMs));
-  }
+  if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
 }
 
 async function sendTelegramMessage({ chatId, text, parseMode, disableNotification }) {
-  if (!TELEGRAM_BOT_TOKEN) {
-    throw new Error("TELEGRAM_BOT_TOKEN is not configured.");
-  }
-
+  if (!TELEGRAM_BOT_TOKEN) throw new Error("TELEGRAM_BOT_TOKEN is not configured.");
   await waitForTelegramRateLimit();
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), TELEGRAM_TIMEOUT_MS);
 
   try {
-    const url = `https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`;
-    const payload = {
-      chat_id: chatId,
-      text: truncateTelegramText(text),
-      disable_notification: Boolean(disableNotification)
-    };
-
+    const payload = { chat_id: chatId, text: truncateTelegramText(text), disable_notification: Boolean(disableNotification) };
     if (parseMode) payload.parse_mode = parseMode;
 
-    const response = await fetch(url, {
+    const response = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(payload),
@@ -296,14 +274,12 @@ async function sendTelegramMessage({ chatId, text, parseMode, disableNotificatio
     });
 
     const data = await response.json().catch(() => ({}));
-
     if (!response.ok || data.ok !== true) {
       const description = data.description || `${response.status} ${response.statusText}`;
       throw new Error(`Telegram API error: ${description}`);
     }
 
     lastTelegramSendAt = Date.now();
-
     return {
       ok: true,
       chat_id: data.result?.chat?.id ?? chatId,
@@ -312,9 +288,7 @@ async function sendTelegramMessage({ chatId, text, parseMode, disableNotificatio
       text_preview: payload.text.slice(0, 280)
     };
   } catch (error) {
-    if (error?.name === "AbortError") {
-      throw new Error(`Telegram API timeout after ${TELEGRAM_TIMEOUT_MS}ms.`);
-    }
+    if (error?.name === "AbortError") throw new Error(`Telegram API timeout after ${TELEGRAM_TIMEOUT_MS}ms.`);
     throw error;
   } finally {
     clearTimeout(timeout);
@@ -324,13 +298,12 @@ async function sendTelegramMessage({ chatId, text, parseMode, disableNotificatio
 function authReady() {
   if (MCP_AUTH_MODE === "noauth") return true;
   if (MCP_AUTH_MODE === "bearer") return Boolean(MCP_AUTH_TOKEN);
-  if (MCP_AUTH_MODE === "oauth") return Boolean(OAUTH_LOGIN_PASSWORD && (PUBLIC_BASE_URL || process.env.NODE_ENV !== "production"));
+  if (MCP_AUTH_MODE === "oauth") return Boolean(OAUTH_LOGIN_PASSWORD);
   return false;
 }
 
 function telegramConfigStatus() {
   const telegramReady = Boolean(TELEGRAM_BOT_TOKEN && DEFAULT_CHAT_ID && (ALLOW_ANY_CHAT_ID || ALLOWED_CHAT_IDS.length > 0));
-
   return {
     app_name: APP_NAME,
     app_version: APP_VERSION,
@@ -339,6 +312,7 @@ function telegramConfigStatus() {
     auth_ready: authReady(),
     oauth_ready: MCP_AUTH_MODE !== "oauth" || Boolean(OAUTH_LOGIN_PASSWORD),
     public_base_url_configured: Boolean(PUBLIC_BASE_URL),
+    public_base_url_auto_detected: Boolean(inferCoolifyPublicBaseUrl()),
     telegram_ready: telegramReady,
     telegram_bot_token_configured: Boolean(TELEGRAM_BOT_TOKEN),
     default_chat_id_configured: Boolean(DEFAULT_CHAT_ID),
@@ -377,22 +351,14 @@ const telegramOutputSchema = {
 };
 
 function toolResponse(message, structuredContent, isError = false) {
-  return {
-    isError,
-    content: [{ type: "text", text: message }],
-    structuredContent
-  };
+  return { isError, content: [{ type: "text", text: message }], structuredContent };
 }
 
 function baseToolMeta(invoking, invoked) {
   const securitySchemes = getSecuritySchemes();
   return {
     securitySchemes,
-    _meta: {
-      securitySchemes,
-      "openai/toolInvocation/invoking": invoking,
-      "openai/toolInvocation/invoked": invoked
-    }
+    _meta: { securitySchemes, "openai/toolInvocation/invoking": invoking, "openai/toolInvocation/invoked": invoked }
   };
 }
 
@@ -413,6 +379,7 @@ function createMcpServer() {
         auth_ready: z.boolean(),
         oauth_ready: z.boolean(),
         public_base_url_configured: z.boolean(),
+        public_base_url_auto_detected: z.boolean(),
         telegram_ready: z.boolean(),
         telegram_bot_token_configured: z.boolean(),
         default_chat_id_configured: z.boolean(),
@@ -426,10 +393,7 @@ function createMcpServer() {
       annotations: { readOnlyHint: true, openWorldHint: false },
       ...baseToolMeta("Checking config…", "Config checked")
     },
-    async () => {
-      const status = telegramConfigStatus();
-      return toolResponse(`Config status for ${APP_NAME}.`, status);
-    }
+    async () => toolResponse(`Config status for ${APP_NAME}.`, telegramConfigStatus())
   );
 
   server.registerTool(
@@ -447,12 +411,7 @@ function createMcpServer() {
       try {
         const chatId = sanitizeChatId(args.chat_id);
         assertChatAllowed(chatId);
-        const result = await sendTelegramMessage({
-          chatId,
-          text: args.text,
-          parseMode: args.parse_mode,
-          disableNotification: args.disable_notification
-        });
+        const result = await sendTelegramMessage({ chatId, text: args.text, parseMode: args.parse_mode, disableNotification: args.disable_notification });
         log("info", "telegram message sent", { requestId, chat_id: result.chat_id, message_id: result.message_id });
         return toolResponse(`Telegram message sent. message_id=${result.message_id}`, result);
       } catch (error) {
@@ -478,12 +437,7 @@ function createMcpServer() {
       try {
         const chatId = sanitizeChatId(args.chat_id);
         assertChatAllowed(chatId);
-        const text = formatResultSummary(args);
-        const result = await sendTelegramMessage({
-          chatId,
-          text,
-          disableNotification: args.disable_notification
-        });
+        const result = await sendTelegramMessage({ chatId, text: formatResultSummary(args), disableNotification: args.disable_notification });
         log("info", "telegram summary sent", { requestId, chat_id: result.chat_id, message_id: result.message_id });
         return toolResponse(`Telegram result summary sent. message_id=${result.message_id}`, result);
       } catch (error) {
@@ -509,15 +463,10 @@ async function handleMcpRequest(req, res) {
     return;
   }
 
-  for (const [name, value] of Object.entries(corsHeaders)) {
-    res.setHeader(name, value);
-  }
+  for (const [name, value] of Object.entries(corsHeaders)) res.setHeader(name, value);
 
   const server = createMcpServer();
-  const transport = new StreamableHTTPServerTransport({
-    sessionIdGenerator: undefined,
-    enableJsonResponse: true
-  });
+  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
 
   res.on("close", () => {
     transport.close();
@@ -548,7 +497,7 @@ async function readParams(req) {
   const body = await readRequestBody(req);
   const contentType = req.headers["content-type"] || "";
   if (contentType.includes("application/json")) {
-    return Object.fromEntries(Object.entries(JSON.parse(body || "{}")).map(([k, v]) => [k, String(v)]));
+    return Object.fromEntries(Object.entries(JSON.parse(body || "{}")).map(([key, value]) => [key, String(value)]));
   }
   return Object.fromEntries(new URLSearchParams(body));
 }
@@ -571,15 +520,9 @@ function verifyPkce({ verifier, challenge, method }) {
 
 function cleanupOAuthState() {
   const now = Date.now();
-  for (const [code, record] of oauthCodes.entries()) {
-    if (record.expiresAt <= now) oauthCodes.delete(code);
-  }
-  for (const [token, record] of oauthAccessTokens.entries()) {
-    if (record.expiresAt <= now) oauthAccessTokens.delete(token);
-  }
-  for (const [token, record] of oauthRefreshTokens.entries()) {
-    if (record.expiresAt <= now) oauthRefreshTokens.delete(token);
-  }
+  for (const [code, record] of oauthCodes.entries()) if (record.expiresAt <= now) oauthCodes.delete(code);
+  for (const [token, record] of oauthAccessTokens.entries()) if (record.expiresAt <= now) oauthAccessTokens.delete(token);
+  for (const [token, record] of oauthRefreshTokens.entries()) if (record.expiresAt <= now) oauthRefreshTokens.delete(token);
 }
 
 function oauthMetadata(req) {
@@ -624,12 +567,7 @@ async function handleOAuthRegister(req, res) {
   }
 
   const clientId = `mcp_${randomToken(18)}`;
-  const client = {
-    clientId,
-    clientName: String(body.client_name || "MCP OAuth Client"),
-    redirectUris,
-    createdAt: Math.floor(Date.now() / 1000)
-  };
+  const client = { clientId, clientName: String(body.client_name || "MCP OAuth Client"), redirectUris, createdAt: Math.floor(Date.now() / 1000) };
   oauthClients.set(clientId, client);
 
   writeJson(res, 201, {
@@ -650,15 +588,17 @@ function validateAuthorizeParams(url) {
   const responseType = params.get("response_type") || "";
   const codeChallenge = params.get("code_challenge") || "";
   const codeChallengeMethod = params.get("code_challenge_method") || "plain";
-  const resource = params.get("resource") || "";
 
   const client = oauthClients.get(clientId);
   if (!client) return { error: "invalid_client" };
   if (responseType !== "code") return { error: "unsupported_response_type" };
   if (!client.redirectUris.includes(redirectUri)) return { error: "invalid_redirect_uri" };
   if (codeChallenge && !["plain", "S256"].includes(codeChallengeMethod)) return { error: "invalid_request" };
+  return { client, redirectUri, codeChallenge, codeChallengeMethod };
+}
 
-  return { client, redirectUri, codeChallenge, codeChallengeMethod, resource };
+function escapeHtml(value) {
+  return String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\"", "&quot;").replaceAll("'", "&#039;");
 }
 
 function oauthLoginHtml(url, error = "") {
@@ -685,7 +625,7 @@ function oauthLoginHtml(url, error = "") {
 <body>
   <main>
     <h1>Connect Telegram Notifier MCP</h1>
-    <p>Enter the one-time setup password from your Coolify environment to authorize ChatGPT.</p>
+    <p>Enter the setup password from your Coolify environment to authorize ChatGPT.</p>
     <form method="post" action="/oauth/authorize">
       ${hidden}
       <label for="password">Setup password</label>
@@ -698,21 +638,7 @@ function oauthLoginHtml(url, error = "") {
 </html>`;
 }
 
-function escapeHtml(value) {
-  return String(value)
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#039;");
-}
-
 async function handleOAuthAuthorize(req, res, url) {
-  if (MCP_AUTH_MODE !== "oauth") {
-    writeJson(res, 404, { error: "not_found" });
-    return;
-  }
-
   if (!OAUTH_LOGIN_PASSWORD) {
     writeHtml(res, 503, "<h1>OAuth is not ready</h1><p>Set OAUTH_LOGIN_PASSWORD.</p>");
     return;
@@ -735,9 +661,7 @@ async function handleOAuthAuthorize(req, res, url) {
 
   const params = await readParams(req);
   const postedUrl = new URL(`${getExternalBaseUrl(req)}/oauth/authorize`);
-  for (const [key, value] of Object.entries(params)) {
-    if (key !== "password") postedUrl.searchParams.set(key, value);
-  }
+  for (const [key, value] of Object.entries(params)) if (key !== "password") postedUrl.searchParams.set(key, value);
 
   const validated = validateAuthorizeParams(postedUrl);
   if (validated.error) {
@@ -765,7 +689,6 @@ async function handleOAuthAuthorize(req, res, url) {
   const redirect = new URL(validated.redirectUri);
   redirect.searchParams.set("code", code);
   if (params.state) redirect.searchParams.set("state", params.state);
-
   res.writeHead(302, { location: redirect.toString() });
   res.end();
 }
@@ -778,16 +701,10 @@ async function handleOAuthToken(req, res) {
 
   cleanupOAuthState();
   const params = await readParams(req);
-  const grantType = params.grant_type;
 
-  if (grantType === "authorization_code") {
+  if (params.grant_type === "authorization_code") {
     const record = oauthCodes.get(params.code);
-    if (!record) {
-      writeJson(res, 400, { error: "invalid_grant" });
-      return;
-    }
-
-    if (record.clientId !== params.client_id || record.redirectUri !== params.redirect_uri) {
+    if (!record || record.clientId !== params.client_id || record.redirectUri !== params.redirect_uri) {
       writeJson(res, 400, { error: "invalid_grant" });
       return;
     }
@@ -801,18 +718,8 @@ async function handleOAuthToken(req, res) {
     const accessToken = randomToken(32);
     const refreshToken = randomToken(32);
     const now = Date.now();
-    oauthAccessTokens.set(accessToken, {
-      clientId: record.clientId,
-      resource: record.resource,
-      scope: record.scope,
-      expiresAt: now + OAUTH_ACCESS_TOKEN_TTL_SECONDS * 1000
-    });
-    oauthRefreshTokens.set(refreshToken, {
-      clientId: record.clientId,
-      resource: record.resource,
-      scope: record.scope,
-      expiresAt: now + OAUTH_REFRESH_TOKEN_TTL_SECONDS * 1000
-    });
+    oauthAccessTokens.set(accessToken, { clientId: record.clientId, resource: record.resource, scope: record.scope, expiresAt: now + OAUTH_ACCESS_TOKEN_TTL_SECONDS * 1000 });
+    oauthRefreshTokens.set(refreshToken, { clientId: record.clientId, resource: record.resource, scope: record.scope, expiresAt: now + OAUTH_REFRESH_TOKEN_TTL_SECONDS * 1000 });
 
     writeJson(res, 200, {
       access_token: accessToken,
@@ -824,7 +731,7 @@ async function handleOAuthToken(req, res) {
     return;
   }
 
-  if (grantType === "refresh_token") {
+  if (params.grant_type === "refresh_token") {
     const record = oauthRefreshTokens.get(params.refresh_token);
     if (!record || record.clientId !== params.client_id) {
       writeJson(res, 400, { error: "invalid_grant" });
@@ -832,19 +739,8 @@ async function handleOAuthToken(req, res) {
     }
 
     const accessToken = randomToken(32);
-    oauthAccessTokens.set(accessToken, {
-      clientId: record.clientId,
-      resource: record.resource,
-      scope: record.scope,
-      expiresAt: Date.now() + OAUTH_ACCESS_TOKEN_TTL_SECONDS * 1000
-    });
-
-    writeJson(res, 200, {
-      access_token: accessToken,
-      token_type: "Bearer",
-      expires_in: OAUTH_ACCESS_TOKEN_TTL_SECONDS,
-      scope: record.scope
-    }, { "cache-control": "no-store", pragma: "no-cache" });
+    oauthAccessTokens.set(accessToken, { clientId: record.clientId, resource: record.resource, scope: record.scope, expiresAt: Date.now() + OAUTH_ACCESS_TOKEN_TTL_SECONDS * 1000 });
+    writeJson(res, 200, { access_token: accessToken, token_type: "Bearer", expires_in: OAUTH_ACCESS_TOKEN_TTL_SECONDS, scope: record.scope }, { "cache-control": "no-store", pragma: "no-cache" });
     return;
   }
 
@@ -880,12 +776,7 @@ const httpServer = createServer(async (req, res) => {
     }
 
     if (req.method === "GET" && url.pathname === "/health") {
-      writeJson(res, 200, {
-        ok: true,
-        service: APP_NAME,
-        version: APP_VERSION,
-        time: new Date().toISOString()
-      });
+      writeJson(res, 200, { ok: true, service: APP_NAME, version: APP_VERSION, time: new Date().toISOString() });
       return;
     }
 
@@ -959,6 +850,7 @@ httpServer.listen(PORT, HOST, () => {
     version: APP_VERSION,
     url: `http://${HOST}:${PORT}${MCP_PATH}`,
     auth_mode: MCP_AUTH_MODE,
+    public_base_url_configured: Boolean(PUBLIC_BASE_URL),
     oauth_ready: MCP_AUTH_MODE !== "oauth" || Boolean(OAUTH_LOGIN_PASSWORD),
     telegram_configured: Boolean(TELEGRAM_BOT_TOKEN && DEFAULT_CHAT_ID)
   });
