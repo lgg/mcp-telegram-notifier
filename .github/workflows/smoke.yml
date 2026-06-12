@@ -16,6 +16,7 @@ jobs:
       - run: npm install --no-audit --no-fund
       - run: npm run check
       - run: npm run smoke:server
+      - run: npm run smoke:oauth
 
   docker-build:
     runs-on: ubuntu-latest
