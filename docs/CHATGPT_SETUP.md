@@ -2,6 +2,21 @@
 
 Use this after the service is deployed and reachable via HTTPS.
 
+## Recommended mode for first test
+
+Use no-auth MCP at the protocol layer, with Telegram delivery restricted by chat allowlist:
+
+```env
+MCP_AUTH_MODE=noauth
+MCP_AUTH_TOKEN=
+ALLOWED_CHAT_IDS=<your Telegram chat id>
+ALLOW_ANY_CHAT_ID=false
+```
+
+This is the most compatible mode for ChatGPT Developer Mode connector testing.
+
+Do not enable `MCP_AUTH_MODE=bearer` unless your ChatGPT connector/proxy setup can send an `Authorization: Bearer ...` header. Full OAuth is not implemented in this PoC.
+
 ## URL
 
 Use the MCP endpoint URL, not the root URL:
@@ -22,7 +37,13 @@ https://your-domain.example/mcp
 8. Test with:
 
 ```text
-Use Telegram Notifier MCP and send me a test message: "MCP connected ✅".
+Use Telegram Notifier MCP and call get_config_status.
+```
+
+Then test delivery:
+
+```text
+Use Telegram Notifier MCP and send me a test message: "MCP connected".
 ```
 
 ## Expected tools
@@ -31,12 +52,8 @@ Use Telegram Notifier MCP and send me a test message: "MCP connected ✅".
 - `send_message` — sends a text message to Telegram.
 - `send_result_summary` — sends a formatted done/warning/error/info summary.
 
-## Suggested real workflow prompts
+## Suggested workflow prompt
 
 ```text
 When you finish a long task, use Telegram Notifier MCP to send_result_summary with title, summary and status=ok.
-```
-
-```text
-Send me a Telegram notification that the Coolify deploy check is done and include the final status.
 ```
