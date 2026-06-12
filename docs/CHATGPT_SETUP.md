@@ -6,8 +6,8 @@ Use this after the service is deployed and reachable via HTTPS.
 
 There are two realistic ChatGPT paths now:
 
-1. `MCP_AUTH_MODE=noauth` — fastest Developer Mode test. OpenAI's quickstart uses this kind of setup while iterating.
-2. `MCP_AUTH_MODE=oauth` — use this if the ChatGPT connector wizard requires OAuth or if you want an authorization page before ChatGPT can call tools.
+1. `MCP_AUTH_MODE=noauth` — fastest Developer Mode test. Useful only while iterating.
+2. `MCP_AUTH_MODE=oauth` — recommended for Coolify + ChatGPT connector usage, especially if you want `Allow Always` to survive reconnects.
 
 Do not use `MCP_AUTH_MODE=bearer` for ChatGPT unless you know your connector/proxy can send a static bearer header.
 
@@ -46,6 +46,9 @@ PUBLIC_BASE_URL=https://your-domain.example
 OAUTH_LOGIN_PASSWORD=<long random password>
 ALLOWED_CHAT_IDS=<your Telegram chat id>
 ALLOW_ANY_CHAT_ID=false
+STATE_STORE=redis
+REDIS_URL=redis://redis:6379/0
+OAUTH_ALLOW_CLIENT_RECOVERY=false
 ```
 
 Then create the connector with the same URL:
@@ -55,6 +58,8 @@ https://your-domain.example/mcp
 ```
 
 Expected behavior: ChatGPT discovers OAuth metadata, opens the MCP authorization page, you enter `OAUTH_LOGIN_PASSWORD`, then ChatGPT receives an access token and can call `/mcp`.
+
+For `Allow Always`, keep Redis enabled. Otherwise reconnect/refresh state can be lost after redeploy/restart.
 
 ## Steps in ChatGPT
 
@@ -79,23 +84,17 @@ Use Telegram Notifier MCP and send me a test message: "MCP connected".
 
 ## Expected tools
 
+Current production tools:
+
 - `get_config_status` — safe diagnostic, no secrets shown.
-- `send_message` — sends custom Telegram text with optional `plain`, `MarkdownV2`, `Markdown`, or `HTML` parse mode.
+- `send_message` — sends custom Telegram text with optional `MarkdownV2` or `HTML` parse mode.
 - `send_result_summary` — sends a formatted done/warning/error/info summary.
-- `send_document` — sends one file/document from URL or base64.
-- `send_documents` — sends multiple files/documents sequentially, supports `continue_on_error`.
-- `send_photo` — sends one photo/image from URL or base64.
-- `send_photos` — sends multiple photos/images sequentially, supports `continue_on_error`.
 
-## Media usage notes
+Media/file tools are intentionally not exposed in the current production version. Add them later only after adding payload-size limits, MIME validation, Telegram API tests, and docs.
 
-For generated or small local artifacts, ChatGPT can pass `data_base64`, `filename`, and `mime_type`.
-
-For larger files, prefer public URL mode because base64 payloads are limited by `MAX_FILE_BYTES` and practical MCP/tool payload limits.
+## Formatting notes
 
 Telegram MarkdownV2 is strict. If the assistant is unsure about escaping, prefer `parse_mode=HTML` or plain text.
-
-Formatted text and captions are rejected when too long instead of being truncated, because truncating formatted content can break Telegram parsing.
 
 ## Suggested workflow prompts
 
@@ -104,5 +103,5 @@ When you finish a long task, use Telegram Notifier MCP to send_result_summary wi
 ```
 
 ```text
-Use Telegram Notifier MCP to send_photo with this image URL and caption in HTML format.
+Use Telegram Notifier MCP to send_message with text: "Long task finished ✅".
 ```
