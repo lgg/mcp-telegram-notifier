@@ -27,13 +27,25 @@ export function sanitizeAndAuthorizeChatId(chatId) {
 function normalizeParseMode(parseMode) {
   const value = String(parseMode || "plain").trim();
   if (!value || value === "plain" || value === "none") return undefined;
-  if (["MarkdownV2", "Markdown", "HTML"].includes(value)) return value;
-  throw new Error("Unsupported parse_mode. Use plain, MarkdownV2, Markdown, or HTML.");
+  const aliases = new Map([
+    ["html", "HTML"],
+    ["telegram_html", "HTML"],
+    ["markdown", "Markdown"],
+    ["legacy_markdown", "Markdown"],
+    ["markdownv2", "MarkdownV2"],
+    ["markdown_v2", "MarkdownV2"],
+    ["telegram_markdown_v2", "MarkdownV2"],
+    ["mdv2", "MarkdownV2"]
+  ]);
+  return aliases.get(value.toLowerCase()) ?? (["MarkdownV2", "Markdown", "HTML"].includes(value) ? value : (() => { throw new Error("Unsupported parse_mode. Use plain, MarkdownV2, Markdown, or HTML."); })());
 }
 
-function truncateText(text, maxLength) {
+function prepareText(text, maxLength, parseMode, fieldName) {
   const input = String(text ?? "").trim();
   if (input.length <= maxLength) return input;
+  if (parseMode) {
+    throw new Error(`${fieldName} is too long for Telegram ${parseMode} formatting: ${input.length} chars, max ${maxLength}. Shorten it instead of truncating formatted text.`);
+  }
   return `${input.slice(0, Math.max(0, maxLength - 40))}\n\n…[truncated by MCP: ${input.length} chars]`;
 }
 
@@ -99,21 +111,22 @@ function buildMessageResult(result, extra = {}) {
 }
 
 export async function sendTelegramMessage({ chatId, text, parseMode, disableNotification, disableWebPagePreview }) {
+  const normalizedParseMode = normalizeParseMode(parseMode);
+  const preparedText = prepareText(text, MAX_MESSAGE_LENGTH, normalizedParseMode, "text");
   const payload = {
     chat_id: chatId,
-    text: truncateText(text, MAX_MESSAGE_LENGTH),
-    disable_notification: Boolean(disableNotification),
-    link_preview_options: { is_disabled: Boolean(disableWebPagePreview) }
+    text: preparedText,
+    disable_notification: Boolean(disableNotification)
   };
-  const normalizedParseMode = normalizeParseMode(parseMode);
+  if (disableWebPagePreview !== undefined) payload.link_preview_options = { is_disabled: Boolean(disableWebPagePreview) };
   if (normalizedParseMode) payload.parse_mode = normalizedParseMode;
   const result = await telegramJson("sendMessage", payload);
-  return buildMessageResult(result, { text_preview: payload.text.slice(0, 280) });
+  return buildMessageResult(result, { text_preview: preparedText.slice(0, 280) });
 }
 
 export async function sendTelegramDocument({ chatId, file, caption, parseMode, disableNotification }) {
   const normalizedParseMode = normalizeParseMode(parseMode);
-  const normalizedCaption = caption ? truncateText(caption, MAX_CAPTION_LENGTH) : undefined;
+  const normalizedCaption = caption ? prepareText(caption, MAX_CAPTION_LENGTH, normalizedParseMode, "caption") : undefined;
   if (file.url) {
     assertHttpUrl(file.url, "file.url");
     const payload = { chat_id: chatId, document: file.url, disable_notification: Boolean(disableNotification) };
@@ -124,12 +137,12 @@ export async function sendTelegramDocument({ chatId, file, caption, parseMode, d
   }
   const form = baseMediaForm({ chatId, fieldName: "document", file, caption: normalizedCaption, parseMode: normalizedParseMode, disableNotification });
   const result = await telegramForm("sendDocument", form);
-  return buildMessageResult(result, { file_name: file.filename, caption_preview: normalizedCaption?.slice(0, 280) });
+  return buildMessageResult(result, { file_name: normalizeFilename(file.filename), caption_preview: normalizedCaption?.slice(0, 280) });
 }
 
 export async function sendTelegramPhoto({ chatId, photo, caption, parseMode, disableNotification }) {
   const normalizedParseMode = normalizeParseMode(parseMode);
-  const normalizedCaption = caption ? truncateText(caption, MAX_CAPTION_LENGTH) : undefined;
+  const normalizedCaption = caption ? prepareText(caption, MAX_CAPTION_LENGTH, normalizedParseMode, "caption") : undefined;
   if (photo.url) {
     assertHttpUrl(photo.url, "photo.url");
     const payload = { chat_id: chatId, photo: photo.url, disable_notification: Boolean(disableNotification) };
@@ -140,25 +153,31 @@ export async function sendTelegramPhoto({ chatId, photo, caption, parseMode, dis
   }
   const form = baseMediaForm({ chatId, fieldName: "photo", file: photo, caption: normalizedCaption, parseMode: normalizedParseMode, disableNotification });
   const result = await telegramForm("sendPhoto", form);
-  return buildMessageResult(result, { file_name: photo.filename, caption_preview: normalizedCaption?.slice(0, 280) });
+  return buildMessageResult(result, { file_name: normalizeFilename(photo.filename), caption_preview: normalizedCaption?.slice(0, 280) });
 }
 
-export async function sendTelegramDocuments({ chatId, files, caption, parseMode, disableNotification }) {
-  const list = normalizeBatch(files, "files");
-  const results = [];
-  for (const file of list) {
-    results.push(await sendTelegramDocument({ chatId, file, caption: file.caption ?? caption, parseMode: file.parse_mode ?? parseMode, disableNotification }));
-  }
-  return { ok: true, count: results.length, messages: results };
+export async function sendTelegramDocuments({ chatId, files, caption, parseMode, disableNotification, continueOnError = false }) {
+  return sendBatch({ items: normalizeBatch(files, "files"), itemName: "file", sendOne: (file) => sendTelegramDocument({ chatId, file, caption: file.caption ?? caption, parseMode: file.parse_mode ?? parseMode, disableNotification }), continueOnError });
 }
 
-export async function sendTelegramPhotos({ chatId, photos, caption, parseMode, disableNotification }) {
-  const list = normalizeBatch(photos, "photos");
-  const results = [];
-  for (const photo of list) {
-    results.push(await sendTelegramPhoto({ chatId, photo, caption: photo.caption ?? caption, parseMode: photo.parse_mode ?? parseMode, disableNotification }));
+export async function sendTelegramPhotos({ chatId, photos, caption, parseMode, disableNotification, continueOnError = false }) {
+  return sendBatch({ items: normalizeBatch(photos, "photos"), itemName: "photo", sendOne: (photo) => sendTelegramPhoto({ chatId, photo, caption: photo.caption ?? caption, parseMode: photo.parse_mode ?? parseMode, disableNotification }), continueOnError });
+}
+
+async function sendBatch({ items, itemName, sendOne, continueOnError }) {
+  const messages = [];
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index];
+    try {
+      messages.push(await sendOne(item));
+    } catch (error) {
+      const failure = { ok: false, error: error.message, item_index: index, file_name: item.filename };
+      messages.push(failure);
+      if (!continueOnError) throw new Error(`Failed to send ${itemName} #${index + 1}: ${error.message}`);
+    }
   }
-  return { ok: true, count: results.length, messages: results };
+  const failed = messages.filter((item) => item.ok === false).length;
+  return { ok: failed === 0, count: messages.length, failed, messages };
 }
 
 function normalizeBatch(items, name) {
@@ -180,13 +199,34 @@ function baseMediaForm({ chatId, fieldName, file, caption, parseMode, disableNot
 
 function decodeBase64File(file) {
   if (!file?.data_base64) throw new Error("File must include either url or data_base64.");
-  const filename = String(file.filename || "upload.bin").trim();
-  const mimeType = String(file.mime_type || "application/octet-stream").trim();
-  const cleaned = String(file.data_base64).replace(/^data:[^;]+;base64,/, "").replace(/\s+/g, "");
-  const bytes = Buffer.from(cleaned, "base64");
+  const filename = normalizeFilename(file.filename);
+  const mimeType = normalizeMimeType(file.mime_type);
+  const cleaned = extractBase64Payload(file.data_base64);
+  const estimatedBytes = Math.floor((cleaned.replace(/=+$/, "").length * 3) / 4);
+  if (estimatedBytes > MAX_FILE_BYTES) throw new Error(`File is too large before decode: about ${estimatedBytes} bytes. MAX_FILE_BYTES=${MAX_FILE_BYTES}.`);
+  const encoding = cleaned.includes("-") || cleaned.includes("_") ? "base64url" : "base64";
+  const bytes = Buffer.from(cleaned, encoding);
   if (bytes.length === 0) throw new Error("Decoded file is empty.");
   if (bytes.length > MAX_FILE_BYTES) throw new Error(`File is too large: ${bytes.length} bytes. MAX_FILE_BYTES=${MAX_FILE_BYTES}.`);
   return { bytes, filename, mimeType };
+}
+
+function extractBase64Payload(value) {
+  const raw = String(value || "").trim();
+  const payload = raw.replace(/^data:[^;]+;base64,/i, "").replace(/\s+/g, "");
+  if (!payload) throw new Error("data_base64 is empty.");
+  if (!/^[A-Za-z0-9+/=_-]+$/.test(payload) || payload.length % 4 === 1) throw new Error("Invalid base64 data.");
+  return payload;
+}
+
+function normalizeFilename(filename) {
+  const normalized = String(filename || "upload.bin").replace(/[\r\n]/g, " ").trim();
+  return normalized || "upload.bin";
+}
+
+function normalizeMimeType(mimeType) {
+  const normalized = String(mimeType || "application/octet-stream").trim().toLowerCase();
+  return normalized || "application/octet-stream";
 }
 
 function assertHttpUrl(value, fieldName) {
