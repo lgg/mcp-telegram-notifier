@@ -1,6 +1,6 @@
 # OAuth mode
 
-OAuth mode is enabled by default in `docker-compose.yml` for Coolify + ChatGPT connector testing.
+OAuth mode is enabled by default in `docker-compose.yml` for Coolify + ChatGPT connector usage.
 
 ## Minimal Coolify variables
 
@@ -10,21 +10,36 @@ Set these variables in Coolify:
 TELEGRAM_BOT_TOKEN=...
 DEFAULT_CHAT_ID=...
 OAUTH_LOGIN_PASSWORD=...
+PUBLIC_BASE_URL=https://your-domain.example
 ```
 
-`PUBLIC_BASE_URL` is optional. The server resolves the public origin in this order:
-
-1. `PUBLIC_BASE_URL`, if you set it manually.
-2. Coolify/service URL environment variables, if available.
-3. Reverse-proxy forwarded headers, especially `X-Forwarded-Host` and `X-Forwarded-Proto`.
-
-Set `PUBLIC_BASE_URL` manually only if OAuth metadata shows the wrong domain.
+`PUBLIC_BASE_URL` should be your exact public HTTPS origin without trailing slash. This keeps metadata and token resource binding stable behind Coolify/reverse proxy.
 
 The ChatGPT connector URL stays:
 
 ```text
 https://your-domain.example/mcp
 ```
+
+## State storage
+
+For personal production use, OAuth state should persist across reconnects and redeploys. The default compose file runs Redis and sets:
+
+```env
+STATE_STORE=redis
+REDIS_URL=redis://redis:6379/0
+STATE_PREFIX=telegram-notifier-mcp:
+```
+
+Stored state:
+
+- Dynamic OAuth clients
+- Authorization codes with short TTL
+- Access tokens with short TTL
+- Refresh tokens with longer TTL
+- Login rate-limit counters
+
+Token and code Redis keys use SHA-256 fingerprints, not raw token strings.
 
 ## Implemented OAuth endpoints
 
@@ -45,24 +60,30 @@ https://your-domain.example/mcp
 - Authorization Code flow
 - PKCE: `S256` and `plain`
 - Refresh token grant
+- Refresh token rotation on every refresh
 - Bearer access token validation on `/mcp`
 - Resource/audience binding to the MCP URL
+- Optional strict resource requirement via `OAUTH_REQUIRE_RESOURCE=true`
 
 ## Login behavior
 
 When ChatGPT starts OAuth, it should open the authorization page. Enter the value from `OAUTH_LOGIN_PASSWORD`.
 
-This is a single-user PoC authorization gate. It is enough to prove ChatGPT OAuth connectivity, but it is not a multi-user production identity system.
+This remains a single-user authorization gate for your personal MCP, not a multi-user identity provider.
 
-## Runtime storage caveat
+## Compatibility note
 
-OAuth clients, authorization codes, access tokens and refresh tokens are stored in memory. If the container restarts, ChatGPT may need to reconnect/reauthorize.
+The MCP spec requires the `resource` parameter in authorization and token requests. ChatGPT should send it, but for compatibility the app defaults to:
 
-This is intentional for the PoC. A production version should persist this state in Redis/Postgres and use a stronger identity provider.
+```env
+OAUTH_REQUIRE_RESOURCE=false
+```
+
+The server still validates `resource` when present and binds issued tokens to this MCP server. Only set `OAUTH_REQUIRE_RESOURCE=true` after confirming your ChatGPT connector sends `resource` in every relevant request.
 
 ## Smoke test
 
-Local OAuth flow test:
+Local OAuth flow and refresh-token rotation test:
 
 ```bash
 npm run smoke:oauth
