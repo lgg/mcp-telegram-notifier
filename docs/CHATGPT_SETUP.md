@@ -4,10 +4,10 @@ Use this after the service is deployed and reachable via HTTPS.
 
 ## What auth mode should I use?
 
-There are two realistic ChatGPT paths now:
+There are two realistic paths:
 
-1. `MCP_AUTH_MODE=noauth` — fastest Developer Mode test. Useful only while iterating.
-2. `MCP_AUTH_MODE=oauth` — recommended for Coolify + ChatGPT connector usage, especially if you want `Allow Always` to survive reconnects.
+1. `MCP_AUTH_MODE=oauth` — recommended for Coolify + ChatGPT connector usage. This is the default in `docker-compose.coolify.yml` and is the path to use for stable reconnect / `Allow Always` behavior.
+2. `MCP_AUTH_MODE=noauth` — fastest local/debug Developer Mode test. Use it only with a local/custom compose override, not with the standard Coolify production file.
 
 Do not use `MCP_AUTH_MODE=bearer` for ChatGPT unless you know your connector/proxy can send a static bearer header.
 
@@ -19,24 +19,7 @@ Use the MCP endpoint URL, not the root URL:
 https://your-domain.example/mcp
 ```
 
-## Option A: noauth Developer Mode test
-
-Set in Coolify:
-
-```env
-MCP_AUTH_MODE=noauth
-MCP_AUTH_TOKEN=
-ALLOWED_CHAT_IDS=<your Telegram chat id>
-ALLOW_ANY_CHAT_ID=false
-```
-
-Then create the connector with:
-
-```text
-https://your-domain.example/mcp
-```
-
-## Option B: OAuth mode
+## Recommended: OAuth mode
 
 Set in Coolify:
 
@@ -51,7 +34,7 @@ REDIS_URL=redis://redis:6379/0
 OAUTH_ALLOW_CLIENT_RECOVERY=false
 ```
 
-Then create the connector with the same URL:
+Then create the connector with:
 
 ```text
 https://your-domain.example/mcp
@@ -60,6 +43,19 @@ https://your-domain.example/mcp
 Expected behavior: ChatGPT discovers OAuth metadata, opens the MCP authorization page, you enter `OAUTH_LOGIN_PASSWORD`, then ChatGPT receives an access token and can call `/mcp`.
 
 For `Allow Always`, keep Redis enabled. Otherwise reconnect/refresh state can be lost after redeploy/restart.
+
+## Optional: noauth local/debug test
+
+Only use this for local testing or a custom compose override:
+
+```env
+MCP_AUTH_MODE=noauth
+MCP_AUTH_TOKEN=
+ALLOWED_CHAT_IDS=<your Telegram chat id>
+ALLOW_ANY_CHAT_ID=false
+```
+
+The standard `docker-compose.coolify.yml` pins OAuth on purpose, so do not expect a Coolify env override alone to switch it to noauth.
 
 ## Steps in ChatGPT
 
