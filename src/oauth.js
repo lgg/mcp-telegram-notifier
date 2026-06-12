@@ -1,0 +1,231 @@
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import {
+  MCP_AUTH_MODE,
+  MCP_AUTH_TOKEN,
+  MCP_PATH,
+  OAUTH_ACCESS_TOKEN_TTL_SECONDS,
+  OAUTH_ALLOW_CLIENT_RECOVERY,
+  OAUTH_CODE_TTL_SECONDS,
+  OAUTH_LOGIN_MAX_ATTEMPTS,
+  OAUTH_LOGIN_PASSWORD,
+  OAUTH_LOGIN_WINDOW_SECONDS,
+  OAUTH_REFRESH_TOKEN_TTL_SECONDS,
+  OAUTH_REQUIRE_RESOURCE,
+  getExternalBaseUrl,
+  getProtectedResourceMetadataUrl,
+  isAllowedOAuthResource,
+  isValidHttpsOrLocalUrl,
+  log,
+  normalizeResourceUri,
+  resolveOAuthResource
+} from "./config.js";
+import { readParams, readRequestBody, writeHtml, writeJson } from "./http-utils.js";
+import {
+  cleanupMemoryState,
+  consumeOAuthCode,
+  consumeRefreshToken,
+  deleteStateKey,
+  getAccessToken,
+  getOAuthClient,
+  incrementWithTtl,
+  stateKey,
+  storeAccessToken,
+  storeOAuthClient,
+  storeOAuthCode,
+  storeRefreshToken,
+  tokenFingerprint
+} from "./state-store.js";
+
+function bearerToken(req) {
+  return (/^Bearer\s+(.+)$/i.exec(req.headers.authorization || "")?.[1]) ?? "";
+}
+
+function safeEqual(a, b) {
+  const left = Buffer.from(String(a));
+  const right = Buffer.from(String(b));
+  return left.length === right.length && timingSafeEqual(left, right);
+}
+
+export async function isAuthorized(req) {
+  if (MCP_AUTH_MODE === "noauth") return true;
+  const token = bearerToken(req);
+  if (!token) return false;
+  if (MCP_AUTH_MODE === "bearer") return Boolean(MCP_AUTH_TOKEN) && safeEqual(token, MCP_AUTH_TOKEN);
+  if (MCP_AUTH_MODE !== "oauth") return false;
+  cleanupMemoryState();
+  const record = await getAccessToken(token);
+  return Boolean(record && record.expiresAt > Date.now() && isAllowedOAuthResource(req, record.resource));
+}
+
+export function unauthorizedHeaders(req, corsHeaders) {
+  const headers = { ...corsHeaders };
+  if (MCP_AUTH_MODE === "oauth") headers["WWW-Authenticate"] = `Bearer resource_metadata="${getProtectedResourceMetadataUrl(req)}"`;
+  else headers["WWW-Authenticate"] = `Bearer realm="telegram-notifier-mcp", error="invalid_token"`;
+  return headers;
+}
+
+export function oauthMetadata(req) {
+  const issuer = getExternalBaseUrl(req);
+  return {
+    issuer,
+    authorization_endpoint: `${issuer}/oauth/authorize`,
+    token_endpoint: `${issuer}/oauth/token`,
+    registration_endpoint: `${issuer}/oauth/register`,
+    response_types_supported: ["code"],
+    grant_types_supported: ["authorization_code", "refresh_token"],
+    token_endpoint_auth_methods_supported: ["none"],
+    code_challenge_methods_supported: ["S256", "plain"],
+    resource_parameter_supported: true,
+    scopes_supported: ["telegram.notify"]
+  };
+}
+
+export function protectedResourceMetadata(req) {
+  const baseUrl = getExternalBaseUrl(req);
+  return { resource: `${baseUrl}${MCP_PATH}`, authorization_servers: [baseUrl], bearer_methods_supported: ["header"], scopes_supported: ["telegram.notify"], resource_documentation: `${baseUrl}/` };
+}
+
+export async function handleOAuthRegister(req, res) {
+  if (req.method !== "POST") return writeJson(res, 405, { error: "method_not_allowed" });
+  const raw = await readRequestBody(req);
+  const body = raw ? JSON.parse(raw) : {};
+  const redirectUris = Array.isArray(body.redirect_uris) ? body.redirect_uris.map(String) : [];
+  if (redirectUris.length === 0 || redirectUris.some((uri) => !isValidHttpsOrLocalUrl(uri))) return writeJson(res, 400, { error: "invalid_redirect_uri" });
+  const clientId = `mcp_${randomToken(18)}`;
+  const client = { clientId, clientName: String(body.client_name || "MCP OAuth Client"), redirectUris, createdAt: Math.floor(Date.now() / 1000) };
+  await storeOAuthClient(client);
+  writeJson(res, 201, { client_id: clientId, client_id_issued_at: client.createdAt, client_name: client.clientName, redirect_uris: redirectUris, grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" });
+}
+
+async function getOrRecoverOAuthClient(clientId, redirectUri) {
+  if (!clientId || !redirectUri || !isValidHttpsOrLocalUrl(redirectUri)) return null;
+  const existing = await getOAuthClient(clientId);
+  if (existing) return existing;
+  if (!OAUTH_ALLOW_CLIENT_RECOVERY) return null;
+  const recovered = { clientId, clientName: "Recovered MCP OAuth Client", redirectUris: [redirectUri], createdAt: Math.floor(Date.now() / 1000), recovered: true };
+  await storeOAuthClient(recovered);
+  log("warn", "oauth client recovered after missing state", { client_id_prefix: String(clientId).slice(0, 12) });
+  return recovered;
+}
+
+async function validateAuthorizeParams(req, url) {
+  const params = url.searchParams;
+  const clientId = params.get("client_id") || "";
+  const redirectUri = params.get("redirect_uri") || "";
+  const codeChallenge = params.get("code_challenge") || "";
+  const codeChallengeMethod = params.get("code_challenge_method") || "plain";
+  const resourceResult = resolveOAuthResource(req, params.get("resource") || "");
+  if (resourceResult.error) return { error: resourceResult.error, error_description: resourceResult.description };
+  const client = await getOrRecoverOAuthClient(clientId, redirectUri);
+  if (!client) return { error: "invalid_client" };
+  if ((params.get("response_type") || "") !== "code") return { error: "unsupported_response_type" };
+  if (!client.redirectUris.includes(redirectUri)) return { error: "invalid_redirect_uri" };
+  if (codeChallenge && !["plain", "S256"].includes(codeChallengeMethod)) return { error: "invalid_request" };
+  return { client, redirectUri, codeChallenge, codeChallengeMethod, resource: resourceResult.resource };
+}
+
+export async function handleOAuthAuthorize(req, res, url) {
+  if (!OAUTH_LOGIN_PASSWORD) return writeHtml(res, 503, "<h1>OAuth is not ready</h1><p>Set OAUTH_LOGIN_PASSWORD.</p>");
+  if (req.method === "GET") {
+    const validated = await validateAuthorizeParams(req, url);
+    if (validated.error) return writeJson(res, 400, { error: validated.error, error_description: validated.error_description });
+    return writeHtml(res, 200, oauthLoginHtml(url));
+  }
+  if (req.method !== "POST") return writeJson(res, 405, { error: "method_not_allowed" });
+  const params = await readParams(req);
+  const postedUrl = new URL(`${getExternalBaseUrl(req)}/oauth/authorize`);
+  for (const [key, value] of Object.entries(params)) if (key !== "password") postedUrl.searchParams.set(key, value);
+  const validated = await validateAuthorizeParams(req, postedUrl);
+  if (validated.error) return writeJson(res, 400, { error: validated.error, error_description: validated.error_description });
+  if (!safeEqual(params.password || "", OAUTH_LOGIN_PASSWORD)) {
+    if (await isOAuthLoginRateLimited(req)) return writeHtml(res, 429, oauthLoginHtml(postedUrl, "Too many attempts. Try again later."));
+    return writeHtml(res, 401, oauthLoginHtml(postedUrl, "Invalid setup password."));
+  }
+  await clearOAuthLoginRateLimit(req);
+  const code = randomToken(32);
+  await storeOAuthCode(code, { clientId: validated.client.clientId, redirectUri: validated.redirectUri, codeChallenge: validated.codeChallenge, codeChallengeMethod: validated.codeChallengeMethod, resource: validated.resource, scope: params.scope || "telegram.notify", expiresAt: Date.now() + OAUTH_CODE_TTL_SECONDS * 1000 });
+  const redirect = new URL(validated.redirectUri);
+  redirect.searchParams.set("code", code);
+  if (params.state) redirect.searchParams.set("state", params.state);
+  res.writeHead(302, { location: redirect.toString() });
+  res.end();
+}
+
+export async function handleOAuthToken(req, res) {
+  if (req.method !== "POST") return writeJson(res, 405, { error: "method_not_allowed" });
+  cleanupMemoryState();
+  const params = await readParams(req);
+  if (params.grant_type === "authorization_code") {
+    const record = await consumeOAuthCode(params.code);
+    if (!record || record.clientId !== params.client_id || record.redirectUri !== params.redirect_uri) return writeJson(res, 400, { error: "invalid_grant" });
+    if (!verifyPkce({ verifier: params.code_verifier, challenge: record.codeChallenge, method: record.codeChallengeMethod })) return writeJson(res, 400, { error: "invalid_grant" });
+    return issueTokens(req, res, record, params.resource);
+  }
+  if (params.grant_type === "refresh_token") {
+    const record = await consumeRefreshToken(params.refresh_token);
+    if (!record || (params.client_id && record.clientId !== params.client_id)) return writeJson(res, 400, { error: "invalid_grant" });
+    return issueTokens(req, res, record, params.resource);
+  }
+  writeJson(res, 400, { error: "unsupported_grant_type" });
+}
+
+async function issueTokens(req, res, record, requestedResource) {
+  const resourceResult = validateTokenResource(req, requestedResource, record.resource);
+  if (resourceResult.error) return writeJson(res, 400, { error: resourceResult.error, error_description: resourceResult.description });
+  const accessToken = randomToken(32);
+  const refreshToken = randomToken(32);
+  const now = Date.now();
+  await storeAccessToken(accessToken, { clientId: record.clientId, resource: resourceResult.resource, scope: record.scope, expiresAt: now + OAUTH_ACCESS_TOKEN_TTL_SECONDS * 1000 });
+  await storeRefreshToken(refreshToken, { clientId: record.clientId, resource: resourceResult.resource, scope: record.scope, expiresAt: now + OAUTH_REFRESH_TOKEN_TTL_SECONDS * 1000 });
+  writeJson(res, 200, { access_token: accessToken, token_type: "Bearer", expires_in: OAUTH_ACCESS_TOKEN_TTL_SECONDS, refresh_token: refreshToken, scope: record.scope }, { "cache-control": "no-store", pragma: "no-cache" });
+}
+
+function validateTokenResource(req, requestedResource, recordResource) {
+  const requested = String(requestedResource || "").trim();
+  if (!requested) {
+    if (OAUTH_REQUIRE_RESOURCE) return { error: "invalid_target", description: "resource is required" };
+    return { resource: recordResource };
+  }
+  const resourceResult = resolveOAuthResource(req, requested);
+  if (resourceResult.error) return resourceResult;
+  if (normalizeResourceUri(resourceResult.resource) !== normalizeResourceUri(recordResource)) return { error: "invalid_target", description: "resource does not match authorization grant" };
+  return { resource: resourceResult.resource };
+}
+
+async function isOAuthLoginRateLimited(req) {
+  const attempts = await incrementWithTtl(stateKey("rate", "oauth-login", tokenFingerprint(remoteAddress(req))), OAUTH_LOGIN_WINDOW_SECONDS);
+  return attempts > OAUTH_LOGIN_MAX_ATTEMPTS;
+}
+
+async function clearOAuthLoginRateLimit(req) {
+  await deleteStateKey(stateKey("rate", "oauth-login", tokenFingerprint(remoteAddress(req))));
+}
+
+function remoteAddress(req) {
+  return String(req.headers["x-forwarded-for"] || "").split(",")[0]?.trim() || req.socket.remoteAddress || "unknown";
+}
+
+function randomToken(bytes = 32) {
+  return randomBytes(bytes).toString("base64url");
+}
+
+function sha256Base64Url(value) {
+  return createHash("sha256").update(value).digest("base64url");
+}
+
+function verifyPkce({ verifier, challenge, method }) {
+  if (!challenge) return true;
+  if (!verifier) return false;
+  if ((method || "plain") === "S256") return sha256Base64Url(verifier) === challenge;
+  if ((method || "plain") === "plain") return verifier === challenge;
+  return false;
+}
+
+function escapeHtml(value) {
+  return String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\"", "&quot;").replaceAll("'", "&#039;");
+}
+
+function oauthLoginHtml(url, error = "") {
+  const hidden = Array.from(url.searchParams.entries()).map(([key, value]) => `<input type="hidden" name="${escapeHtml(key)}" value="${escapeHtml(value)}">`).join("\n");
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect MCP</title><style>body{font-family:system-ui,sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;background:#0b1020;color:#f8fafc}main{width:min(420px,calc(100vw - 32px));background:#111827;border:1px solid #334155;border-radius:18px;padding:24px}input,button{box-sizing:border-box;width:100%;border-radius:10px;padding:12px;font-size:16px}input{border:1px solid #475569;background:#020617;color:#f8fafc}button{margin-top:16px;border:0;font-weight:700;background:#38bdf8;color:#082f49}.error{margin-top:12px;color:#fca5a5}p{color:#94a3b8}</style></head><body><main><h1>Connect Telegram Notifier MCP</h1><p>Enter the setup password from Coolify.</p><form method="post" action="/oauth/authorize">${hidden}<input name="password" type="password" autofocus required><button type="submit">Authorize</button>${error ? `<div class="error">${escapeHtml(error)}</div>` : ""}</form></main></body></html>`;
+}
