@@ -36,6 +36,9 @@ import {
   tokenFingerprint
 } from "./state-store.js";
 
+const OAUTH_REGISTER_MAX_ATTEMPTS = 30;
+const OAUTH_REGISTER_WINDOW_SECONDS = 300;
+
 function bearerToken(req) {
   return (/^Bearer\s+(.+)$/i.exec(req.headers.authorization || "")?.[1]) ?? "";
 }
@@ -87,8 +90,16 @@ export function protectedResourceMetadata(req) {
 
 export async function handleOAuthRegister(req, res) {
   if (req.method !== "POST") return writeJson(res, 405, { error: "method_not_allowed" });
-  const raw = await readRequestBody(req);
-  const body = raw ? JSON.parse(raw) : {};
+  if (await isOAuthRegisterRateLimited(req)) return writeJson(res, 429, { error: "rate_limited", error_description: "Too many OAuth client registration attempts. Try again later." });
+
+  let body = {};
+  try {
+    const raw = await readRequestBody(req);
+    body = raw ? JSON.parse(raw) : {};
+  } catch {
+    return writeJson(res, 400, { error: "invalid_request", error_description: "Invalid JSON registration request." });
+  }
+
   const redirectUris = Array.isArray(body.redirect_uris) ? body.redirect_uris.map(String) : [];
   if (redirectUris.length === 0 || redirectUris.some((uri) => !isValidHttpsOrLocalUrl(uri))) return writeJson(res, 400, { error: "invalid_redirect_uri" });
   const clientId = `mcp_${randomToken(18)}`;
@@ -199,6 +210,11 @@ async function isOAuthLoginRateLimited(req) {
 
 async function clearOAuthLoginRateLimit(req) {
   await deleteStateKey(stateKey("rate", "oauth-login", tokenFingerprint(remoteAddress(req))));
+}
+
+async function isOAuthRegisterRateLimited(req) {
+  const attempts = await incrementWithTtl(stateKey("rate", "oauth-register", tokenFingerprint(remoteAddress(req))), OAUTH_REGISTER_WINDOW_SECONDS);
+  return attempts > OAUTH_REGISTER_MAX_ATTEMPTS;
 }
 
 function remoteAddress(req) {
