@@ -83,14 +83,22 @@ Use Telegram Notifier MCP and send me a test message: "MCP connected".
 Current production tools:
 
 - `get_config_status` — safe diagnostic, no secrets shown.
-- `send_message` — sends custom Telegram text with optional `MarkdownV2` or `HTML` parse mode.
+- `send_message` — sends custom Telegram text with optional `plain`, `MarkdownV2`, `Markdown`, or `HTML` parse mode.
 - `send_result_summary` — sends a formatted done/warning/error/info summary.
+- `send_document` — sends one file/document from URL or base64.
+- `send_documents` — sends multiple files/documents sequentially, supports `continue_on_error`.
+- `send_photo` — sends one photo/image from URL or base64.
+- `send_photos` — sends multiple photos/images sequentially, supports `continue_on_error`.
 
-Media/file tools are intentionally not exposed in the current production version. Add them later only after adding payload-size limits, MIME validation, Telegram API tests, and docs.
+## Media usage notes
 
-## Formatting notes
+For generated or small local artifacts, ChatGPT can pass `data_base64`, `filename`, and `mime_type`.
+
+For larger files, prefer public URL mode because base64 payloads are limited by `MAX_FILE_BYTES` / `MAX_PHOTO_BYTES` and practical MCP/tool payload limits.
 
 Telegram MarkdownV2 is strict. If the assistant is unsure about escaping, prefer `parse_mode=HTML` or plain text.
+
+Formatted text and captions are rejected when too long instead of being truncated, because truncating formatted content can break Telegram parsing.
 
 ## Suggested workflow prompts
 
@@ -99,5 +107,5 @@ When you finish a long task, use Telegram Notifier MCP to send_result_summary wi
 ```
 
 ```text
-Use Telegram Notifier MCP to send_message with text: "Long task finished ✅".
+Use Telegram Notifier MCP to send_photo with this image URL and caption in HTML format.
 ```
