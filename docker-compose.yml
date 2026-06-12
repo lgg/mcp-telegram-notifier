@@ -3,6 +3,9 @@ services:
     build: .
     container_name: telegram-notifier-mcp
     restart: unless-stopped
+    depends_on:
+      redis:
+        condition: service_healthy
     environment:
       - TELEGRAM_BOT_TOKEN
       - DEFAULT_CHAT_ID
@@ -15,12 +18,20 @@ services:
       - HOST=0.0.0.0
       - MCP_PATH=/mcp
       - APP_NAME=telegram-notifier-mcp
-      - APP_VERSION=0.3.3
+      - APP_VERSION=0.4.0
       - LOG_LEVEL=info
       - MCP_AUTH_MODE=oauth
       - ALLOW_ANY_CHAT_ID=false
+      - STATE_STORE=redis
+      - REDIS_URL=redis://redis:6379/0
+      - STATE_PREFIX=telegram-notifier-mcp:
       - OAUTH_ACCESS_TOKEN_TTL_SECONDS=3600
       - OAUTH_REFRESH_TOKEN_TTL_SECONDS=2592000
+      - OAUTH_CODE_TTL_SECONDS=300
+      - OAUTH_CLIENT_TTL_SECONDS=0
+      - OAUTH_REQUIRE_RESOURCE=false
+      - OAUTH_LOGIN_MAX_ATTEMPTS=10
+      - OAUTH_LOGIN_WINDOW_SECONDS=300
       - MAX_MESSAGE_LENGTH=3900
       - TELEGRAM_TIMEOUT_MS=10000
       - TELEGRAM_MIN_INTERVAL_MS=750
@@ -30,3 +41,20 @@ services:
       timeout: 5s
       retries: 3
       start_period: 15s
+
+  redis:
+    image: redis:7-alpine
+    container_name: telegram-notifier-mcp-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+      start_period: 5s
+
+volumes:
+  redis-data:
