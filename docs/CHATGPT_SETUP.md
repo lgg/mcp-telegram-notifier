@@ -2,20 +2,14 @@
 
 Use this after the service is deployed and reachable via HTTPS.
 
-## Recommended mode for first test
+## What auth mode should I use?
 
-Use no-auth MCP at the protocol layer, with Telegram delivery restricted by chat allowlist:
+There are two realistic ChatGPT paths now:
 
-```env
-MCP_AUTH_MODE=noauth
-MCP_AUTH_TOKEN=
-ALLOWED_CHAT_IDS=<your Telegram chat id>
-ALLOW_ANY_CHAT_ID=false
-```
+1. `MCP_AUTH_MODE=noauth` — fastest Developer Mode test. OpenAI's quickstart uses this kind of setup while iterating.
+2. `MCP_AUTH_MODE=oauth` — use this if the ChatGPT connector wizard requires OAuth or if you want an authorization page before ChatGPT can call tools.
 
-This is the most compatible mode for ChatGPT Developer Mode connector testing.
-
-Do not enable `MCP_AUTH_MODE=bearer` unless your ChatGPT connector/proxy setup can send an `Authorization: Bearer ...` header. Full OAuth is not implemented in this PoC.
+Do not use `MCP_AUTH_MODE=bearer` for ChatGPT unless you know your connector/proxy can send a static bearer header.
 
 ## URL
 
@@ -25,14 +19,51 @@ Use the MCP endpoint URL, not the root URL:
 https://your-domain.example/mcp
 ```
 
-## Steps
+## Option A: noauth Developer Mode test
+
+Set in Coolify:
+
+```env
+MCP_AUTH_MODE=noauth
+MCP_AUTH_TOKEN=
+ALLOWED_CHAT_IDS=<your Telegram chat id>
+ALLOW_ANY_CHAT_ID=false
+```
+
+Then create the connector with:
+
+```text
+https://your-domain.example/mcp
+```
+
+## Option B: OAuth mode
+
+Set in Coolify:
+
+```env
+MCP_AUTH_MODE=oauth
+PUBLIC_BASE_URL=https://your-domain.example
+OAUTH_LOGIN_PASSWORD=<long random password>
+ALLOWED_CHAT_IDS=<your Telegram chat id>
+ALLOW_ANY_CHAT_ID=false
+```
+
+Then create the connector with the same URL:
+
+```text
+https://your-domain.example/mcp
+```
+
+Expected behavior: ChatGPT discovers OAuth metadata, opens the MCP authorization page, you enter `OAUTH_LOGIN_PASSWORD`, then ChatGPT receives an access token and can call `/mcp`.
+
+## Steps in ChatGPT
 
 1. Open ChatGPT settings.
 2. Go to Apps & Connectors.
 3. Enable Developer Mode in Advanced settings.
 4. Create a new connector/app.
 5. Paste the HTTPS MCP URL ending with `/mcp`.
-6. Name it: `Telegram Notifier MCP`.
+6. Name the connector: `Telegram Notifier MCP`.
 7. Start a new chat and add/select the connector from the `+` / More tools menu.
 8. Test with:
 
