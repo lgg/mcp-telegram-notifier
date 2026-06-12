@@ -10,9 +10,9 @@ ChatGPT → remote MCP /mcp → Telegram Bot API → your Telegram chat
 
 ## Current readiness
 
-- Production entrypoint: `app.js`
+- Production entrypoint: `main.js` → `app.js`
 - Streamable HTTP MCP endpoint: `/mcp`
-- Coolify Docker Compose deploy: ready
+- Preferred Coolify Compose file: `docker-compose.coolify.yml`
 - Recommended ChatGPT/Coolify auth mode: `oauth`
 - Production personal state storage: Redis-backed OAuth state
 - Refresh-token rotation: enabled
@@ -24,7 +24,7 @@ ChatGPT → remote MCP /mcp → Telegram Bot API → your Telegram chat
 
 ## Why Redis is included
 
-`Allow` can work with short-lived in-memory state, but `Allow Always` depends on stable reconnect/refresh behavior. OAuth clients, authorization codes, access tokens, refresh tokens, and login rate-limit counters are stored through the state layer. In Coolify, `docker-compose.yml` starts Redis with AOF persistence and the app uses:
+`Allow` can work with short-lived in-memory state, but `Allow Always` depends on stable reconnect/refresh behavior. OAuth clients, authorization codes, access tokens, refresh tokens, and login rate-limit counters are stored through the state layer. In Coolify, `docker-compose.coolify.yml` starts Redis with AOF persistence and the app uses:
 
 ```env
 STATE_STORE=redis
@@ -80,7 +80,7 @@ Every file/photo item supports either a public `http(s)` URL or base64 content w
 
 Base64 inputs are validated before upload. Empty/invalid payloads are rejected, blank filenames fall back to `upload.bin`, and blank MIME types fall back to `application/octet-stream`.
 
-For bigger files, prefer public URL mode. Base64 uploads are limited by `MAX_FILE_BYTES` and by practical MCP/tool payload limits.
+For bigger files, prefer public URL mode. Base64 uploads are limited by `MAX_FILE_BYTES` / `MAX_PHOTO_BYTES` and by practical MCP/tool payload limits.
 
 ## Content limits
 
@@ -88,6 +88,7 @@ For bigger files, prefer public URL mode. Base64 uploads are limited by `MAX_FIL
 MAX_MESSAGE_LENGTH=3900
 MAX_CAPTION_LENGTH=1024
 MAX_FILE_BYTES=15728640
+MAX_PHOTO_BYTES=10485760
 MAX_BATCH_ITEMS=10
 ```
 
@@ -155,12 +156,12 @@ STATE_STORE=redis REDIS_URL=redis://127.0.0.1:6379/0 OAUTH_SMOKE_PORT=18789 npm 
 
 ## Local Docker run
 
-`docker-compose.yml` is optimized for Coolify and does not publish a host port. For local testing use the local override:
+`docker-compose.coolify.yml` is optimized for Coolify and does not publish a host port. For local testing use the local override:
 
 ```bash
 cp .env.example .env
 # edit .env
-docker compose -f docker-compose.yml -f docker-compose.local.yml up --build
+docker compose -f docker-compose.coolify.yml -f docker-compose.local.yml up --build
 ```
 
 ## More docs
