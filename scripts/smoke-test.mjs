@@ -80,6 +80,12 @@ try {
     throw new Error(`Unexpected initialize response: ${JSON.stringify(init)}`);
   }
 
+  const tools = await postMcp({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
+  const toolNames = new Set((tools?.result?.tools || []).map((tool) => tool.name));
+  for (const name of ["get_config_status", "send_message", "send_result_summary", "send_document", "send_documents", "send_photo", "send_photos"]) {
+    if (!toolNames.has(name)) throw new Error(`Missing MCP tool: ${name}. Found: ${Array.from(toolNames).join(", ")}`);
+  }
+
   console.log("smoke ok");
 } finally {
   child.kill("SIGTERM");
