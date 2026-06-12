@@ -1,6 +1,6 @@
 # Telegram Notifier MCP
 
-Remote MCP server that lets ChatGPT send Telegram notifications through a Telegram bot.
+Remote MCP server that lets ChatGPT send Telegram notifications, formatted text, documents and photos through a Telegram bot.
 
 Main goal:
 
@@ -11,13 +11,16 @@ ChatGPT → remote MCP /mcp → Telegram Bot API → your Telegram chat
 ## Current readiness
 
 - Production entrypoint: `app.js`
-- Legacy monolith: `server.js` is kept only for reference/backward compatibility
 - Streamable HTTP MCP endpoint: `/mcp`
 - Coolify Docker Compose deploy: ready
 - Recommended ChatGPT/Coolify auth mode: `oauth`
 - Production personal state storage: Redis-backed OAuth state
 - Refresh-token rotation: enabled
 - Telegram chat allowlist: enforced
+- Custom text with `plain`, `MarkdownV2`, `Markdown`, or `HTML` parse modes
+- Documents/files by public URL or base64 upload
+- Photos/images by public URL or base64 upload
+- Batch sending for up to `MAX_BATCH_ITEMS` files/photos
 
 ## Why Redis is included
 
@@ -58,8 +61,56 @@ During OAuth authorization, ChatGPT should open a login page from this MCP serve
 | Tool | Type | Purpose |
 |---|---:|---|
 | `get_config_status` | read-only | Shows whether required config is present without exposing secrets. |
-| `send_message` | write | Sends a plain Telegram message. |
+| `send_message` | write | Sends custom Telegram text with optional `MarkdownV2`, `Markdown`, or `HTML`. |
 | `send_result_summary` | write | Sends a formatted result/completion notification with `ok`, `warning`, `error`, or `info` status. |
+| `send_document` | write | Sends one file/document from public URL or base64 content. |
+| `send_documents` | write | Sends multiple files/documents sequentially, max `MAX_BATCH_ITEMS`. |
+| `send_photo` | write | Sends one image/photo from public URL or base64 content. |
+| `send_photos` | write | Sends multiple images/photos sequentially, max `MAX_BATCH_ITEMS`. |
+
+## Markdown / HTML notes
+
+Telegram is strict about formatting. For modern Markdown use:
+
+```json
+{"parse_mode":"MarkdownV2","text":"*bold* _italic_ `code`"}
+```
+
+MarkdownV2 requires escaping many special characters. If escaping is annoying, use `parse_mode=HTML` with simple tags like `<b>`, `<i>`, `<code>`, `<pre>`, `<a href="...">`.
+
+## File/photo input formats
+
+Every file/photo item supports either a public URL:
+
+```json
+{
+  "url": "https://example.com/report.pdf",
+  "filename": "report.pdf"
+}
+```
+
+or base64 content:
+
+```json
+{
+  "data_base64": "JVBERi0xLjQK...",
+  "filename": "report.pdf",
+  "mime_type": "application/pdf"
+}
+```
+
+For bigger files, prefer public URL mode. Base64 uploads are limited by `MAX_FILE_BYTES` and by practical MCP/tool payload limits.
+
+## Content limits
+
+```env
+MAX_MESSAGE_LENGTH=3900
+MAX_CAPTION_LENGTH=1024
+MAX_FILE_BYTES=15728640
+MAX_BATCH_ITEMS=10
+```
+
+`send_documents` and `send_photos` send items sequentially, not as Telegram media groups. This is more reliable for mixed URL/base64 inputs and gives one result per item.
 
 ## Endpoints
 
@@ -129,10 +180,6 @@ cp .env.example .env
 # edit .env
 docker compose -f docker-compose.yml -f docker-compose.local.yml up --build
 ```
-
-## Known cleanup note
-
-`docker-compose.yml` may still contain `APP_VERSION=0.4.0` in the environment block, but the runtime entrypoint is controlled by Dockerfile/package and is `app.js`. This version-label mismatch does not block deployment; update it to `0.4.1` when editing compose manually.
 
 ## More docs
 
