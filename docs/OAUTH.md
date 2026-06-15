@@ -1,8 +1,8 @@
 # OAuth mode
 
-OAuth mode is enabled by default in `docker-compose.yml` for Coolify + ChatGPT connector usage.
+OAuth mode is enabled by default in the Coolify Compose files for ChatGPT connector usage.
 
-Production runtime entrypoint is `app.js`; `server.js` is legacy/reference code.
+Production runtime entrypoint is `main.js`, which imports `app.js` after installing the fetch timeout wrapper.
 
 ## Minimal Coolify variables
 
@@ -12,10 +12,7 @@ Set these variables in Coolify:
 TELEGRAM_BOT_TOKEN=...
 DEFAULT_CHAT_ID=...
 OAUTH_LOGIN_PASSWORD=...
-PUBLIC_BASE_URL=https://your-domain.example
 ```
-
-`PUBLIC_BASE_URL` should be your exact public HTTPS origin without trailing slash. This keeps metadata and token resource binding stable behind Coolify/reverse proxy.
 
 The ChatGPT connector URL stays:
 
@@ -23,9 +20,11 @@ The ChatGPT connector URL stays:
 https://your-domain.example/mcp
 ```
 
+The public base URL is normally inferred from Coolify/proxy data. Set `PUBLIC_BASE_URL=https://your-domain.example` only as a fallback if OAuth metadata returns the wrong public origin.
+
 ## State storage
 
-For personal production use, OAuth state should persist across reconnects and redeploys. The default compose file runs Redis and sets:
+For personal production use, OAuth state should persist across reconnects and redeploys. The Coolify compose file runs Redis and sets:
 
 ```env
 STATE_STORE=redis
