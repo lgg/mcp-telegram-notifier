@@ -11,51 +11,66 @@ Recommended settings:
 - Source: GitHub repo
 - Build pack: Docker Compose
 - Preferred Compose file: `docker-compose.coolify.yml`
-- Legacy Compose file: `docker-compose.yml` still works, but may contain older cosmetic labels such as `APP_VERSION=0.4.0` and fixed `container_name` values
-- Runtime entrypoint: Dockerfile runs `node app.js`
 - Health endpoint: `/health`
-- Public URL for ChatGPT: `https://your-domain.example/mcp`
+- Public ChatGPT connector URL: `https://your-domain.example/mcp`
 
-The Compose file intentionally has no `ports:` and no `expose:` section. The container listens on internal port `8787` from the Dockerfile `EXPOSE 8787`; Coolify should route the attached domain through its proxy instead of publishing a host port from Compose.
+The Compose file intentionally has no `ports:` and no `expose:` section. Do not publish a host port for this service. The Node app listens inside the container on `8787` by default, and the Dockerfile declares `EXPOSE 8787`; Coolify should route the attached domain through its proxy to that internal container port.
+
+If Coolify asks for the target port in the domain setting, use container port `8787`. That port is for proxy routing only; it is not a host port mapping.
 
 ## 3. Minimal variables for first test
 
-Set these variables in Coolify UI:
+Set only these required variables in Coolify UI:
 
 ```env
 TELEGRAM_BOT_TOKEN=...
 DEFAULT_CHAT_ID=...
 OAUTH_LOGIN_PASSWORD=...
-PUBLIC_BASE_URL=https://your-domain.example
 ```
-
-`PUBLIC_BASE_URL` is strongly recommended for ChatGPT OAuth. It should be the exact public HTTPS origin, without trailing slash. Example: `https://telegram-mcp.example.com`.
 
 `ALLOWED_CHAT_IDS` is optional. If it is empty, `DEFAULT_CHAT_ID` becomes the only allowed destination.
 
+Do not set `HOST`, `PORT`, `PUBLIC_BASE_URL`, `ALLOWED_ORIGINS`, or `MCP_AUTH_TOKEN` for the first Coolify deploy. `HOST` and `PORT` already have application/Coolify defaults, `PUBLIC_BASE_URL` is inferred from Coolify/proxy request data, `ALLOWED_ORIGINS` is optional hardening, and `MCP_AUTH_TOKEN` is only for bearer mode.
+
 ## 4. Redis / OAuth state
 
-`docker-compose.coolify.yml` starts Redis and the app uses:
+`docker-compose.coolify.yml` starts Redis and pins the app to Redis-backed OAuth state:
 
 ```env
 STATE_STORE=redis
 REDIS_URL=redis://redis:6379/0
 ```
 
-This is required for stable `Allow Always` / reconnect behavior. Do not expose Redis port `6379` publicly.
+This is required for stable `Allow Always` / reconnect behavior. Redis has no `ports:` mapping and must stay private inside the Docker/Coolify network.
 
 ## 5. Optional hardening after first success
 
 ```env
 ALLOWED_CHAT_IDS=...
-ALLOWED_ORIGINS=https://chatgpt.com,https://chat.openai.com
+ALLOW_ANY_CHAT_ID=false
 OAUTH_REQUIRE_RESOURCE=false
 OAUTH_ALLOW_CLIENT_RECOVERY=false
 ```
 
 Keep `OAUTH_ALLOW_CLIENT_RECOVERY=false` in normal production. Enable it only temporarily after Redis data loss if ChatGPT is stuck with a registered client id that no longer exists in Redis.
 
-## 6. Verify after deploy
+If you want strict browser-origin CORS after the first successful test, add this app environment variable in Coolify and include it in a custom compose override:
+
+```env
+ALLOWED_ORIGINS=https://chatgpt.com,https://chat.openai.com
+```
+
+## 6. Public URL inference
+
+Normal Coolify deployment should not need `PUBLIC_BASE_URL`. The app resolves its public URL in this order:
+
+1. `PUBLIC_BASE_URL`, only if you explicitly set it.
+2. Coolify-provided URL/FQDN variables such as `COOLIFY_URL`, `COOLIFY_FQDN`, `SERVICE_URL*`, or `SERVICE_FQDN*`.
+3. Reverse-proxy forwarded headers from the incoming request.
+
+Set `PUBLIC_BASE_URL` only as a fallback if OAuth metadata shows the wrong public origin.
+
+## 7. Verify after deploy
 
 ```bash
 curl https://your-domain.example/health
@@ -80,7 +95,7 @@ curl https://your-domain.example/.well-known/oauth-authorization-server
 
 OAuth protected resource metadata should return the public MCP resource URL ending with `/mcp`.
 
-## 7. ChatGPT connector URL
+## 8. ChatGPT connector URL
 
 ```text
 https://your-domain.example/mcp

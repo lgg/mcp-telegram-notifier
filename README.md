@@ -5,12 +5,12 @@ Remote MCP server that lets ChatGPT send Telegram notifications, formatted text,
 Main goal:
 
 ```text
-ChatGPT → remote MCP /mcp → Telegram Bot API → your Telegram chat
+ChatGPT -> remote MCP /mcp -> Telegram Bot API -> your Telegram chat
 ```
 
 ## Current readiness
 
-- Production entrypoint: `main.js` → `app.js`
+- Production entrypoint: `main.js` -> `app.js`
 - Streamable HTTP MCP endpoint: `/mcp`
 - Preferred Coolify Compose file: `docker-compose.coolify.yml`
 - Recommended ChatGPT/Coolify auth mode: `oauth`
@@ -33,6 +33,12 @@ REDIS_URL=redis://redis:6379/0
 
 If Redis is unavailable and `STATE_STORE=redis`, the app fails startup instead of silently losing persistent OAuth state. `/ready` also reports the live state-store readiness.
 
+## Coolify deployment shape
+
+The production Compose files do not publish host ports and do not expose Redis. Coolify should route your attached domain through its proxy to the app container's internal port `8787`.
+
+Do not set `HOST`, `PORT`, `PUBLIC_BASE_URL`, `ALLOWED_ORIGINS`, or `MCP_AUTH_TOKEN` for the first Coolify deploy. The app listens on `0.0.0.0:8787` by default, OAuth is pinned in compose, Redis is wired internally, and the public URL is inferred from Coolify/proxy data.
+
 ## Minimal Coolify variables
 
 For deployed ChatGPT testing, set:
@@ -41,12 +47,11 @@ For deployed ChatGPT testing, set:
 TELEGRAM_BOT_TOKEN=...
 DEFAULT_CHAT_ID=...
 OAUTH_LOGIN_PASSWORD=...
-PUBLIC_BASE_URL=https://your-domain.example
 ```
 
 `ALLOWED_CHAT_IDS` is optional. If it is empty, `DEFAULT_CHAT_ID` becomes the only allowed destination.
 
-`PUBLIC_BASE_URL` should be your exact public HTTPS origin without trailing slash. This keeps OAuth metadata and token resource binding stable behind Coolify/reverse proxy.
+`PUBLIC_BASE_URL` is only a fallback. Set it manually only if OAuth metadata returns the wrong public origin after deployment.
 
 ## ChatGPT connector URL
 
@@ -123,7 +128,6 @@ MAX_BATCH_ITEMS=10
 
 ```env
 ALLOWED_CHAT_IDS=123456789
-ALLOWED_ORIGINS=https://chatgpt.com,https://chat.openai.com
 OAUTH_REQUIRE_RESOURCE=false
 OAUTH_ALLOW_CLIENT_RECOVERY=false
 OAUTH_LOGIN_MAX_ATTEMPTS=10
