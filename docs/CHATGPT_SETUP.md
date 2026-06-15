@@ -6,7 +6,7 @@ Use this after the service is deployed and reachable via HTTPS.
 
 There are two realistic paths:
 
-1. `MCP_AUTH_MODE=oauth` — recommended for Coolify + ChatGPT connector usage. This is the default in `docker-compose.coolify.yml` and is the path to use for stable reconnect / `Allow Always` behavior.
+1. `MCP_AUTH_MODE=oauth` — recommended for Coolify + ChatGPT connector usage. This is pinned in `docker-compose.coolify.yml` and is the path to use for stable reconnect / `Allow Always` behavior.
 2. `MCP_AUTH_MODE=noauth` — fastest local/debug Developer Mode test. Use it only with a local/custom compose override, not with the standard Coolify production file.
 
 Do not use `MCP_AUTH_MODE=bearer` for ChatGPT unless you know your connector/proxy can send a static bearer header.
@@ -21,18 +21,23 @@ https://your-domain.example/mcp
 
 ## Recommended: OAuth mode
 
-Set in Coolify:
+For the standard Coolify compose deployment, set these in Coolify:
 
 ```env
-MCP_AUTH_MODE=oauth
-PUBLIC_BASE_URL=https://your-domain.example
+TELEGRAM_BOT_TOKEN=<telegram bot token>
+DEFAULT_CHAT_ID=<your Telegram chat id>
 OAUTH_LOGIN_PASSWORD=<long random password>
+```
+
+Optional allowlist/hardening values:
+
+```env
 ALLOWED_CHAT_IDS=<your Telegram chat id>
 ALLOW_ANY_CHAT_ID=false
-STATE_STORE=redis
-REDIS_URL=redis://redis:6379/0
 OAUTH_ALLOW_CLIENT_RECOVERY=false
 ```
+
+The compose file already sets `MCP_AUTH_MODE=oauth`, `STATE_STORE=redis`, and `REDIS_URL=redis://redis:6379/0`. The public base URL is inferred from Coolify/proxy data. Set `PUBLIC_BASE_URL` only if OAuth metadata shows the wrong public origin after deployment.
 
 Then create the connector with:
 
