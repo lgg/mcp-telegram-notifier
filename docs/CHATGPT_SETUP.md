@@ -6,8 +6,8 @@ Use this after the service is deployed and reachable via HTTPS.
 
 There are two realistic paths:
 
-1. `MCP_AUTH_MODE=oauth` — recommended for Coolify + ChatGPT connector usage. This is pinned in `docker-compose.coolify.yml` and is the path to use for stable reconnect / `Allow Always` behavior.
-2. `MCP_AUTH_MODE=noauth` — fastest local/debug Developer Mode test. Use it only with a local/custom compose override, not with the standard Coolify production file.
+1. `MCP_AUTH_MODE=oauth` — recommended for Coolify + ChatGPT connector usage. This is the default in `docker-compose.coolify.yml` and is the path to use for stable reconnect / `Allow Always` behavior.
+2. `MCP_AUTH_MODE=noauth` — fastest local/debug Developer Mode test. Use it only for local testing or temporary diagnostics, not for the standard production Coolify connector.
 
 Do not use `MCP_AUTH_MODE=bearer` for ChatGPT unless you know your connector/proxy can send a static bearer header.
 
@@ -37,7 +37,7 @@ ALLOW_ANY_CHAT_ID=false
 OAUTH_ALLOW_CLIENT_RECOVERY=false
 ```
 
-The compose file already sets `MCP_AUTH_MODE=oauth`, `STATE_STORE=redis`, and `REDIS_URL=redis://redis:6379/0`. The public base URL is inferred from Coolify/proxy data. Set `PUBLIC_BASE_URL` only if OAuth metadata shows the wrong public origin after deployment.
+The compose file defaults to `MCP_AUTH_MODE=oauth`, `STATE_STORE=redis`, and `REDIS_URL=redis://redis:6379/0`, while still allowing explicit overrides from Coolify UI if you intentionally set them. The public base URL is inferred from Coolify/proxy data. Set `PUBLIC_BASE_URL` only if OAuth metadata shows the wrong public origin after deployment.
 
 Then create the connector with:
 
@@ -60,7 +60,7 @@ ALLOWED_CHAT_IDS=<your Telegram chat id>
 ALLOW_ANY_CHAT_ID=false
 ```
 
-The standard `docker-compose.coolify.yml` pins OAuth on purpose, so do not expect a Coolify env override alone to switch it to noauth.
+The standard Coolify deployment should stay on OAuth for ChatGPT connector usage. Switch to noauth only for temporary local/debug testing.
 
 ## Steps in ChatGPT
 
