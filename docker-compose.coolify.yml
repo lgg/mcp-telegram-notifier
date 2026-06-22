@@ -23,7 +23,7 @@ services:
       HOST: ${HOST:-0.0.0.0}
       MCP_PATH: ${MCP_PATH:-/mcp}
       APP_NAME: ${APP_NAME:-telegram-notifier-mcp}
-      APP_VERSION: ${APP_VERSION:-0.5.1}
+      APP_VERSION: ${APP_VERSION:-0.6.0}
       LOG_LEVEL: ${LOG_LEVEL:-info}
       MCP_AUTH_MODE: ${MCP_AUTH_MODE:-oauth}
       MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-}
