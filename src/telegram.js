@@ -156,9 +156,9 @@ export async function sendTelegramPhoto({ chatId, photo, caption, parseMode, dis
     const result = await telegramJson("sendPhoto", payload);
     return buildMessageResult(result, { file_name: photo.filename, caption_preview: normalizedCaption?.slice(0, 280) });
   }
-  const form = baseMediaForm({ chatId, fieldName: "photo", file: photo, caption: normalizedCaption, parseMode: normalizedParseMode, disableNotification, maxBytes: MAX_PHOTO_BYTES, limitName: "MAX_PHOTO_BYTES" });
+  const form = baseMediaForm({ chatId, fieldName: "photo", file: photo, caption: normalizedCaption, parseMode: normalizedParseMode, disableNotification, maxBytes: MAX_PHOTO_BYTES, limitName: "MAX_PHOTO_BYTES", requireImage: true });
   const result = await telegramForm("sendPhoto", form);
-  return buildMessageResult(result, { file_name: normalizeFilename(photo.filename), caption_preview: normalizedCaption?.slice(0, 280) });
+  return buildMessageResult(result, { file_name: normalizePhotoFilename(photo.filename), caption_preview: normalizedCaption?.slice(0, 280) });
 }
 
 export async function sendTelegramDocuments({ chatId, files, caption, parseMode, disableNotification, continueOnError = false }) {
@@ -191,8 +191,8 @@ function normalizeBatch(items, name) {
   return items;
 }
 
-function baseMediaForm({ chatId, fieldName, file, caption, parseMode, disableNotification, maxBytes, limitName }) {
-  const { bytes, filename, mimeType } = decodeBase64File(file, maxBytes, limitName);
+function baseMediaForm({ chatId, fieldName, file, caption, parseMode, disableNotification, maxBytes, limitName, requireImage = false }) {
+  const { bytes, filename, mimeType } = decodeBase64File(file, { maxBytes, limitName, requireImage });
   const form = new FormData();
   form.append("chat_id", String(chatId));
   form.append(fieldName, new Blob([bytes], { type: mimeType }), filename);
@@ -202,10 +202,8 @@ function baseMediaForm({ chatId, fieldName, file, caption, parseMode, disableNot
   return form;
 }
 
-function decodeBase64File(file, maxBytes, limitName) {
+function decodeBase64File(file, { maxBytes, limitName, requireImage }) {
   if (!file?.data_base64) throw new Error("File must include either url or data_base64.");
-  const filename = normalizeFilename(file.filename);
-  const mimeType = normalizeMimeType(file.mime_type);
   const cleaned = extractBase64Payload(file.data_base64);
   const estimatedBytes = Math.floor((cleaned.replace(/=+$/, "").length * 3) / 4);
   if (estimatedBytes > maxBytes) throw new Error(`File is too large before decode: about ${estimatedBytes} bytes. ${limitName}=${maxBytes}.`);
@@ -213,6 +211,10 @@ function decodeBase64File(file, maxBytes, limitName) {
   const bytes = Buffer.from(cleaned, encoding);
   if (bytes.length === 0) throw new Error("Decoded file is empty.");
   if (bytes.length > maxBytes) throw new Error(`File is too large: ${bytes.length} bytes. ${limitName}=${maxBytes}.`);
+  const detectedImage = detectImageMetadata(bytes);
+  if (requireImage && !detectedImage) throw new Error("Photo data_base64 must be a PNG, JPEG, GIF, or WebP image.");
+  const mimeType = normalizeMimeType(file.mime_type, detectedImage?.mimeType ?? "application/octet-stream");
+  const filename = requireImage ? normalizePhotoFilename(file.filename, detectedImage?.extension) : normalizeFilename(file.filename);
   return { bytes, filename, mimeType };
 }
 
@@ -224,14 +226,32 @@ function extractBase64Payload(value) {
   return payload;
 }
 
+function detectImageMetadata(bytes) {
+  if (bytes.length >= 8 && bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47 && bytes[4] === 0x0d && bytes[5] === 0x0a && bytes[6] === 0x1a && bytes[7] === 0x0a) {
+    return { mimeType: "image/png", extension: "png" };
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return { mimeType: "image/jpeg", extension: "jpg" };
+  if (bytes.length >= 6 && bytes.slice(0, 6).toString("ascii") === "GIF87a") return { mimeType: "image/gif", extension: "gif" };
+  if (bytes.length >= 6 && bytes.slice(0, 6).toString("ascii") === "GIF89a") return { mimeType: "image/gif", extension: "gif" };
+  if (bytes.length >= 12 && bytes.slice(0, 4).toString("ascii") === "RIFF" && bytes.slice(8, 12).toString("ascii") === "WEBP") return { mimeType: "image/webp", extension: "webp" };
+  return null;
+}
+
 function normalizeFilename(filename) {
   const normalized = String(filename || "upload.bin").replace(/[\r\n]/g, " ").trim();
   return normalized || "upload.bin";
 }
 
-function normalizeMimeType(mimeType) {
-  const normalized = String(mimeType || "application/octet-stream").trim().toLowerCase();
-  return normalized || "application/octet-stream";
+function normalizePhotoFilename(filename, extension = "jpg") {
+  const normalized = String(filename || "").replace(/[\r\n]/g, " ").trim();
+  if (!normalized) return `photo.${extension}`;
+  if (/\.(png|jpe?g|gif|webp)$/i.test(normalized)) return normalized;
+  return `${normalized}.${extension}`;
+}
+
+function normalizeMimeType(mimeType, fallback = "application/octet-stream") {
+  const normalized = String(mimeType || fallback).trim().toLowerCase();
+  return normalized || fallback;
 }
 
 function assertHttpUrl(value, fieldName) {
