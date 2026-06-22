@@ -144,7 +144,7 @@ function createMcpServer() {
     outputSchema: telegramOutputSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     ...toolMeta("Sending Telegram document…", "Telegram document sent")
-  }, async (args) => runTelegramTool("telegram document", async () => sendTelegramDocument({ chatId: sanitizeAndAuthorizeChatId(args.chat_id), file: args.file, caption: args.caption, parseMode: args.parse_mode, disableNotification: args.disable_notification })));
+  }, async (args) => runTelegramTool("telegram document", async () => sendTelegramDocument({ chatId: sanitizeAndAuthorizeChatId(args.chat_id), file: args.file, caption: args.file.caption ?? args.caption, parseMode: args.file.parse_mode ?? args.parse_mode, disableNotification: args.disable_notification })));
 
   server.registerTool("send_documents", {
     title: "Send Telegram documents",
@@ -162,7 +162,7 @@ function createMcpServer() {
     outputSchema: telegramOutputSchema,
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     ...toolMeta("Sending Telegram photo…", "Telegram photo sent")
-  }, async (args) => runTelegramTool("telegram photo", async () => sendTelegramPhoto({ chatId: sanitizeAndAuthorizeChatId(args.chat_id), photo: args.photo, caption: args.caption, parseMode: args.parse_mode, disableNotification: args.disable_notification })));
+  }, async (args) => runTelegramTool("telegram photo", async () => sendTelegramPhoto({ chatId: sanitizeAndAuthorizeChatId(args.chat_id), photo: args.photo, caption: args.photo.caption ?? args.caption, parseMode: args.photo.parse_mode ?? args.parse_mode, disableNotification: args.disable_notification })));
 
   server.registerTool("send_photos", {
     title: "Send Telegram photos",
