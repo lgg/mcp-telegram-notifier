@@ -85,7 +85,7 @@ Use Telegram Notifier MCP and send me a test message: "MCP connected".
 
 ## Expected tools
 
-Current production tools:
+Current production tools in `0.6.0`:
 
 - `get_config_status` — safe diagnostic, no secrets shown.
 - `send_message` — sends custom Telegram text with optional `plain`, `MarkdownV2`, `Markdown`, or `HTML` parse mode.
@@ -97,7 +97,11 @@ Current production tools:
 
 ## Media usage notes
 
-For generated or small local artifacts, ChatGPT can pass `data_base64`, `filename`, and `mime_type`.
+For generated or small local artifacts, ChatGPT can pass `data_base64`. For documents, also pass `filename` and `mime_type` when available.
+
+For photos, `filename` and `mime_type` are optional. The MCP server auto-detects PNG, JPEG, GIF and WebP base64 payloads from the decoded bytes and supplies a safe filename/MIME type for Telegram.
+
+Single media tools accept both top-level `caption` / `parse_mode` and per-item `file.caption` / `photo.caption` / `parse_mode`; per-item values win. Batch media tools use the same per-item override rule.
 
 For larger files, prefer public URL mode because base64 payloads are limited by `MAX_FILE_BYTES` / `MAX_PHOTO_BYTES` and practical MCP/tool payload limits.
 
@@ -113,4 +117,8 @@ When you finish a long task, use Telegram Notifier MCP to send_result_summary wi
 
 ```text
 Use Telegram Notifier MCP to send_photo with this image URL and caption in HTML format.
+```
+
+```text
+Use Telegram Notifier MCP to send_photo with this PNG data_base64 and no filename or mime_type.
 ```
