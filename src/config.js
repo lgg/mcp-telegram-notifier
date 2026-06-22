@@ -1,5 +1,5 @@
 export const APP_NAME = env("APP_NAME", "telegram-notifier-mcp");
-export const APP_VERSION = env("APP_VERSION", "0.5.1");
+export const APP_VERSION = env("APP_VERSION", "0.6.0");
 export const PORT = clamp(numberEnv("PORT", 8787), 1, 65535);
 export const HOST = env("HOST", "0.0.0.0");
 export const MCP_PATH = normalizePath(env("MCP_PATH", "/mcp"));
@@ -130,82 +130,65 @@ export function getResourceUrl(req) {
 }
 
 export function getProtectedResourceMetadataUrl(req) {
-  return `${getExternalBaseUrl(req)}/.well-known/oauth-protected-resource`;
+  return `${getExternalBaseUrl(req)}/.well-known/oauth-protected-resource${MCP_PATH}`;
 }
 
-export function isValidHttpsOrLocalUrl(value) {
+export function isValidHttpUrl(value) {
   try {
-    const url = new URL(value);
-    return url.protocol === "https:" || url.hostname === "localhost" || url.hostname === "127.0.0.1";
+    const url = new URL(String(value));
+    return ["http:", "https:"].includes(url.protocol);
   } catch {
     return false;
   }
 }
 
-export function isValidHttpUrl(value) {
+export function isValidHttpsOrLocalUrl(value) {
   try {
-    const url = new URL(value);
-    return url.protocol === "https:" || url.protocol === "http:";
+    const url = new URL(String(value));
+    return url.protocol === "https:" || (url.protocol === "http:" && ["localhost", "127.0.0.1", "::1"].includes(url.hostname));
   } catch {
     return false;
   }
 }
 
 export function normalizeResourceUri(value) {
-  try {
-    const url = new URL(String(value || ""));
-    url.hash = "";
-    if ((url.protocol === "http:" || url.protocol === "https:") && url.pathname !== "/" && url.pathname.endsWith("/")) url.pathname = url.pathname.slice(0, -1);
-    url.protocol = url.protocol.toLowerCase();
-    url.hostname = url.hostname.toLowerCase();
-    return url.toString().replace(/\/$/, "");
-  } catch {
-    return "";
-  }
+  return trimTrailingSlash(value);
 }
 
-export function allowedResourceUris(req) {
-  return [getResourceUrl(req), getExternalBaseUrl(req)].map(normalizeResourceUri).filter(Boolean);
-}
-
-export function isAllowedOAuthResource(req, resource) {
-  const normalized = normalizeResourceUri(resource);
-  return Boolean(normalized && allowedResourceUris(req).includes(normalized));
-}
-
-export function resolveOAuthResource(req, resource) {
-  const requested = String(resource || "").trim();
-  if (!requested) {
-    if (OAUTH_REQUIRE_RESOURCE) return { error: "invalid_target", description: "resource is required" };
-    return { resource: normalizeResourceUri(getResourceUrl(req)) };
-  }
-  if (!isAllowedOAuthResource(req, requested)) return { error: "invalid_target", description: "resource is not this MCP server" };
+export function resolveOAuthResource(req, requestedResource) {
+  const expected = getResourceUrl(req);
+  const requested = String(requestedResource || "").trim();
+  if (!requested) return { resource: expected };
+  if (!isValidHttpsOrLocalUrl(requested)) return { error: "invalid_target", description: "resource must be an HTTPS URL or localhost URL" };
+  if (normalizeResourceUri(requested) !== normalizeResourceUri(expected)) return { error: "invalid_target", description: "resource does not match this MCP server" };
   return { resource: normalizeResourceUri(requested) };
 }
 
-export function getCorsHeaders(req) {
-  const origin = req.headers.origin;
-  const allowOrigin = ALLOWED_ORIGINS.length === 0 ? (origin || "*") : (origin && ALLOWED_ORIGINS.includes(origin) ? origin : "");
-  const headers = {
-    "Access-Control-Allow-Methods": "POST, GET, DELETE, OPTIONS",
-    "Access-Control-Allow-Headers": "content-type, authorization, mcp-session-id, mcp-protocol-version",
-    "Access-Control-Expose-Headers": "Mcp-Session-Id",
-    "Vary": "Origin"
-  };
-  if (allowOrigin) headers["Access-Control-Allow-Origin"] = allowOrigin;
-  return headers;
-}
-
-export function isOriginAllowed(req) {
-  if (ALLOWED_ORIGINS.length === 0) return true;
-  const origin = req.headers.origin;
-  return !origin || ALLOWED_ORIGINS.includes(origin);
+export function isAllowedOAuthResource(req, resource) {
+  return normalizeResourceUri(resource) === normalizeResourceUri(getResourceUrl(req));
 }
 
 export function getSecuritySchemes() {
   if (MCP_AUTH_MODE === "oauth") return [{ type: "oauth2", scopes: ["telegram.notify"] }];
   if (MCP_AUTH_MODE === "bearer") return [{ type: "http", scheme: "bearer" }];
-  return [{ type: "noauth" }];
+  return [];
+}
+
+export function getCorsHeaders(req) {
+  const origin = req.headers.origin;
+  if (!origin || !isOriginAllowed(req)) return {};
+  return {
+    "access-control-allow-origin": origin,
+    "access-control-allow-methods": "GET,POST,DELETE,OPTIONS",
+    "access-control-allow-headers": "authorization,content-type,mcp-session-id",
+    "access-control-expose-headers": "mcp-session-id,www-authenticate"
+  };
+}
+
+export function isOriginAllowed(req) {
+  const origin = req.headers.origin;
+  if (!origin || ALLOWED_ORIGINS.length === 0) return true;
+  return ALLOWED_ORIGINS.includes(origin);
 }
 
 export function authReady() {
@@ -216,5 +199,5 @@ export function authReady() {
 }
 
 export function telegramReady() {
-  return Boolean(TELEGRAM_BOT_TOKEN && DEFAULT_CHAT_ID && (ALLOW_ANY_CHAT_ID || ALLOWED_CHAT_IDS.length > 0));
+  return Boolean(TELEGRAM_BOT_TOKEN && DEFAULT_CHAT_ID);
 }
