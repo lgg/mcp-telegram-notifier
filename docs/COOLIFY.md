@@ -20,11 +20,7 @@ If Coolify asks for the target port in the domain setting, use container port `8
 
 ## 3. Environment variables in Coolify UI
 
-The Compose file is designed for Coolify UI env management:
-
-- required secrets/config are read from Coolify UI and fail fast if missing;
-- optional values are passed through from Coolify UI when set;
-- safe defaults are used when optional values are not set.
+The Compose file is intentionally minimal. It passes only deployment/runtime integration settings through environment variables.
 
 Required variables for first deploy:
 
@@ -41,37 +37,36 @@ PUBLIC_BASE_URL=https://your-domain.example
 ALLOWED_CHAT_IDS=123456789,987654321
 ALLOW_ANY_CHAT_ID=false
 ALLOWED_ORIGINS=https://chatgpt.com,https://chat.openai.com
-LOG_LEVEL=info
-```
-
-You normally do not need to set these because `docker-compose.coolify.yml` provides production defaults:
-
-```env
-PORT=8787
-HOST=0.0.0.0
-MCP_PATH=/mcp
-APP_NAME=telegram-notifier-mcp
-APP_VERSION=0.6.0
-MCP_AUTH_MODE=oauth
-STATE_STORE=redis
-REDIS_URL=redis://redis:6379/0
-STATE_PREFIX=telegram-notifier-mcp:
-OAUTH_ACCESS_TOKEN_TTL_SECONDS=3600
-OAUTH_REFRESH_TOKEN_TTL_SECONDS=2592000
-OAUTH_CODE_TTL_SECONDS=300
-OAUTH_CLIENT_TTL_SECONDS=0
 OAUTH_REQUIRE_RESOURCE=false
 OAUTH_ALLOW_CLIENT_RECOVERY=false
-OAUTH_LOGIN_MAX_ATTEMPTS=10
-OAUTH_LOGIN_WINDOW_SECONDS=300
-MAX_MESSAGE_LENGTH=3900
-MAX_CAPTION_LENGTH=1024
-MAX_FILE_BYTES=15728640
-MAX_PHOTO_BYTES=10485760
-MAX_BATCH_ITEMS=10
-TELEGRAM_TIMEOUT_MS=10000
-TELEGRAM_MIN_INTERVAL_MS=750
 ```
+
+These are intentionally not configured in Compose and should be owned by the source code defaults:
+
+```text
+APP_VERSION
+APP_NAME
+PORT
+HOST
+MCP_PATH
+STATE_PREFIX
+OAUTH_ACCESS_TOKEN_TTL_SECONDS
+OAUTH_REFRESH_TOKEN_TTL_SECONDS
+OAUTH_CODE_TTL_SECONDS
+OAUTH_CLIENT_TTL_SECONDS
+OAUTH_LOGIN_MAX_ATTEMPTS
+OAUTH_LOGIN_WINDOW_SECONDS
+MAX_MESSAGE_LENGTH
+MAX_CAPTION_LENGTH
+MAX_FILE_BYTES
+MAX_PHOTO_BYTES
+MAX_BATCH_ITEMS
+TELEGRAM_TIMEOUT_MS
+TELEGRAM_MIN_INTERVAL_MS
+LOG_LEVEL
+```
+
+`APP_VERSION` is code-owned and must not be set from Coolify env or Compose. `/ready` and `get_config_status` should report the version from `src/config.js`.
 
 `ALLOWED_CHAT_IDS` is optional. If it is empty, `DEFAULT_CHAT_ID` becomes the only allowed destination.
 
@@ -82,6 +77,7 @@ Do not set `MCP_AUTH_TOKEN` for the first Coolify deploy. It is only for bearer 
 `docker-compose.coolify.yml` starts Redis and pins the app to Redis-backed OAuth state:
 
 ```env
+MCP_AUTH_MODE=oauth
 STATE_STORE=redis
 REDIS_URL=redis://redis:6379/0
 ```
