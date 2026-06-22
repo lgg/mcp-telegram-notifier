@@ -10,6 +10,10 @@ ChatGPT -> remote MCP /mcp -> Telegram Bot API -> your Telegram chat
 
 ## Current readiness
 
+Release: `0.6.0`
+
+Last full retest: `2026-06-22`
+
 - Production entrypoint: `main.js` -> `app.js`
 - Streamable HTTP MCP endpoint: `/mcp`
 - Preferred Coolify Compose file: `docker-compose.coolify.yml`
@@ -18,9 +22,28 @@ ChatGPT -> remote MCP /mcp -> Telegram Bot API -> your Telegram chat
 - Refresh-token rotation: enabled
 - Telegram chat allowlist: enforced
 - Custom text with `plain`, `MarkdownV2`, `Markdown`, or `HTML` parse modes
+- Formatted result summaries via `send_result_summary`
 - Documents/files by public URL or base64 upload
 - Photos/images by public URL or base64 upload
+- Base64 photo upload auto-detects PNG, JPEG, GIF and WebP from bytes and supplies a safe filename/MIME type
 - Batch sending for up to `MAX_BATCH_ITEMS` files/photos
+
+## Verified scenarios
+
+The following production scenarios were manually retested successfully on `2026-06-22`:
+
+| Scenario | Tool | Status |
+|---|---|---:|
+| Plain text | `send_message` | OK |
+| HTML formatting | `send_message` | OK |
+| MarkdownV2 formatting | `send_message` | OK |
+| Result summary/card notification | `send_result_summary` | OK |
+| Photo by public URL | `send_photo` | OK |
+| PNG photo by base64 without `filename`/`mime_type` | `send_photo` | OK |
+| Batch photos: base64 PNG + public URL | `send_photos` | OK |
+| Text document by base64 | `send_document` | OK |
+| PDF document by public URL | `send_document` | OK |
+| Batch documents by base64 | `send_documents` | OK |
 
 ## Why Redis is included
 
@@ -37,7 +60,7 @@ If Redis is unavailable and `STATE_STORE=redis`, the app fails startup instead o
 
 The production Compose files do not publish host ports and do not expose Redis. Coolify should route your attached domain through its proxy to the app container's internal port `8787`.
 
-Do not set `HOST`, `PORT`, `PUBLIC_BASE_URL`, `ALLOWED_ORIGINS`, or `MCP_AUTH_TOKEN` for the first Coolify deploy. The app listens on `0.0.0.0:8787` by default, OAuth is pinned in compose, Redis is wired internally, and the public URL is inferred from Coolify/proxy data.
+Do not set `HOST`, `PORT`, `PUBLIC_BASE_URL`, `ALLOWED_ORIGINS`, or `MCP_AUTH_TOKEN` for the first Coolify deploy. The app listens on `0.0.0.0:8787` by default, OAuth defaults to `oauth` in compose, Redis is wired internally, and the public URL is inferred from Coolify/proxy data.
 
 ## Minimal Coolify variables
 
@@ -66,7 +89,7 @@ During OAuth authorization, ChatGPT should open a login page from this MCP serve
 | Tool | Type | Purpose |
 |---|---:|---|
 | `get_config_status` | read-only | Shows whether required config is present without exposing secrets. |
-| `send_message` | write | Sends custom Telegram text with optional `MarkdownV2`, `Markdown`, or `HTML`. |
+| `send_message` | write | Sends custom Telegram text with optional `plain`, `MarkdownV2`, `Markdown`, or `HTML`. |
 | `send_result_summary` | write | Sends a formatted result/completion notification with `ok`, `warning`, `error`, or `info` status. |
 | `send_document` | write | Sends one file/document from public URL or base64 content. |
 | `send_documents` | write | Sends multiple files/documents sequentially, max `MAX_BATCH_ITEMS`. Supports `continue_on_error`. |
@@ -81,9 +104,16 @@ Formatted text/captions are not silently truncated. If `parse_mode` is set and t
 
 ## File/photo input formats
 
-Every file/photo item supports either a public `http(s)` URL or base64 content with `data_base64`, `filename`, and `mime_type`.
+Every file/photo item supports either:
 
-Base64 inputs are validated before upload. Empty/invalid payloads are rejected, blank filenames fall back to `upload.bin`, and blank MIME types fall back to `application/octet-stream`.
+1. a public `http(s)` URL; or
+2. base64 content with `data_base64`.
+
+For documents, `filename` and `mime_type` are recommended. Blank document filenames fall back to `upload.bin`; blank MIME types fall back to `application/octet-stream`.
+
+For photos, `filename` and `mime_type` are optional. Base64 photo uploads are decoded and validated as PNG, JPEG, GIF or WebP. The server detects the image type from magic bytes and sends Telegram a safe filename such as `photo.png` plus the correct image MIME type. Non-image base64 payloads are rejected before calling Telegram.
+
+Single `send_document` / `send_photo` supports a top-level `caption` / `parse_mode` and also a per-item `file.caption` / `photo.caption` / `parse_mode`; per-item values win. Batch tools use the same rule per item.
 
 For bigger files, prefer public URL mode. Base64 uploads are limited by `MAX_FILE_BYTES` / `MAX_PHOTO_BYTES` and by practical MCP/tool payload limits.
 
@@ -174,3 +204,4 @@ docker compose -f docker-compose.coolify.yml -f docker-compose.local.yml up --bu
 - [`docs/CHATGPT_SETUP.md`](docs/CHATGPT_SETUP.md)
 - [`docs/OAUTH.md`](docs/OAUTH.md)
 - [`docs/SECURITY.md`](docs/SECURITY.md)
+- [`docs/RETEST_2026-06-22.md`](docs/RETEST_2026-06-22.md)
