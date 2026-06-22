@@ -1,0 +1,36 @@
+# Changelog
+
+## 0.6.0 — 2026-06-22
+
+### Added
+
+- Documented the full production retest matrix for Telegram Notifier MCP.
+- Added smoke coverage for valid base64 PNG photo payloads and non-image base64 rejection.
+- Added explicit docs for supported tools and media modes.
+
+### Changed
+
+- Bumped app version from `0.5.1` to `0.6.0`.
+- Updated Coolify defaults to report `APP_VERSION=0.6.0`.
+- Updated README and ChatGPT setup docs to describe verified production capabilities.
+- Single `send_document` and `send_photo` now honor per-item `caption` and `parse_mode`, matching batch behavior.
+
+### Fixed
+
+- Fixed base64 photo uploads by detecting PNG/JPEG/GIF/WebP from decoded bytes and using the detected image MIME type and safe filename.
+- Prevented non-image base64 payloads from being sent through `send_photo`.
+
+### Verified
+
+The following scenarios were manually retested successfully:
+
+- `send_message` plain text;
+- `send_message` with HTML;
+- `send_message` with MarkdownV2;
+- `send_result_summary`;
+- `send_photo` by public URL;
+- `send_photo` with base64 PNG without `filename` or `mime_type`;
+- `send_photos` with base64 PNG plus public URL;
+- `send_document` with base64 text file;
+- `send_document` by public PDF URL;
+- `send_documents` with multiple base64 documents.
