@@ -213,8 +213,8 @@ function decodeBase64File(file, { maxBytes, limitName, requireImage }) {
   if (bytes.length > maxBytes) throw new Error(`File is too large: ${bytes.length} bytes. ${limitName}=${maxBytes}.`);
   const detectedImage = detectImageMetadata(bytes);
   if (requireImage && !detectedImage) throw new Error("Photo data_base64 must be a PNG, JPEG, GIF, or WebP image.");
-  const mimeType = normalizeMimeType(file.mime_type, detectedImage?.mimeType ?? "application/octet-stream");
-  const filename = requireImage ? normalizePhotoFilename(file.filename, detectedImage?.extension) : normalizeFilename(file.filename);
+  const mimeType = requireImage ? detectedImage.mimeType : normalizeMimeType(file.mime_type, "application/octet-stream");
+  const filename = requireImage ? normalizePhotoFilename(file.filename, detectedImage.extension) : normalizeFilename(file.filename);
   return { bytes, filename, mimeType };
 }
 
