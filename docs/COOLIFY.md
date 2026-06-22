@@ -51,7 +51,7 @@ PORT=8787
 HOST=0.0.0.0
 MCP_PATH=/mcp
 APP_NAME=telegram-notifier-mcp
-APP_VERSION=0.5.1
+APP_VERSION=0.6.0
 MCP_AUTH_MODE=oauth
 STATE_STORE=redis
 REDIS_URL=redis://redis:6379/0
@@ -130,7 +130,7 @@ curl https://your-domain.example/.well-known/oauth-authorization-server
   "state_store": "redis",
   "state_store_ready": true,
   "telegram_ready": true,
-  "app_version": "0.5.1"
+  "app_version": "0.6.0"
 }
 ```
 
