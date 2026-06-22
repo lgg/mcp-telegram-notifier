@@ -6,6 +6,7 @@ import {
   MAX_CAPTION_LENGTH,
   MAX_FILE_BYTES,
   MAX_MESSAGE_LENGTH,
+  MAX_PHOTO_BYTES,
   TELEGRAM_BOT_TOKEN,
   TELEGRAM_MIN_INTERVAL_MS,
   TELEGRAM_TIMEOUT_MS,
@@ -139,7 +140,7 @@ export async function sendTelegramDocument({ chatId, file, caption, parseMode, d
     const result = await telegramJson("sendDocument", payload);
     return buildMessageResult(result, { file_name: file.filename, caption_preview: normalizedCaption?.slice(0, 280) });
   }
-  const form = baseMediaForm({ chatId, fieldName: "document", file, caption: normalizedCaption, parseMode: normalizedParseMode, disableNotification });
+  const form = baseMediaForm({ chatId, fieldName: "document", file, caption: normalizedCaption, parseMode: normalizedParseMode, disableNotification, maxBytes: MAX_FILE_BYTES, limitName: "MAX_FILE_BYTES" });
   const result = await telegramForm("sendDocument", form);
   return buildMessageResult(result, { file_name: normalizeFilename(file.filename), caption_preview: normalizedCaption?.slice(0, 280) });
 }
@@ -155,7 +156,7 @@ export async function sendTelegramPhoto({ chatId, photo, caption, parseMode, dis
     const result = await telegramJson("sendPhoto", payload);
     return buildMessageResult(result, { file_name: photo.filename, caption_preview: normalizedCaption?.slice(0, 280) });
   }
-  const form = baseMediaForm({ chatId, fieldName: "photo", file: photo, caption: normalizedCaption, parseMode: normalizedParseMode, disableNotification });
+  const form = baseMediaForm({ chatId, fieldName: "photo", file: photo, caption: normalizedCaption, parseMode: normalizedParseMode, disableNotification, maxBytes: MAX_PHOTO_BYTES, limitName: "MAX_PHOTO_BYTES" });
   const result = await telegramForm("sendPhoto", form);
   return buildMessageResult(result, { file_name: normalizeFilename(photo.filename), caption_preview: normalizedCaption?.slice(0, 280) });
 }
@@ -173,7 +174,7 @@ async function sendBatch({ items, itemName, sendOne, continueOnError }) {
   for (let index = 0; index < items.length; index += 1) {
     const item = items[index];
     try {
-      messages.push(await sendOne(item));
+      messages.push({ ...(await sendOne(item)), item_index: index });
     } catch (error) {
       const failure = { ok: false, error: error.message, item_index: index, file_name: item.filename };
       messages.push(failure);
@@ -190,8 +191,8 @@ function normalizeBatch(items, name) {
   return items;
 }
 
-function baseMediaForm({ chatId, fieldName, file, caption, parseMode, disableNotification }) {
-  const { bytes, filename, mimeType } = decodeBase64File(file);
+function baseMediaForm({ chatId, fieldName, file, caption, parseMode, disableNotification, maxBytes, limitName }) {
+  const { bytes, filename, mimeType } = decodeBase64File(file, maxBytes, limitName);
   const form = new FormData();
   form.append("chat_id", String(chatId));
   form.append(fieldName, new Blob([bytes], { type: mimeType }), filename);
@@ -201,17 +202,17 @@ function baseMediaForm({ chatId, fieldName, file, caption, parseMode, disableNot
   return form;
 }
 
-function decodeBase64File(file) {
+function decodeBase64File(file, maxBytes, limitName) {
   if (!file?.data_base64) throw new Error("File must include either url or data_base64.");
   const filename = normalizeFilename(file.filename);
   const mimeType = normalizeMimeType(file.mime_type);
   const cleaned = extractBase64Payload(file.data_base64);
   const estimatedBytes = Math.floor((cleaned.replace(/=+$/, "").length * 3) / 4);
-  if (estimatedBytes > MAX_FILE_BYTES) throw new Error(`File is too large before decode: about ${estimatedBytes} bytes. MAX_FILE_BYTES=${MAX_FILE_BYTES}.`);
+  if (estimatedBytes > maxBytes) throw new Error(`File is too large before decode: about ${estimatedBytes} bytes. ${limitName}=${maxBytes}.`);
   const encoding = cleaned.includes("-") || cleaned.includes("_") ? "base64url" : "base64";
   const bytes = Buffer.from(cleaned, encoding);
   if (bytes.length === 0) throw new Error("Decoded file is empty.");
-  if (bytes.length > MAX_FILE_BYTES) throw new Error(`File is too large: ${bytes.length} bytes. MAX_FILE_BYTES=${MAX_FILE_BYTES}.`);
+  if (bytes.length > maxBytes) throw new Error(`File is too large: ${bytes.length} bytes. ${limitName}=${maxBytes}.`);
   return { bytes, filename, mimeType };
 }
 
