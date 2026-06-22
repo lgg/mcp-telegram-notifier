@@ -1,5 +1,5 @@
 export const APP_NAME = env("APP_NAME", "telegram-notifier-mcp");
-export const APP_VERSION = env("APP_VERSION", "0.6.0");
+export const APP_VERSION = "0.6.0";
 export const PORT = clamp(numberEnv("PORT", 8787), 1, 65535);
 export const HOST = env("HOST", "0.0.0.0");
 export const MCP_PATH = normalizePath(env("MCP_PATH", "/mcp"));
