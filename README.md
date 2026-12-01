@@ -1,4 +1,23 @@
-# Telegram Notifier MCP
+<div align="center">
+
+<img src="docs/assets/readme-mark.svg" width="88" alt="Telegram Notifier MCP">
+
+<h1>Telegram Notifier MCP</h1>
+
+**Send results directly to Telegram.**
+
+Remote MCP server for text, notifications, documents and photos via Telegram.
+
+[![Documentation](https://img.shields.io/badge/DOCUMENTATION-38BDF8?style=for-the-badge)](#current-readiness)
+
+![Protocol MCP](https://img.shields.io/badge/protocol-MCP-555)
+![Transport Streamable HTTP](https://img.shields.io/badge/transport-Streamable%20HTTP-555)
+
+[Current readiness](#current-readiness) · [Verified scenarios](#verified-scenarios) · [Why Redis is included](#why-redis-is-included) · [Coolify deployment shape](#coolify-deployment-shape)
+
+</div>
+
+---
 
 Remote MCP server that lets ChatGPT send Telegram notifications, formatted text, documents and photos through a Telegram bot.
 
