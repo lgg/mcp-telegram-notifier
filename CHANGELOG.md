@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.1 — 2026-12-10
+
+- Run Smoke on pull requests, not again on merge to master; verify production Compose startup and readiness.
+- Remove obsolete monolithic server and unused transport wrapper; derive version from package metadata.
+- Correct async HTTP error handling, numeric defaults, authentication mode validation, and Redis rate-limit expiry.
+- Reserve Telegram send slots across concurrent requests, reject malformed base64 and empty messages, and report actual photo filenames.
+- Keep production deployment runtime-only and align operational documentation. Live deployment verification is separate from CI.
+
 ## 0.6.0 — 2026-06-22
 
 ### Added

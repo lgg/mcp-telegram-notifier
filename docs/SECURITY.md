@@ -49,7 +49,7 @@ Limitations:
 - Single-user password gate via `OAUTH_LOGIN_PASSWORD`.
 - This is not a full multi-user identity provider.
 - Redis stores operational OAuth state for this personal MCP. Protect Redis by keeping it private inside Docker/Coolify and do not expose port `6379` publicly.
-- Token issue after consuming a code/refresh token is not wrapped in a full Lua transaction. In normal operation this is fine; if Redis dies exactly between consumption and storing replacement tokens, ChatGPT may need reauthorization.
+- Token issue after consuming a code/refresh token is not wrapped in a full Lua transaction. If Redis fails between consumption and storing replacement tokens, ChatGPT may need reauthorization. Consumption is atomic, but the complete rotation is not.
 
 ### `bearer`
 

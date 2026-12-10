@@ -114,16 +114,14 @@ export async function deleteStateKey(storeKey) {
 
 export async function incrementWithTtl(storeKey, ttlSeconds) {
   if (storeKind === "redis") {
-    const count = await redisClient.incr(storeKey);
-    if (count === 1) await redisClient.expire(storeKey, ttlSeconds);
-    return count;
+    return Number(await redisClient.eval("local n = redis.call('INCR', KEYS[1]); if n == 1 or redis.call('TTL', KEYS[1]) < 0 then redis.call('EXPIRE', KEYS[1], ARGV[1]); end; return n", { keys: [storeKey], arguments: [String(ttlSeconds)] }));
   }
   const now = Date.now();
   const current = memoryStore.get(storeKey);
   let count = 0;
   if (current && (!current.expiresAt || current.expiresAt > now)) count = Number(current.value) || 0;
   count += 1;
-  memoryStore.set(storeKey, { value: count, expiresAt: now + ttlSeconds * 1000 });
+  memoryStore.set(storeKey, { value: count, expiresAt: count === 1 ? now + ttlSeconds * 1000 : current.expiresAt });
   return count;
 }
 

@@ -1,13 +1,21 @@
 name: Smoke
 
 on:
-  push:
-    branches: [master]
   pull_request:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: smoke-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   node-check:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     services:
       redis:
         image: redis:7-alpine
@@ -25,12 +33,35 @@ jobs:
           node-version: 22
       - run: npm install --no-audit --no-fund
       - run: npm run check
-      - run: npm run smoke:server
-      - run: npm run smoke:oauth
-      - run: STATE_STORE=redis REDIS_URL=redis://127.0.0.1:6379/0 OAUTH_SMOKE_PORT=18789 npm run smoke:oauth
+      - if: ${{ !cancelled() }}
+        run: npm run smoke:telegram-helpers
+      - if: ${{ !cancelled() }}
+        run: npm run smoke:server
+      - if: ${{ !cancelled() }}
+        run: npm run smoke:oauth
+      - if: ${{ !cancelled() }}
+        run: STATE_STORE=redis REDIS_URL=redis://127.0.0.1:6379/0 OAUTH_SMOKE_PORT=18789 npm run smoke:oauth
 
   docker-build:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TELEGRAM_BOT_TOKEN: ci-placeholder
+      DEFAULT_CHAT_ID: '123'
+      OAUTH_LOGIN_PASSWORD: ci-placeholder-password
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -t telegram-notifier-mcp:smoke .
+      - run: docker compose -f docker-compose.coolify.yml config --quiet
+      - run: docker compose -f docker-compose.coolify.yml up --build --wait --wait-timeout 90
+      - name: Verify OAuth discovery in the built image
+        run: >-
+          docker compose -f docker-compose.coolify.yml exec -T telegram-notifier-mcp
+          node --input-type=module -e 'const r = await fetch("http://127.0.0.1:8787/.well-known/oauth-authorization-server"); if (!r.ok || !(await r.json()).token_endpoint) throw new Error("OAuth discovery unavailable");'
+      - if: failure()
+        run: docker compose -f docker-compose.coolify.yml logs --no-color --tail 100
+      - if: failure()
+        run: |
+          id=$(docker compose -f docker-compose.coolify.yml ps -a -q telegram-notifier-mcp)
+          if [ -n "$id" ]; then docker inspect --format '{{json .State.Health}}' "$id"; fi
+      - if: always()
+        run: docker compose -f docker-compose.coolify.yml down -v

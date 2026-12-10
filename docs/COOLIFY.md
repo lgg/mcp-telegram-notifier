@@ -11,7 +11,7 @@ Recommended settings:
 - Source: GitHub repo
 - Build pack: Docker Compose
 - Preferred Compose file: `docker-compose.coolify.yml`
-- Health endpoint: `/health`
+- Health endpoint: `/ready` (process liveness remains `/health`)
 - Public ChatGPT connector URL: `https://your-domain.example/mcp`
 
 The Compose file intentionally has no `ports:` and no `expose:` section. Do not publish a host port for this service. The Node app listens inside the container on `8787` by default, and the Dockerfile declares `EXPOSE 8787`; Coolify should route the attached domain through its proxy to that internal container port.
@@ -66,7 +66,7 @@ TELEGRAM_MIN_INTERVAL_MS
 LOG_LEVEL
 ```
 
-`APP_VERSION` is code-owned and must not be set from Coolify env or Compose. `/ready` and `get_config_status` should report the version from `src/config.js`.
+`APP_VERSION` is code-owned and must not be set from Coolify env or Compose. `/ready` and `get_config_status` should report the version from `package.json` via `src/config.js`.
 
 `ALLOWED_CHAT_IDS` is optional. If it is empty, `DEFAULT_CHAT_ID` becomes the only allowed destination.
 
@@ -126,7 +126,7 @@ curl https://your-domain.example/.well-known/oauth-authorization-server
   "state_store": "redis",
   "state_store_ready": true,
   "telegram_ready": true,
-  "app_version": "0.6.0"
+  "app_version": "0.6.1"
 }
 ```
 
@@ -139,3 +139,7 @@ https://your-domain.example/mcp
 ```
 
 Do not use the root URL.
+
+## Release gate
+
+Merge only a current, passing PR into `master`; do not push unverified changes directly. Coolify auto-deploy should watch `master` only. Its build installs runtime dependencies and starts the services; it does not run CI tests. Docker readiness includes OAuth configuration, the allowed default Telegram chat and Redis connectivity. If the deployment reports `Server is not functional`, check the Coolify host/server connectivity before retrying; this is not an application test result.

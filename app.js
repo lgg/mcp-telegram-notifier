@@ -38,14 +38,15 @@ const httpServer = createServer(async (req, res) => {
       if (MCP_AUTH_MODE !== "oauth") return oauthDisabledNotFound(res);
       return writeJson(res, 200, oauthMetadata(req));
     }
-    if (url.pathname === "/oauth/register") { if (MCP_AUTH_MODE !== "oauth") return oauthDisabledNotFound(res); return handleOAuthRegister(req, res); }
-    if (url.pathname === "/oauth/authorize") { if (MCP_AUTH_MODE !== "oauth") return oauthDisabledNotFound(res); return handleOAuthAuthorize(req, res, url); }
-    if (url.pathname === "/oauth/token") { if (MCP_AUTH_MODE !== "oauth") return oauthDisabledNotFound(res); return handleOAuthToken(req, res); }
-    if (url.pathname === MCP_PATH && req.method && mcpMethods.has(req.method)) return handleMcpRequest(req, res);
+    if (url.pathname === "/oauth/register") { if (MCP_AUTH_MODE !== "oauth") return oauthDisabledNotFound(res); return await handleOAuthRegister(req, res); }
+    if (url.pathname === "/oauth/authorize") { if (MCP_AUTH_MODE !== "oauth") return oauthDisabledNotFound(res); return await handleOAuthAuthorize(req, res, url); }
+    if (url.pathname === "/oauth/token") { if (MCP_AUTH_MODE !== "oauth") return oauthDisabledNotFound(res); return await handleOAuthToken(req, res); }
+    if (url.pathname === MCP_PATH && req.method && mcpMethods.has(req.method)) return await handleMcpRequest(req, res);
     writeJson(res, 404, { ok: false, error: "Not found" });
   } catch (error) {
     log("error", "http request failed", { error: error.message });
     if (!res.headersSent) writeJson(res, 500, { ok: false, error: "Internal server error" });
+    else if (!res.writableEnded) res.destroy();
   }
 });
 

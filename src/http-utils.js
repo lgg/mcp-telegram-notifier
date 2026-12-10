@@ -31,6 +31,7 @@ export async function readParams(req) {
   const body = await readRequestBody(req);
   if (String(req.headers["content-type"] || "").includes("application/json")) {
     const parsed = JSON.parse(body || "{}");
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Expected a JSON object.");
     return Object.fromEntries(Object.entries(parsed).map(([key, value]) => [key, String(value)]));
   }
   return Object.fromEntries(new URLSearchParams(body));

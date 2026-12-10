@@ -1,5 +1,7 @@
 export const APP_NAME = env("APP_NAME", "telegram-notifier-mcp");
-export const APP_VERSION = "0.6.0";
+import { createRequire } from "node:module";
+
+export const APP_VERSION = createRequire(import.meta.url)("../package.json").version;
 export const PORT = clamp(numberEnv("PORT", 8787), 1, 65535);
 export const HOST = env("HOST", "0.0.0.0");
 export const MCP_PATH = normalizePath(env("MCP_PATH", "/mcp"));
@@ -47,8 +49,10 @@ export function env(name, fallback) {
 }
 
 export function numberEnv(name, fallback) {
-  const parsed = Number(process.env[name]);
-  return Number.isFinite(parsed) ? parsed : fallback;
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return fallback;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) ? parsed : fallback;
 }
 
 export function boolEnv(name, fallback) {
@@ -101,12 +105,14 @@ function inferCoolifyPublicBaseUrl() {
 
 function normalizeAuthMode(value) {
   const normalized = String(value || "noauth").trim().toLowerCase();
-  return ["noauth", "bearer", "oauth"].includes(normalized) ? normalized : "noauth";
+  if (!["noauth", "bearer", "oauth"].includes(normalized)) throw new Error("Invalid MCP_AUTH_MODE.");
+  return normalized;
 }
 
 function normalizeStateStore(value) {
   const normalized = String(value || "auto").trim().toLowerCase();
-  return ["auto", "memory", "redis"].includes(normalized) ? normalized : "auto";
+  if (!["auto", "memory", "redis"].includes(normalized)) throw new Error("Invalid STATE_STORE.");
+  return normalized;
 }
 
 function normalizeLogLevel(value) {
@@ -180,7 +186,8 @@ export function getCorsHeaders(req) {
   return {
     "access-control-allow-origin": origin,
     "access-control-allow-methods": "GET,POST,DELETE,OPTIONS",
-    "access-control-allow-headers": "authorization,content-type,mcp-session-id",
+    "access-control-allow-headers": "authorization,content-type,mcp-session-id,mcp-protocol-version",
+    "vary": "Origin",
     "access-control-expose-headers": "mcp-session-id,www-authenticate"
   };
 }
@@ -199,5 +206,5 @@ export function authReady() {
 }
 
 export function telegramReady() {
-  return Boolean(TELEGRAM_BOT_TOKEN && DEFAULT_CHAT_ID);
+  return Boolean(TELEGRAM_BOT_TOKEN && DEFAULT_CHAT_ID && (ALLOW_ANY_CHAT_ID || ALLOWED_CHAT_IDS.includes(DEFAULT_CHAT_ID)));
 }

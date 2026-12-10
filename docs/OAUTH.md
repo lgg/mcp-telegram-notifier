@@ -2,7 +2,7 @@
 
 OAuth mode is enabled by default in the Coolify Compose files for ChatGPT connector usage.
 
-Production runtime entrypoint is `main.js`, which imports `app.js` after installing the fetch timeout wrapper.
+Production runtime entrypoint is `main.js`, which imports `app.js`. Telegram transport owns its request timeout.
 
 ## Minimal Coolify variables
 
@@ -61,7 +61,7 @@ Authorization codes and refresh tokens are consumed with Redis `GETDEL` when Red
 
 - Dynamic Client Registration
 - Authorization Code flow
-- PKCE: `S256` and `plain`
+- Required PKCE challenge and verifier: `S256` and `plain` (prefer `S256`).
 - Refresh token grant
 - Refresh token rotation on every refresh
 - Bearer access token validation on `/mcp`
