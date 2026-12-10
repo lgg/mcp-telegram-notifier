@@ -108,6 +108,13 @@ try {
     code_challenge_method: "S256"
   });
 
+  const missingPkce = new URLSearchParams(authorizeParams);
+  missingPkce.delete("code_challenge");
+  const invalidAuthorize = await fetch(`${baseUrl}/oauth/authorize?${missingPkce}`);
+  if (invalidAuthorize.status !== 400) throw new Error("Authorization without PKCE was accepted.");
+  const malformedToken = await fetch(`${baseUrl}/oauth/token`, { method: "POST", headers: { "content-type": "application/json" }, body: "{" });
+  if (malformedToken.status !== 400) throw new Error("Malformed token request was not rejected.");
+
   const authorizeResponse = await fetch(`${baseUrl}/oauth/authorize`, {
     method: "POST",
     redirect: "manual",

@@ -100,7 +100,7 @@ async function telegramForm(method, form) {
 
 async function parseTelegramResponse(response) {
   const data = await response.json().catch(() => ({}));
-  if (!response.ok || data?.ok !== true) throw new Error(`Telegram API error: ${data.description || `${response.status} ${response.statusText}`}`);
+  if (!response.ok || data?.ok !== true) throw new Error(`Telegram API error: ${data?.description || `${response.status} ${response.statusText}`}`);
   return data.result;
 }
 

@@ -132,7 +132,7 @@ async function validateAuthorizeParams(req, url) {
   if (!client) return { error: "invalid_client" };
   if ((params.get("response_type") || "") !== "code") return { error: "unsupported_response_type" };
   if (!client.redirectUris.includes(redirectUri)) return { error: "invalid_redirect_uri" };
-  if (codeChallenge && !["plain", "S256"].includes(codeChallengeMethod)) return { error: "invalid_request" };
+  if (!/^[A-Za-z0-9._~-]{43,128}$/.test(codeChallenge) || !["plain", "S256"].includes(codeChallengeMethod)) return { error: "invalid_request" };
   return { client, redirectUri, codeChallenge, codeChallengeMethod, resource: resourceResult.resource };
 }
 
@@ -144,7 +144,8 @@ export async function handleOAuthAuthorize(req, res, url) {
     return writeHtml(res, 200, oauthLoginHtml(url));
   }
   if (req.method !== "POST") return writeJson(res, 405, { error: "method_not_allowed" });
-  const params = await readParams(req);
+  let params;
+  try { params = await readParams(req); } catch { return writeJson(res, 400, { error: "invalid_request" }); }
   const postedUrl = new URL(`${getExternalBaseUrl(req)}/oauth/authorize`);
   for (const [key, value] of Object.entries(params)) if (key !== "password") postedUrl.searchParams.set(key, value);
   const validated = await validateAuthorizeParams(req, postedUrl);
@@ -232,8 +233,7 @@ function sha256Base64Url(value) {
 }
 
 function verifyPkce({ verifier, challenge, method }) {
-  if (!challenge) return true;
-  if (!verifier) return false;
+  if (!challenge || !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier || "")) return false;
   if ((method || "plain") === "S256") return sha256Base64Url(verifier) === challenge;
   if ((method || "plain") === "plain") return verifier === challenge;
   return false;

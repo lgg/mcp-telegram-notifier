@@ -53,7 +53,10 @@ jobs:
       - uses: actions/checkout@v4
       - run: docker compose -f docker-compose.coolify.yml config --quiet
       - run: docker compose -f docker-compose.coolify.yml up --build --wait --wait-timeout 90
-      - run: docker compose -f docker-compose.coolify.yml exec -T telegram-notifier-mcp node scripts/health-check.mjs
+      - name: Verify OAuth discovery in the built image
+        run: >-
+          docker compose -f docker-compose.coolify.yml exec -T telegram-notifier-mcp
+          node --input-type=module -e 'const r = await fetch("http://127.0.0.1:8787/.well-known/oauth-authorization-server"); if (!r.ok || !(await r.json()).token_endpoint) throw new Error("OAuth discovery unavailable");'
       - if: failure()
         run: docker compose -f docker-compose.coolify.yml logs --no-color --tail 100
       - if: always()
