@@ -37,7 +37,7 @@ ALLOW_ANY_CHAT_ID=false
 OAUTH_ALLOW_CLIENT_RECOVERY=false
 ```
 
-The compose file defaults to `MCP_AUTH_MODE=oauth`, `STATE_STORE=redis`, and `REDIS_URL=redis://redis:6379/0`, while still allowing explicit overrides from Coolify UI if you intentionally set them. The public base URL is inferred from Coolify/proxy data. Set `PUBLIC_BASE_URL` only if OAuth metadata shows the wrong public origin after deployment.
+The production compose file pins `MCP_AUTH_MODE=oauth`, `STATE_STORE=redis`, and `REDIS_URL=redis://redis:6379/0`. Use a custom compose override for other modes. The public base URL is inferred from Coolify/proxy data. Set `PUBLIC_BASE_URL` only if OAuth metadata shows the wrong public origin after deployment.
 
 Then create the connector with:
 
@@ -85,7 +85,7 @@ Use Telegram Notifier MCP and send me a test message: "MCP connected".
 
 ## Expected tools
 
-Current production tools in `0.6.0`:
+Tools in `0.6.1`:
 
 - `get_config_status` — safe diagnostic, no secrets shown.
 - `send_message` — sends custom Telegram text with optional `plain`, `MarkdownV2`, `Markdown`, or `HTML` parse mode.

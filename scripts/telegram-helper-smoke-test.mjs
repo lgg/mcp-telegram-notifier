@@ -19,4 +19,8 @@ await expectReject("valid document base64", () => sendTelegramDocument({ chatId:
 await expectReject("non-image photo base64", () => sendTelegramPhoto({ chatId: "1", photo: { data_base64: Buffer.from("not an image").toString("base64") } }), /must be a PNG, JPEG, GIF, or WebP image/);
 await expectReject("valid photo base64", () => sendTelegramPhoto({ chatId: "1", photo: { data_base64: onePixelPngBase64 } }), /TELEGRAM_BOT_TOKEN is not configured/);
 
+await expectReject("empty message", () => sendTelegramMessage({ chatId: "1", text: "  " }), /must not be empty/);
+await expectReject("interior padding", () => sendTelegramDocument({ chatId: "1", file: { data_base64: "YW=J" } }), /Invalid base64 data/);
+await expectReject("noncanonical base64", () => sendTelegramDocument({ chatId: "1", file: { data_base64: "YR==" } }), /Invalid base64 data/);
+
 console.log("telegram helper smoke ok");

@@ -2,7 +2,7 @@
 
 OAuth mode is enabled by default in the Coolify Compose files for ChatGPT connector usage.
 
-Production runtime entrypoint is `main.js`, which imports `app.js` after installing the fetch timeout wrapper.
+Production runtime entrypoint is `main.js`, which imports `app.js`. Telegram transport owns its request timeout.
 
 ## Minimal Coolify variables
 

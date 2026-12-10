@@ -100,6 +100,7 @@ export async function handleOAuthRegister(req, res) {
     return writeJson(res, 400, { error: "invalid_request", error_description: "Invalid JSON registration request." });
   }
 
+  if (!body || typeof body !== "object" || Array.isArray(body)) return writeJson(res, 400, { error: "invalid_request" });
   const redirectUris = Array.isArray(body.redirect_uris) ? body.redirect_uris.map(String) : [];
   if (redirectUris.length === 0 || redirectUris.some((uri) => !isValidHttpsOrLocalUrl(uri))) return writeJson(res, 400, { error: "invalid_redirect_uri" });
   const clientId = `mcp_${randomToken(18)}`;
@@ -165,7 +166,8 @@ export async function handleOAuthAuthorize(req, res, url) {
 export async function handleOAuthToken(req, res) {
   if (req.method !== "POST") return writeJson(res, 405, { error: "method_not_allowed" });
   cleanupMemoryState();
-  const params = await readParams(req);
+  let params;
+  try { params = await readParams(req); } catch { return writeJson(res, 400, { error: "invalid_request" }); }
   if (params.grant_type === "authorization_code") {
     const record = await consumeOAuthCode(params.code);
     if (!record || record.clientId !== params.client_id || record.redirectUri !== params.redirect_uri) return writeJson(res, 400, { error: "invalid_grant" });

@@ -29,7 +29,7 @@ ChatGPT -> remote MCP /mcp -> Telegram Bot API -> your Telegram chat
 
 ## Current readiness
 
-Release: `0.6.0`
+Release: `0.6.1`
 
 Last full retest: `2026-06-22`
 
@@ -153,7 +153,7 @@ MAX_BATCH_ITEMS=10
 | Endpoint | Purpose |
 |---|---|
 | `GET /` | Plain text service info. |
-| `GET /health` | Liveness check for Docker/Coolify. |
+| `GET /health` | Process liveness. Docker/Coolify readiness uses `/ready`. |
 | `GET /ready` | Readiness check; returns 200 only when auth, state store, and Telegram config are ready. |
 | `POST/GET/DELETE /mcp` | MCP Streamable HTTP endpoint. |
 | `GET /.well-known/oauth-protected-resource` | OAuth protected resource metadata, only in `oauth` mode. |
@@ -224,3 +224,7 @@ docker compose -f docker-compose.coolify.yml -f docker-compose.local.yml up --bu
 - [`docs/OAUTH.md`](docs/OAUTH.md)
 - [`docs/SECURITY.md`](docs/SECURITY.md)
 - [`docs/RETEST_2026-06-22.md`](docs/RETEST_2026-06-22.md)
+
+## CI and deployment
+
+Open a pull request targeting `master` and merge only after both Smoke jobs pass on the current merge candidate. The workflow does not run on `master` pushes; direct pushes bypass CI and must not be used for releases. Coolify deploys `master` after merge using Docker Compose, builds the runtime image, and checks `/ready` without rerunning the test suite. Manual workflow dispatch is available for diagnostics. The June production retest above applies to the historical release, not to this release.

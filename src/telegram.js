@@ -13,7 +13,7 @@ import {
   isValidHttpUrl
 } from "./config.js";
 
-let lastTelegramSendAt = 0;
+let nextTelegramSendAt = 0;
 
 export function sanitizeAndAuthorizeChatId(chatId) {
   const normalized = String(chatId ?? "").trim() || DEFAULT_CHAT_ID;
@@ -52,7 +52,10 @@ function prepareText(text, maxLength, parseMode, fieldName) {
 
 async function waitForTelegramRateLimit() {
   if (TELEGRAM_MIN_INTERVAL_MS <= 0) return;
-  const waitMs = lastTelegramSendAt + TELEGRAM_MIN_INTERVAL_MS - Date.now();
+  const now = Date.now();
+  const slot = Math.max(now, nextTelegramSendAt);
+  nextTelegramSendAt = slot + TELEGRAM_MIN_INTERVAL_MS;
+  const waitMs = slot - now;
   if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
 }
 
@@ -97,8 +100,7 @@ async function telegramForm(method, form) {
 
 async function parseTelegramResponse(response) {
   const data = await response.json().catch(() => ({}));
-  if (!response.ok || data.ok !== true) throw new Error(`Telegram API error: ${data.description || `${response.status} ${response.statusText}`}`);
-  lastTelegramSendAt = Date.now();
+  if (!response.ok || data?.ok !== true) throw new Error(`Telegram API error: ${data.description || `${response.status} ${response.statusText}`}`);
   return data.result;
 }
 
@@ -118,6 +120,7 @@ function buildMessageResult(result, extra = {}) {
 export async function sendTelegramMessage({ chatId, text, parseMode, disableNotification, disableWebPagePreview }) {
   const normalizedParseMode = normalizeParseMode(parseMode);
   const preparedText = prepareText(text, MAX_MESSAGE_LENGTH, normalizedParseMode, "text");
+  if (!preparedText) throw new Error("Message text must not be empty.");
   const payload = {
     chat_id: chatId,
     text: preparedText,
@@ -158,7 +161,7 @@ export async function sendTelegramPhoto({ chatId, photo, caption, parseMode, dis
   }
   const form = baseMediaForm({ chatId, fieldName: "photo", file: photo, caption: normalizedCaption, parseMode: normalizedParseMode, disableNotification, maxBytes: MAX_PHOTO_BYTES, limitName: "MAX_PHOTO_BYTES", requireImage: true });
   const result = await telegramForm("sendPhoto", form);
-  return buildMessageResult(result, { file_name: normalizePhotoFilename(photo.filename), caption_preview: normalizedCaption?.slice(0, 280) });
+  return buildMessageResult(result, { file_name: form.get("photo").name, caption_preview: normalizedCaption?.slice(0, 280) });
 }
 
 export async function sendTelegramDocuments({ chatId, files, caption, parseMode, disableNotification, continueOnError = false }) {
@@ -209,6 +212,8 @@ function decodeBase64File(file, { maxBytes, limitName, requireImage }) {
   if (estimatedBytes > maxBytes) throw new Error(`File is too large before decode: about ${estimatedBytes} bytes. ${limitName}=${maxBytes}.`);
   const encoding = cleaned.includes("-") || cleaned.includes("_") ? "base64url" : "base64";
   const bytes = Buffer.from(cleaned, encoding);
+  const canonical = cleaned.replace(/=+$/, "").replaceAll("-", "+").replaceAll("_", "/");
+  if (bytes.toString("base64").replace(/=+$/, "") !== canonical) throw new Error("Invalid base64 data.");
   if (bytes.length === 0) throw new Error("Decoded file is empty.");
   if (bytes.length > maxBytes) throw new Error(`File is too large: ${bytes.length} bytes. ${limitName}=${maxBytes}.`);
   const detectedImage = detectImageMetadata(bytes);
@@ -222,7 +227,7 @@ function extractBase64Payload(value) {
   const raw = String(value || "").trim();
   const payload = raw.replace(/^data:[^;]+;base64,/i, "").replace(/\s+/g, "");
   if (!payload) throw new Error("data_base64 is empty.");
-  if (!/^[A-Za-z0-9+/=_-]+$/.test(payload) || payload.length % 4 === 1) throw new Error("Invalid base64 data.");
+  if (!/^(?:[A-Za-z0-9+/]+|[A-Za-z0-9_-]+)={0,2}$/.test(payload) || payload.replace(/=+$/, "").length % 4 === 1 || (payload.includes("=") && payload.length % 4 !== 0)) throw new Error("Invalid base64 data.");
   return payload;
 }
 
@@ -245,7 +250,7 @@ function normalizeFilename(filename) {
 function normalizePhotoFilename(filename, extension = "jpg") {
   const normalized = String(filename || "").replace(/[\r\n]/g, " ").trim();
   if (!normalized) return `photo.${extension}`;
-  if (/\.(png|jpe?g|gif|webp)$/i.test(normalized)) return normalized;
+  if (/\.(png|jpe?g|gif|webp)$/i.test(normalized)) return normalized.replace(/\.(png|jpe?g|gif|webp)$/i, `.${extension}`);
   return `${normalized}.${extension}`;
 }
 
