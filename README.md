@@ -59,6 +59,7 @@ Try asking your assistant:
 
 ## Setup & configuration
 
+<a name="telegram-bot-and-chat-id"></a>
 <details>
 <summary><strong>Telegram bot and chat ID</strong></summary>
 
@@ -101,6 +102,7 @@ Use a trusted local network or restrict access with your firewall. The local ove
 
 </details>
 
+<a name="coolify"></a>
 <details>
 <summary><strong>Coolify</strong></summary>
 
@@ -114,6 +116,7 @@ The Compose file starts Redis with persistent storage. Do not publish a Redis po
 
 </details>
 
+<a name="chatgpt-connection"></a>
 <details>
 <summary><strong>ChatGPT connection</strong></summary>
 
@@ -144,6 +147,7 @@ The Base64 caps do not guarantee that the MCP client can transfer files of that 
 
 </details>
 
+<a name="environment-oauth-and-security"></a>
 <details>
 <summary><strong>Environment, OAuth and security</strong></summary>
 
