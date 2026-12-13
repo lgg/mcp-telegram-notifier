@@ -128,3 +128,23 @@ test("alternate Telegram escalation keeps the same request ID and original TTL",
   assert.equal(current.expires_at,e.expires_at);
   assert.equal(current.escalation.used,true);
 });
+
+test("notification edit claims preserve revision ordering and original Telegram message",()=>{
+  const {run,pair}=fixture();const p=pair();
+  const telegram={chat_id:"123",sender_ids:[],bot_id:"99"};
+  const e=run("create",{type:"notification",title:"Fixture",body:"Progress",request_key:"edit-fixture-01",device_ids:[p.device.id],telegram,correlation_id:"build-123"}).event;
+  const tg={kind:"telegram"};
+  run("telegram_claim",{event_id:e.id},tg);
+  run("telegram_outcome",{event_id:e.id,state:"accepted",message_id:7},tg);
+  run("update",{event_id:e.id,revision:1,progress:10});
+  const claim=run("telegram_edit_claim",{event_id:e.id},tg);
+  assert.throws(()=>run("telegram_edit_claim",{event_id:e.id},tg),/claimed/);
+  run("update",{event_id:e.id,revision:2,progress:20});
+  const outcome=run("telegram_edit_outcome",{event_id:e.id,claim_id:claim.telegram.edit_claim.id,ok:true},tg);
+  assert.equal(outcome.telegram.edited_revision,2);
+  assert.equal(outcome.telegram.message_id,7);
+  const next=run("telegram_edit_claim",{event_id:e.id},tg);
+  assert.equal(next.telegram.edit_claim.revision,3);
+  assert.equal(run("correlation",{correlation_id:"build-123"}).items[0].revision,3);
+  assert.equal(run("correlation",{correlation_id:"build-123"}, {kind:"admin",id:"other"}).items.length,0);
+});

@@ -95,3 +95,6 @@ Final local checkpoint: after feature-flag guard, all 11 companion domain/CAS te
 
 ## Windows preset and desktop integration checkpoint
 - Added bounded native preset library/editor, local audio clipping/preview/stop, fixed/status/agent selection, local notification TTL cap, metadata-only catalog sync, fullscreen detection and opt-in inbox/audio hotkeys. Added pure Windows policy and history tests (not executed without .NET). Fixed null decision value being serialized for confirmation actions. Remaining native build, platform audit and management editor work are open.
+
+## Routed notification reconciliation checkpoint
+- Added serialized Telegram edit claims and revision tracking on the original message, idempotent edit recovery, owner-scoped correlation status and provider no-change handling. Added a domain regression test. Provider fixture execution is still required; no live bot action or CI.

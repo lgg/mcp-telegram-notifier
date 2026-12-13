@@ -110,7 +110,11 @@ async function telegramForm(method, form) {
 
 async function parseTelegramResponse(response) {
   const data = await response.json().catch(() => ({}));
-  if (!response.ok || data?.ok !== true) throw new TelegramProviderError(`Telegram API error (HTTP ${response.status}).`);
+  if (!response.ok || data?.ok !== true) {
+    const error=new TelegramProviderError(`Telegram API error (HTTP ${response.status}).`);
+    if(response.status===400&&typeof data.description==="string"&&/^Bad Request: message is not modified(?:\b|:)/i.test(data.description))error.code="MESSAGE_NOT_MODIFIED";
+    throw error;
+  }
   return data.result;
 }
 

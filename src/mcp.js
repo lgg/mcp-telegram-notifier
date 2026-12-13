@@ -46,7 +46,7 @@ import { uploads } from "./uploads.js";
 import { UploadError } from "./upload-store.js";
 import { companions } from "./companion-service.js";
 import { DomainError } from "./companion-domain.js";
-import { dispatchInteractive, telegramRoute, telegramNotificationRoute, publicRequest, interactiveHealth, setInteractiveWebhook, terminalTelegram } from "./telegram-interactive.js";
+import { dispatchInteractive, telegramRoute, telegramNotificationRoute, reconcileNotification, publicRequest, interactiveHealth, setInteractiveWebhook, terminalTelegram } from "./telegram-interactive.js";
 const mcpAdmission = new Admission(MCP_MAX_CONCURRENT, MCP_MAX_PER_PRINCIPAL);
 const telegramAdmission = new Admission(TELEGRAM_MAX_PENDING);
 import { stateStoreStatus } from "./state-store.js";
@@ -269,7 +269,7 @@ function createMcpServer(principal, req, disconnectSignal) {
           }
           let result=await companions.execute({op,input},actor);
           if(op==="create"&&result.event){let event=await dispatchInteractive(result.event);if(input.wait_seconds>0&&input.type!=="notification")event=await wait(event.id,input.wait_seconds,extra?.signal?AbortSignal.any([disconnectSignal,extra.signal]):disconnectSignal);const view=publicRequest(event);result={ok:true,request_id:view.request_id,state:view.state,decision_current:view.decision_current,...result,event:view};}
-          if(op==="get"||op==="cancel"||op==="update"){if(op==="cancel")await terminalTelegram(result);result=publicRequest(result);}
+          if(op==="get"||op==="cancel"||op==="update"){if(op==="cancel")await terminalTelegram(result);if(op==="update")try{result=await reconcileNotification(result);}catch{}result=publicRequest(result);}
           return toolResponse("Companion operation completed.",result); }
         catch(error){const message=error instanceof DomainError?error.message:"Companion state unavailable.";return toolResponse(message,{ok:false,error:message},true);}
       });
@@ -290,6 +290,7 @@ function createMcpServer(principal, req, disconnectSignal) {
     register("send_companion_notification","Queue an informational event for eligible paired companions. Queued is not displayed. Telegram is independent.",{...common,status:z.enum(["ok","warning","error","info"]).optional()},"create",x=>({...x,type:"notification"}));
     register("send_routed_notification","Send one informational event to explicitly selected Telegram and/or companion channels. Queued and accepted do not mean displayed.",{...common,channel:z.enum(["companion","telegram","both"]),chat_id:z.string().optional(),status:z.enum(["ok","warning","error","info"]).optional()},"create",x=>({...x,type:"notification"}));
     register("update_companion_notification","Update an existing pending notification without replaying sound.",{event_id:uid,revision:rev,body:z.string().max(4000).optional(),progress:z.number().int().min(0).max(100).optional()},"update");
+    register("get_notification_correlation","Read bounded delivery status for an exact correlation ID owned by this connection.",{correlation_id:uid,limit:z.number().int().min(1).max(100).optional()},"correlation",x=>x,true);
     register("get_companion_event","Read event and delivery receipts by exact ID.",{event_id:uid},"get",x=>x,true);
     }
     if(INTERACTIVE_ENABLED){

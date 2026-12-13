@@ -42,12 +42,28 @@ function markup(e){
   const labels=e.type==="confirmation"?["Approve","Reject","Clarify"]:e.choices.map(x=>x.label);
   return {inline_keyboard:labels.map((text,i)=>[{text,callback_data:"n:"+e.id+":"+e.telegram.nonce+":"+i}])};
 }
+function messageText(e){
+  return [e.title,e.body,e.action,e.risk,e.context,e.resource_url,e.chat_url,e.progress===undefined?null:"Progress: "+e.progress+"%",e.type==="notification"?null:"Expires: "+new Date(e.expires_at).toISOString()].filter(Boolean).join("\n\n");
+}
+export async function reconcileNotification(e){
+  if(!COMPANION_ENABLED||e.type!=="notification"||e.state!=="pending"||e.telegram?.state!=="accepted"||(e.telegram.edited_revision??1)>=e.revision)return e;
+  let claimed;
+  try{claimed=await companions.execute({op:"telegram_edit_claim",input:{event_id:e.id}},actor);}catch(error){if(error instanceof DomainError&&error.status===409)return e;throw error;}
+  let ok=false;
+  try{
+    const text=messageText(claimed);if(text.length>4096)throw Error("Message too long.");
+    // Updating an existing message is idempotent and cannot generate another notification.
+    await telegramInteraction("editMessageText",{chat_id:claimed.telegram.chat_id,message_id:claimed.telegram.message_id,text});
+    ok=true;
+  }catch(error){ok=error?.code==="MESSAGE_NOT_MODIFIED";}
+  return companions.execute({op:"telegram_edit_outcome",input:{event_id:e.id,claim_id:claimed.telegram.edit_claim.id,ok}},actor);
+}
 export async function dispatchInteractive(e){
   if(!e.telegram||e.telegram.state!=="queued"||(e.type==="notification"?!COMPANION_ENABLED:!INTERACTIVE_ENABLED))return e;
   let claimed;
   try{claimed=await companions.execute({op:"telegram_claim",input:{event_id:e.id}},actor);}catch(error){if(error instanceof DomainError&&error.status===409)return companions.execute({op:"telegram_get",input:{event_id:e.id}},actor);throw error;}
   const t=claimed.telegram;
-  const text=[claimed.title,claimed.body,claimed.action,claimed.risk,claimed.context,claimed.resource_url,claimed.chat_url,claimed.type==="notification"?null:"Expires: "+new Date(claimed.expires_at).toISOString()].filter(Boolean).join("\n\n");
+  const text=messageText(claimed);
   let state="uncertain",message_id;
   try{
     if(text.length>4096)state="delivery_failed";
@@ -65,7 +81,7 @@ export function publicRequest(e){
   rest.request_id=e.id.replaceAll("-","");
   rest.decision_current=e.state==="answered"&&e.expires_at>Date.now();
   if(e.state==="pending"&&telegram?.state==="delivery_failed"&&!e.recipients.length&&!escalation)rest.state="delivery_failed";
-  if(telegram)rest.telegram_delivery={state:telegram.state};
+  if(telegram)rest.telegram_delivery={state:telegram.state,...(e.type==="notification"?{synced_revision:telegram.edited_revision??null}: {})};
   if(rest.decision){const {sender_id,...decision}=rest.decision;rest.decision=decision;}
   return rest;
 }
@@ -83,7 +99,7 @@ export async function terminalTelegram(e){
 export function startInteractiveMaintenance(){
   if(!INTERACTIVE_ENABLED&&!COMPANION_ENABLED)return ()=>{};
   let busy=false;
-  const timer=setInterval(async()=>{if(busy)return;busy=true;try{const events=await companions.execute({op:"sweep",input:{interactive:INTERACTIVE_ENABLED,notifications:COMPANION_ENABLED}},{kind:"maintenance"});for(const e of events){if(e.state==="pending"&&e.telegram?.state==="queued")await dispatchInteractive(e);else await terminalTelegram(e);}}catch{}finally{busy=false;}},30000);
+  const timer=setInterval(async()=>{if(busy)return;busy=true;try{const events=await companions.execute({op:"sweep",input:{interactive:INTERACTIVE_ENABLED,notifications:COMPANION_ENABLED}},{kind:"maintenance"});for(const e of events){if(e.state==="pending"&&e.telegram?.state==="queued")await dispatchInteractive(e);else if(e.type==="notification")await reconcileNotification(e);else await terminalTelegram(e);}}catch{}finally{busy=false;}},30000);
   timer.unref();return ()=>clearInterval(timer);
 }
 function secretMatches(value){const a=Buffer.from(typeof value==="string"?value:""),b=Buffer.from(TELEGRAM_WEBHOOK_SECRET);return a.length===b.length&&timingSafeEqual(a,b);}
