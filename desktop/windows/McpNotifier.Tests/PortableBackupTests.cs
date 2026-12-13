@@ -3,7 +3,7 @@ using Xunit;
 public class PortableBackupTests{
  [Fact] public void SafeEntries(){
   Assert.True(PortableBackupPolicy.ValidEntry("manifest.json"));
-  Assert.True(PortableBackupPolicy.IsAudioEntry("audio/"+new string('a',32)+".bin"));
+  Assert.True(PortableBackupPolicy.IsAudioEntry("audio/"+new string('a',32)+".wav"));
   foreach(var name in new[]{"../manifest.json","audio/../x","/manifest.json","audio\\x","audio/not-a-uuid.bin"})Assert.False(PortableBackupPolicy.ValidEntry(name));
  }
  [Fact] public void PortablePreferencesNeverChangeCredentialsOrOptIn(){

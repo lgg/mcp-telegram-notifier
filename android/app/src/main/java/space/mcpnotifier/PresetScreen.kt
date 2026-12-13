@@ -74,7 +74,7 @@ import kotlinx.coroutines.CancellationException
             Row{listOf("inherit","fixed","agent").forEach{mode->FilterChip(selected=p.ttlMode==mode,onClick={edit=p.copy(ttlMode=mode)},label={Text(mode)})}}
             if(p.ttlMode=="fixed"){Text(L10n.t("ui.fixed.lifetime")+p.ttlSeconds+" seconds");Slider(p.ttlSeconds.toFloat(),{edit=p.copy(ttlSeconds=it.toInt())},valueRange=15f..3600f)}
             if(p.sound=="custom"){
-                Row{listOf("count","until_ack").forEach{mode->FilterChip(selected=p.repeatMode==mode,onClick={edit=p.copy(repeatMode=mode)},label={Text(if(mode=="count")"Count"else"Until acknowledged")})}}
+                Row{listOf("count","until_ack").forEach{mode->FilterChip(selected=p.repeatMode==mode,onClick={edit=p.copy(repeatMode=mode)},label={Text(if(mode=="count")"Count" else "Until acknowledged")})}}
                 Text(L10n.t("ui.maximum.playback")+p.maxPlaybackSeconds+" s");Slider(p.maxPlaybackSeconds.toFloat(),{edit=p.copy(maxPlaybackSeconds=it.toInt())},valueRange=5f..120f)
                 Text(L10n.t("ui.clip.repetitions")+p.repeatCount)
                 Slider(p.repeatCount.toFloat(),{edit=p.copy(repeatCount=it.toInt())},valueRange=1f..5f,steps=3)

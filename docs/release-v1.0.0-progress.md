@@ -158,3 +158,6 @@ Remaining gates (do not repeat completed implementation or unchanged successful 
 
 ## Windows runtime localization and appearance checkpoint
 - Connected embedded English catalog to WPF markup and static generated labels; added current UI culture lookup, English fallback and formatting/plural helpers, System/Light/Dark with shared resource tokens. Remaining dynamic strings, visual/accessibility review and .NET build still open. No future roadmap translation/theme editor work.
+
+## Source audit corrections checkpoint
+- Found actual Kotlin compiler failure in newly connected localization policy (`"one"else"other"`), scanned all production Kotlin sources and corrected the same lexical defect in six files. Fixed WPF backup-import reentrant theme selection that could overwrite imported values. Preserve validated local audio file extensions in Windows backup instead of renaming media to `.bin`. Static locale key check found 249 literal references, no missing keys. Actual native compilation remains pending.

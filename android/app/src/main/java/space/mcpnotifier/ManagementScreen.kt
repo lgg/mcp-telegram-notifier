@@ -33,7 +33,7 @@ import org.json.JSONObject
             val rev=config?.getLong("revision")?:return@launch
             val preview=api.manage("import",JSONObject().put("backup",data).put("mode","merge").put("preview",true).put("revision",rev),true)
             val unresolved=preview.getJSONArray("unresolved")
-            confirm=Triple("Merge backup? Unresolved devices: "+(if(unresolved.length()==0)"none"else unresolved.toString()),"import",JSONObject().put("backup",data).put("mode","merge").put("preview",false).put("revision",rev))
+            confirm=Triple("Merge backup? Unresolved devices: "+(if(unresolved.length()==0)"none" else unresolved.toString()),"import",JSONObject().put("backup",data).put("mode","merge").put("preview",false).put("revision",rev))
         }catch(_:Exception){error=L10n.t("ui.backup.validation.failed")}}
     }
     LaunchedEffect(Unit){refresh()}
@@ -50,7 +50,7 @@ import org.json.JSONObject
             for(i in 0 until profiles.length()){
                 val item=profiles.getJSONObject(i);val id=item.getString("id");val name=item.getString("name")
                 Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
-                    Text(name+if(id==active)" · active"else "")
+                    Text(name+if(id==active)" · active" else "")
                     Row{TextButton(enabled=id!=active,onClick={ask("Activate "+name+"?","activate",JSONObject().put("profile_id",id))}){Text(L10n.t("ui.activate"))};TextButton(onClick={editor="profile" to JSONObject(item.toString())}){Text(L10n.t("ui.edit"))};TextButton(enabled=id!=active,onClick={ask("Delete "+name+"?","profile",JSONObject().put("id",id).put("delete",true))}){Text(L10n.t("ui.delete"))}}
                 }}
             }
@@ -71,7 +71,7 @@ import org.json.JSONObject
             for(i in 0 until devices.length()){
                 val d=devices.getJSONObject(i);val id=d.getString("id");val name=d.getString("name");val until=d.getLong("paused_until")
                 Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
-                    Text(name+" · "+d.getString("platform")+if(until==-1L||until>System.currentTimeMillis())" · paused"else "")
+                    Text(name+" · "+d.getString("platform")+if(until==-1L||until>System.currentTimeMillis())" · paused" else "")
                     Row{TextButton(onClick={ask("Pause "+name+"?","pause",JSONObject().put("device_id",id).put("seconds",1800))}){Text(L10n.t("ui.pause.30.min"))};TextButton(onClick={ask("Restore "+name+"?","pause",JSONObject().put("device_id",id).put("seconds",0))}){Text(L10n.t("ui.restore"))}}
                 }}
             }

@@ -20,7 +20,7 @@ object L10n{
         if(english.isEmpty())english=load("en")
         val preferred=LocalizationPolicy.language(Locale.getDefault().toLanguageTag())
         val translated=if(preferred=="en")english else runCatching{load(preferred)}.getOrDefault(emptyMap())
-        activeLanguage=if(translated.isEmpty())"en"else preferred
+        activeLanguage=if(translated.isEmpty())"en" else preferred
         active=english+translated.filterKeys{it in english}
     }
     fun t(key:String,vararg values:Pair<String,String>)=LocalizationPolicy.format(active[key]?:english[key]?:key,values.toMap())

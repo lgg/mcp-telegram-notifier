@@ -27,7 +27,7 @@ public static class PortableBackup {
         var refs=new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
         var portable=presets.Select(p=>{
             if(p.Sound!="custom")return p with{AudioFile=null};
-            var source=LocalPath(p.AudioFile!);if(!refs.TryGetValue(source,out var entry)){entry="audio/"+Id()+".bin";refs.Add(source,entry);}
+            var source=LocalPath(p.AudioFile!);if(!refs.TryGetValue(source,out var entry)){var extension=Path.GetExtension(source).ToLowerInvariant();entry="audio/"+Id()+extension;if(!PortableBackupPolicy.IsAudioEntry(entry))throw new InvalidDataException("Unsupported local audio format.");refs.Add(source,entry);}
             return p with{AudioFile=entry};
         }).ToArray();
         var manifest=JsonSerializer.SerializeToUtf8Bytes(new PortableManifest(1,PortablePreferences.From(prefs),portable),Protocol.Json);
@@ -78,7 +78,7 @@ public static class PortableBackup {
     public static LocalSettings Apply(Preview preview,bool replace,Preferences current,IReadOnlyList<Preset> existing,Action<LocalSettings> commit){
         var byId=(replace?Array.Empty<Preset>():existing.ToArray()).ToDictionary(p=>p.Id,StringComparer.Ordinal);
         Directory.CreateDirectory(AudioRoot);
-        var refs=preview.Audio.Keys.ToDictionary(k=>k,k=>Path.Combine(AudioRoot,Id()+".bin"),StringComparer.Ordinal);
+        var refs=preview.Audio.Keys.ToDictionary(k=>k,k=>Path.Combine(AudioRoot,Id()+Path.GetExtension(k)),StringComparer.Ordinal);
         foreach(var p in preview.Manifest.Presets)byId[p.Id]=p with{AudioFile=p.Sound=="custom"?refs[p.AudioFile!]:null};
         var items=byId.Values.ToList();if(items.Count>128||items.Any(p=>!p.Valid()))throw new InvalidDataException("Preset quota exceeded.");
         var used=items.Where(p=>p.Sound=="custom"&&p.AudioFile!=null&&Path.GetDirectoryName(p.AudioFile)==AudioRoot).Select(p=>p.AudioFile!).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -91,7 +91,7 @@ public static class PortableBackup {
             foreach(var (key,path) in refs){copied.Add(path);File.Copy(preview.Audio[key],path,false);}
             commit(next);
         }catch{foreach(var path in copied)try{File.Delete(path);}catch{}throw;}
-        foreach(var path in Directory.EnumerateFiles(AudioRoot,"*.bin"))if(!used.Contains(path)&&PortableBackupPolicy.IsAudioEntry("audio/"+Path.GetFileName(path)))try{File.Delete(path);}catch{}
+        try{foreach(var path in Directory.EnumerateFiles(AudioRoot))if(!used.Contains(path)&&PortableBackupPolicy.IsAudioEntry("audio/"+Path.GetFileName(path)))try{File.Delete(path);}catch{}}catch{}
         return next;
     }
 }

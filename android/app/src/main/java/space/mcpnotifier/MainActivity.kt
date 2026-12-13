@@ -55,7 +55,7 @@ class MainActivity:ComponentActivity(){
         var snoozeSeconds by remember{mutableIntStateOf(prefs.getInt("snoozeSeconds",60))}
         var fallback by remember{mutableStateOf(prefs.getString("fallbackPreset","info")?:"info")}
         var historyDays by remember{mutableIntStateOf(prefs.getInt("historyDays",2))}
-        var appearance by remember{mutableStateOf(prefs.getString("appearance",if(prefs.getBoolean("dark",true))"dark"else"light")?:"dark")}
+        var appearance by remember{mutableStateOf(prefs.getString("appearance",if(prefs.getBoolean("dark",true))"dark" else "light")?:"dark")}
         val dark=appearance=="dark"||(appearance=="system"&&isSystemInDarkTheme())
         var busy by remember{mutableStateOf(false)}
         var message by remember{mutableStateOf("")}
@@ -85,7 +85,7 @@ class MainActivity:ComponentActivity(){
                         0,1->{
                             if(tab==1)item{OutlinedTextField(filter,{filter=it},label={Text(L10n.t("ui.search.history"))},modifier=Modifier.fillMaxWidth())}
                             val selected=(if(tab==0)events else history).filter{if(tab==0)it.interactive&&it.active(now)&&interactive else listOf(it.title,it.body,it.source,it.project,it.task).any{s->s?.contains(filter,true)==true}}.sortedByDescending{it.createdAt}
-                            if(selected.isEmpty())item{Text(if(tab==0)"No pending requests."else"No notifications yet.")}
+                            if(selected.isEmpty())item{Text(if(tab==0)"No pending requests." else "No notifications yet.")}
                             items(selected,key={it.id}){e->EventCard(e,now,tab==0&&status=="Connected"){kind,value->
                                 try{api().post("answer",JSONObject().put("event_id",e.id).put("kind",kind).apply{value?.let{put("value",it)}});message=L10n.t("ui.response.recorded");true}catch(_:Exception){message=L10n.t("ui.response.not.confirmed.wait.for.synchronization");false}
                             }}

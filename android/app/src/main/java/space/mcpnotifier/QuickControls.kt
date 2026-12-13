@@ -50,7 +50,7 @@ class NotifierWidget:AppWidgetProvider(){
             val (enabled,status)=QuickControls.state(context)
             val views=RemoteViews(context.packageName,R.layout.notifier_widget)
             views.setTextViewText(R.id.widget_status,status)
-            views.setTextViewText(R.id.widget_toggle,if(enabled)"On"else"Off")
+            views.setTextViewText(R.id.widget_toggle,if(enabled)"On" else "Off")
             val toggle=PendingIntent.getBroadcast(context,id,Intent(context,NotifierWidget::class.java).setAction("space.mcpnotifier.TOGGLE_DIRECT"),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             views.setOnClickPendingIntent(R.id.widget_toggle,toggle)
             val open=PendingIntent.getActivity(context,id,Intent(context,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)

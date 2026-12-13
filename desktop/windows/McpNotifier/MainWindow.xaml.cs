@@ -173,7 +173,8 @@ public partial class MainWindow:Window {
             // preferences and preset references before any old audio is removed.
             var result=PortableBackup.Apply(preview,choice==MessageBoxResult.No,prefs,presets,s=>Vault.Write("local-settings-v1.json",s));
             prefs=result.Preferences;presets=result.Presets;
-            Mute.IsChecked=prefs.Mute;Appearance.SelectedIndex=AppearanceIndex();Quiet.IsChecked=prefs.Quiet;QuietStart.Text=prefs.QuietStart.ToString();QuietEnd.Text=prefs.QuietEnd.ToString();HistoryDays.Text=prefs.HistoryDays.ToString();OverlayEnabled.IsChecked=prefs.Overlay;ClickThrough.IsChecked=prefs.ClickThrough;SuppressFullscreen.IsChecked=prefs.SuppressFullscreen;
+            initialized=false;
+            try{Mute.IsChecked=prefs.Mute;Appearance.SelectedIndex=AppearanceIndex();Quiet.IsChecked=prefs.Quiet;QuietStart.Text=prefs.QuietStart.ToString();QuietEnd.Text=prefs.QuietEnd.ToString();HistoryDays.Text=prefs.HistoryDays.ToString();OverlayEnabled.IsChecked=prefs.Overlay;ClickThrough.IsChecked=prefs.ClickThrough;SuppressFullscreen.IsChecked=prefs.SuppressFullscreen;}finally{initialized=true;}
             ApplyTheme();RenderPresets();Render();_=SyncPresets();Status.Text=Strings.Get("ui.local.backup.imported");
         }catch{Status.Text=Strings.Get("ui.local.backup.invalid.or.import.failed");}
     }

@@ -11,7 +11,7 @@ public sealed record PortablePreferences(bool Mute,bool Dark,bool Quiet,int Quie
 public static class PortableBackupPolicy {
     public const long MaxAudio=32L*1024*1024,MaxTotal=96L*1024*1024,MaxManifest=512L*1024;
     public const int MaxEntries=129;
-    static readonly Regex AudioEntry=new(@"^audio/[a-f0-9]{32}\.bin$",RegexOptions.CultureInvariant);
+    static readonly Regex AudioEntry=new(@"^audio/[a-f0-9]{32}\.(wav|mp3|m4a|wma|aac|flac)$",RegexOptions.CultureInvariant);
     public static bool ValidEntry(string name)=>name=="manifest.json"||AudioEntry.IsMatch(name);
     public static bool IsAudioEntry(string name)=>AudioEntry.IsMatch(name);
 }
