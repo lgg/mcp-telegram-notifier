@@ -1,7 +1,7 @@
 services:
   telegram-notifier-mcp:
     # Release promotion replaces only this digest after successful final CI.
-    image: ghcr.io/lgg/mcp-telegram-notifier@sha256:0000000000000000000000000000000000000000000000000000000000000000
+    image: ghcr.io/lgg/mcp-telegram-notifier@sha256:47346994fcb3d42c66e61cc93bdde207188d961ada3ec9baebf8fb51d6ad02ff
     restart: unless-stopped
     depends_on:
       redis:

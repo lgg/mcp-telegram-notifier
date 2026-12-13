@@ -266,6 +266,7 @@ Retain the existing Redis volume, effective `STATE_PREFIX`, canonical public URL
 <summary><strong>Native downloads and updates (after stable v1.0.0 is published)</strong></summary>
 
 - [Android APK](https://github.com/lgg/mcp-telegram-notifier/releases/latest/download/MCP-Notifier-Android.apk)
+- [Import into Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22space.mcpnotifier%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Flgg%2Fmcp-telegram-notifier%22%2C%22author%22%3A%22lgg%22%2C%22name%22%3A%22MCP%20Notifier%22%7D)
 - [Windows x64 Portable ZIP](https://github.com/lgg/mcp-telegram-notifier/releases/latest/download/MCP-Notifier-Windows-x64-Portable.zip)
 - [Component version and checksum manifest](https://github.com/lgg/mcp-telegram-notifier/releases/latest/download/component-manifest.json)
 
