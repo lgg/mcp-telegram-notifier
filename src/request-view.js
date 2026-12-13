@@ -5,7 +5,7 @@ import { isCollected } from "./telegram-presentation.js";
 // Compact is explicitly negotiated, never inferred from an old client. Preserve
 // exact decision/action context, expiry, ownership-redacted delivery and cursor counts.
 function compactRequest(view){
-  const fields=["id","request_id","type","kind","state","status","ok","revision","created_at","expires_at","decision","decision_current","decision_is_current","title","body","action","risk","choices","source","project","task","correlation_id","context","resource_url","chat_url","progress","recipients","receipts","delivery","telegram_delivery","reply_collection","next_action","imported_historical","clarification_request_id"];
+  const fields=["id","request_id","type","kind","state","status","ok","revision","created_at","expires_at","decision","decision_current","decision_is_current","title","body","action","risk","choices","source","project","task","correlation_id","context","resource_url","chat_url","progress","recipients","receipts","delivery","telegram_delivery","reply_collection","next_action","imported_historical","clarification_request_id","clarification_followup_state","parent_request_id","reply_mode","locale","presentation"];
   return Object.fromEntries(fields.filter(key=>view[key]!==undefined).map(key=>[key,view[key]]));
 }
 export function publicRequest(e,{compact=false}={}){

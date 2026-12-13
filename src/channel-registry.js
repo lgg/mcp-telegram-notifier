@@ -31,7 +31,7 @@ export function createChannelRegistry({companionEnabled,interactiveEnabled,teleg
     },
     async dispatch(event){let current=event;for(const [name,adapter] of adapters)if(available(name,event.type)&&adapter.matches(current))current=await adapter.dispatch(current);return current;},
     async update(event){let current=event;for(const [name,adapter] of adapters)if(available(name,event.type)&&adapter.matches(current))current=await adapter.update(current);return current;},
-    async terminal(event){if(!event)return;for(const [name,adapter] of adapters)if(available(name,event.type)&&adapter.matches(event))await adapter.terminal(event);},
+    async terminal(event){if(!event)return event;let current=event;for(const [name,adapter] of adapters)if(available(name,event.type)&&adapter.matches(current))current=await adapter.terminal(current)??current;return current;},
     async health(req){return {...await telegram.health(req),channels:Object.fromEntries([...adapters].map(([name])=>[name,{notification:available(name,"notification"),interactive:available(name,"confirmation")}]))};}
   };
 }

@@ -319,7 +319,7 @@ function createMcpServer(principal, req, disconnectSignal) {
             }else if(input.telegram_delivery||input.include_qr===true)result.telegram_delivery={state:"not_sent",reason:"https_origin_required"};
           }
           if(op==="create"&&result.event){let event=await notificationChannels.dispatch(result.event);if(input.wait_seconds>0&&input.type!=="notification")event=await wait(event.id,input.wait_seconds,extra?.signal?AbortSignal.any([disconnectSignal,extra.signal]):disconnectSignal);const compact=input.response_format==="compact",view=publicRequest(event,{compact});result=compact?{ok:view.ok!==false,...view,reused:result.reused}:{ok:view.ok!==false,request_id:view.request_id,state:view.state,decision_current:view.decision_current,...result,event:view,...(event.legacy_contract?{...view,duplicate:result.reused,event:view}:{})};}
-          if(op==="get"||op==="cancel"||op==="update"){if(op==="cancel")await notificationChannels.terminal(result);if(op==="update")try{result=await notificationChannels.update(result);}catch{}result=publicRequest(result,{compact:args.response_format==="compact"});}
+          if(op==="get"||op==="cancel"||op==="update"){if(op==="cancel")result=await notificationChannels.terminal(result);if(op==="update")try{result=await notificationChannels.update(result);}catch{}result=publicRequest(result,{compact:args.response_format==="compact"});}
           return toolResponse("Companion operation completed.",result); }
         catch(error){const message=error instanceof DomainError?error.message:"Companion state unavailable.";return toolResponse(message,{ok:false,error:message},true);}
       });
@@ -341,7 +341,7 @@ function createMcpServer(principal, req, disconnectSignal) {
     register("preview_companion_route","Preview eligible companion recipients without sending.",{...route,type:z.enum(["notification","confirmation","choice","text"])},"preview",x=>x,true);
     register("send_companion_notification","Queue an informational event for eligible paired companions. Queued is not displayed. Telegram is independent.",{...common,status:z.enum(["ok","warning","error","info"]).optional()},"create",x=>({...x,type:"notification"}));
     register("send_routed_notification","Send one informational event to explicitly selected Telegram and/or companion channels. Queued and accepted do not mean displayed.",{...common,channel:z.enum(["companion","telegram","both"]),chat_id:z.string().optional(),status:z.enum(["ok","warning","error","info"]).optional()},"create",x=>({...x,type:"notification"}));
-    register("update_companion_notification","Update an existing pending notification without replaying sound.",{event_id:uid,revision:rev,body:z.string().max(4000).optional(),progress:z.number().int().min(0).max(100).optional()},"update");
+    register("update_companion_notification","Update an existing pending notification without replaying sound; optional compact result.",{event_id:uid,revision:rev,response_format:responseFormat,body:z.string().max(4000).optional(),progress:z.number().int().min(0).max(100).optional()},"update");
     register("get_notification_correlation","Read bounded delivery status for an exact correlation ID owned by this connection.",{correlation_id:uid,limit:z.number().int().min(1).max(100).optional()},"correlation",x=>x,true);
     register("get_companion_event","Read event and delivery receipts by exact ID; optional compact result.",{event_id:uid,response_format:responseFormat},"get",x=>x,true);
     }
@@ -425,7 +425,7 @@ function createMcpServer(principal, req, disconnectSignal) {
         try{const signal=extra?.signal?AbortSignal.any([disconnectSignal,extra.signal]):disconnectSignal;return toolResponse("Request status.",publicRequest(await wait(requestId(args),args.wait_seconds,signal),{compact:args.response_format==="compact"}));}
         catch(error){const message=error instanceof DomainError?error.message:"Companion state unavailable.";return toolResponse(message,{ok:false,error:message},true);}
       });
-      register("cancel_request","Cancel an unresolved request.",requestSchema,"cancel",x=>({event_id:requestId(x)}));
+      register("cancel_request","Cancel an unresolved request; optional compact result includes known terminal synchronization outcome.",{...requestSchema,response_format:responseFormat},"cancel",x=>({event_id:requestId(x)}));
       register("list_pending_requests","List bounded pending request metadata, without question or answer content. Compact returns items only, not a duplicate legacy requests array.",{response_format:responseFormat,limit:z.number().int().min(1).max(100).optional(),cursor:uid.optional(),source:uid.optional(),source_service:uid.optional(),source_workflow_id:z.string().max(200).optional()},"pending",x=>({...x,source:x.source??x.source_service,task:x.source_workflow_id,limit:x.limit??20}),true);
     }
   }

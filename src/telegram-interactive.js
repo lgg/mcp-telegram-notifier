@@ -61,8 +61,7 @@ async function reconcileOriginal(e){
     ok=true;
   }catch(error){ok=error?.code==="MESSAGE_NOT_MODIFIED";}
   const updated=await companions.execute({op:"telegram_edit_outcome",input:{event_id:e.id,claim_id:claimed.telegram.edit_claim.id,ok}},actor);
-  if(updated.state!=="pending")await terminalTelegram(updated);
-  return updated;
+  return updated.state!=="pending"?terminalTelegram(updated):updated;
 }
 async function reconcileCollectionAck(event){
   let e=event;if(!isCollected(e)||!e.telegram?.ack||e.telegram.state!=="accepted")return e;
@@ -123,15 +122,15 @@ export async function dispatchInteractive(e){
     }
   }catch(error){if(error?.definite===true)state="delivery_failed";}
   const completed=await companions.execute({op:"telegram_outcome",input:{event_id:e.id,state,message_id}},actor);
-  if(completed.state!=="pending")await terminalTelegram(completed);
-  return completed;
+  return completed.state!=="pending"?terminalTelegram(completed):completed;
 }
 export { publicRequest } from "./request-view.js";
 export async function terminalTelegram(e){
   if(e?.state!=="pending"&&e?.telegram?.ack)try{e=await reconcileCollectionAck(e);}catch{}
-  if(!e||!terminalWork(e,Date.now()))return;
+  if(!e||!terminalWork(e,Date.now()))return e;
   try{
     const claimed=await companions.execute({op:"telegram_terminal_claim",input:{event_id:e.id}},actor),t=claimed.telegram;
+    e=claimed;
     const outcome=await editTerminalCard(claimed,telegramInteraction,renderTelegram);
     // A ForceReply fallback is at-most-once, even across a crash or ambiguous provider response.
     if(outcome.notice){
@@ -141,10 +140,11 @@ export async function terminalTelegram(e){
         const sent=await telegramInteraction("sendMessage",{chat_id:t.chat_id,text:telegramCopy(claimed)[claimed.state]??"Request "+claimed.state+".",reply_parameters:{message_id:t.message_id,allow_sending_without_reply:false}});
         if(String(sent.chat?.id)===t.chat_id&&Number.isSafeInteger(sent.message_id)&&sent.message_id>0)state="accepted";
       }catch(error){if(error?.definite===true)state="delivery_failed";}
-      await companions.execute({op:"telegram_terminal_notice_outcome",input:{event_id:e.id,claim_id:reserved.telegram.terminal_notice.id,state}},actor);
+      e=await companions.execute({op:"telegram_terminal_notice_outcome",input:{event_id:e.id,claim_id:reserved.telegram.terminal_notice.id,state}},actor);
     }
-    await companions.execute({op:"telegram_terminal_outcome",input:{event_id:e.id,claim_id:t.terminal_claim.id,text:outcome.text,keyboard:outcome.keyboard}},actor);
-  }catch{}
+    e=await companions.execute({op:"telegram_terminal_outcome",input:{event_id:e.id,claim_id:t.terminal_claim.id,text:outcome.text,keyboard:outcome.keyboard}},actor);
+  }catch{ /* Return only the most recent committed state; maintenance retries pending work. */ }
+  return e;
 }
 export async function startInteractiveMaintenance(){
   if(!INTERACTIVE_ENABLED&&!COMPANION_ENABLED)return ()=>{};

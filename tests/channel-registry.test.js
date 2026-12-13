@@ -32,3 +32,17 @@ test("disabled interactive channel is not silently selected",async()=>{
   await assert.rejects(registry.prepare({channel:"both",type:"confirmation"}),/disabled/);
   assert.deepEqual(calls,[]);
 });
+
+test("terminal adapter propagates committed reconciliation state without a second read",async()=>{
+  let calls=0;
+  const registry=createChannelRegistry({companionEnabled:true,interactiveEnabled:true,telegram:{
+    terminal:async e=>{calls++;return {...e,telegram:{...e.telegram,terminal_sync:{text:"confirmed",keyboard:"confirmed",attempts:1}}};}
+  }});
+  const e={type:"confirmation",state:"cancelled",recipients:["device"],telegram:{state:"accepted"}};
+  const result=await registry.terminal(e);
+  assert.equal(result.state,"cancelled");
+  assert.equal(result.telegram.terminal_sync.text,"confirmed");
+  assert.equal(calls,1);
+  assert.equal(await registry.terminal({...e,telegram:undefined}).then(x=>x.state),"cancelled");
+  assert.equal(calls,1);
+});

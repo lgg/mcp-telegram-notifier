@@ -21,3 +21,13 @@ test("compact collection reports counts without repeated parts and marks exhaust
   assert.equal(compact.telegram_delivery.terminal_sync.status,"exhausted");
   assert.ok(!JSON.stringify(full).includes("private-file-id"));
 });
+
+test("compact clarification results keep follow-up failure and parent linkage",()=>{
+  const parent=event({decision:{kind:"clarify",at:Date.now()},clarification_followup_state:"manual_required",locale:"ru",presentation:{timezone:"Europe/Moscow"}});
+  const compact=publicRequest(parent,{compact:true});
+  assert.equal(compact.decision.kind,"clarify");assert.equal(compact.clarification_followup_state,"manual_required");
+  assert.equal(compact.locale,"ru");assert.equal(compact.presentation.timezone,"Europe/Moscow");
+  const child=event({type:"text",reply_mode:"collect",state:"pending",decision:undefined,parent_request_id:parent.id});
+  const result=publicRequest(child,{compact:true});
+  assert.equal(result.parent_request_id,parent.id);assert.equal(result.reply_mode,"collect");
+});
