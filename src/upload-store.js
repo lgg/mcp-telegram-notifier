@@ -48,11 +48,12 @@ export class UploadStore {
     if (!e || e.owner !== owner || (!permitExpired && e.expiresAt <= this.now())) throw new UploadError(404, "Upload not found or expired.");
     return e;
   }
-  #view(e) { return { upload_id: e.id, filename: e.filename, mime_type: e.mimeType, bytes: e.size, received_bytes: e.received, state: e.state, expires_at: new Date(e.expiresAt).toISOString() }; }
+  #view(e) { return { upload_id: e.id, filename: e.filename, mime_type: e.mimeType, bytes: e.size, received_bytes: e.received, state: e.state, expires_at: new Date(e.expiresAt).toISOString(), ...(e.cleanupPending?{cleanup_pending:true}:{}) }; }
   status(owner, id) { return this.#view(this.#find(owner, id)); }
   async #release(e) {
     if (!e.reserved) return;
     await rm(e.path, { force: true });
+    delete e.cleanupPending;
     if (e.reserved) { e.reserved = false; this.#reserved -= e.size; }
   }
   async put(owner, id, req) {
@@ -79,7 +80,7 @@ export class UploadStore {
         return this.#view(e);
       } catch (error) {
         e.state = e.controller.signal.aborted ? "cancelled" : "failed";
-        await this.#release(e);
+        try{await this.#release(e);}catch{e.cleanupPending=true;}
         if (error instanceof UploadError) throw error;
         throw new UploadError(400, "Upload interrupted.");
       } finally { clearTimeout(timer); delete e.controller; }
@@ -103,7 +104,8 @@ export class UploadStore {
         throw new UploadError(502, "Document delivery was not confirmed. Inspect Telegram before retrying; this handle cannot send again.");
       } finally {
         clearTimeout(timer); delete e.controller;
-        await this.#release(e);
+        // A local spool cleanup error must not overwrite confirmed delivery or its original error.
+        try{await this.#release(e);}catch{e.cleanupPending=true;}
       }
     })();
     e.task = task;
@@ -114,15 +116,16 @@ export class UploadStore {
     if (e.state === "sending") throw new UploadError(409, "Delivery already in progress; cancellation cannot be guaranteed.");
     if (e.task) { e.controller?.abort(); await e.task.catch(() => {}); }
     if (["pending", "ready", "uploading"].includes(e.state)) e.state = "cancelled";
-    await this.#release(e);
+    try{await this.#release(e);}catch{e.cleanupPending=true;}
     return this.#view(e);
   }
   async sweep() {
     for (const [id, e] of this.#entries) {
-      if (e.expiresAt > this.now()) continue;
-      if (e.task) { e.controller?.abort(); continue; }
-      await this.#release(e);
-      this.#entries.delete(id);
+      const expired=e.expiresAt<=this.now();
+      if(!expired&&!e.cleanupPending)continue;
+      if(e.task){if(expired)e.controller?.abort();continue;}
+      try{await this.#release(e);}catch{e.cleanupPending=true;continue;}
+      if(expired)this.#entries.delete(id);
     }
   }
   async close() {

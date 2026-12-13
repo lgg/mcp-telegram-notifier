@@ -46,3 +46,28 @@ test("unconfirmed delivery cannot be retried with same handle", async t => {
   assert.equal(store.status("one", s.upload_id).state, "delivery_unknown");
   await assert.rejects(store.send("one", s.upload_id, async () => {}), /already consumed/);
 });
+
+test("confirmed upload delivery survives spool cleanup failure; quota retained until sweep",async t=>{
+  const {mkdir,rmdir}=await import("node:fs/promises");
+  const {join}=await import("node:path");
+  const store=new UploadStore({maxBytes:10,quotaBytes:10});
+  await store.init();t.after(()=>store.close());
+  const s=store.create("one",{filename:"fixture",size:3,sha256:hash("abc")});
+  await store.put("one",s.upload_id,request("abc"));
+  let path;
+  const result=await store.send("one",s.upload_id,async file=>{
+    const {unlink}=await import("node:fs/promises");
+    path=file.path;await unlink(path);await mkdir(path);
+    await mkdir(join(path,"nested"));
+    return {ok:true,message_id:7};
+  });
+  assert.equal(result.message_id,7);
+  assert.equal(store.status("one",s.upload_id).state,"sent");
+  assert.equal(store.status("one",s.upload_id).cleanup_pending,true);
+  assert.equal(store.reservedBytes,3);
+  await assert.rejects(store.send("one",s.upload_id,async()=>{}),/already consumed/);
+  await rmdir(join(path,"nested"));await rmdir(path);
+  await store.sweep();
+  assert.equal(store.reservedBytes,0);
+  assert.equal(store.status("one",s.upload_id).cleanup_pending,undefined);
+});

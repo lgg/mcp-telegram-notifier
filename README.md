@@ -157,7 +157,7 @@ First call `get_config_status`; then ask the assistant to send a test message. P
 
 File/photo items accept either a public HTTP(S) `url` (fetched by Telegram) or `data_base64`. Documents can include `filename` and `mime_type`; images uploaded as Base64 are checked for PNG, JPEG, GIF or WebP signatures.
 
-Both single and batch media tools support captions and parse modes; per-item values override top-level values. Batches send sequentially and support `continue_on_error`.
+Both single and batch media tools support captions and parse modes; per-item values override top-level values. Batches validate all inline content before sequential delivery within the MCP body budget. With `continue_on_error` off, any invalid item prevents all sends; provider failures after delivery starts preserve confirmed earlier receipts and stop later sends. With it on, valid items are attempted once and errors stay in per-item results. A failed or uncertain provider outcome is not automatically retried.
 
 Default limits (legacy inline upload path):
 
