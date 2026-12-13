@@ -128,7 +128,11 @@ try {
   const loginSession = page.match(/name="login_session" value="([A-Za-z0-9_-]{43})"/)?.[1];
   if (!loginPage.ok || !cookie || !loginSession) throw new Error("Login session missing.");
   if (loginPage.headers.get("referrer-policy") !== "same-origin") throw new Error("OAuth login must preserve the native same-origin form Origin header without leaking referrers cross-origin.");
-  if (!(loginPage.headers.get("content-security-policy") || "").includes("form-action 'self'")) throw new Error("OAuth form action must remain restricted to self.");
+  const expectedFormAction = "form-action 'self' " + new URL(redirectUri).origin;
+  const formAction = (loginPage.headers.get("content-security-policy") || "").split(";").map(x => x.trim()).find(x => x.startsWith("form-action "));
+  if (formAction !== expectedFormAction) throw new Error("OAuth form action must allow only self and the registered callback origin.");
+  const healthPage = await fetch(`${baseUrl}/health`);
+  if (!(healthPage.headers.get("content-security-policy") || "").split(";").map(x => x.trim()).includes("form-action 'self'")) throw new Error("Non-login routes must retain the original CSP.");
   // Chromium emits Origin: null for no-referrer documents. Do not solve that by accepting opaque origins.
   for (const [origin, site] of [["null", "same-origin"], ["https://untrusted.example", "cross-site"], [baseUrl, "cross-site"]]) {
     const rejected = await fetch(`${baseUrl}/oauth/authorize`, {
