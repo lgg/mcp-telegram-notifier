@@ -1,4 +1,5 @@
 import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
+import { convertLegacyRecord, legacyView } from "./legacy-compat.js";
 
 export const PROTOCOL_VERSION = 1;
 export const TYPES = ["notification", "confirmation", "choice", "text"];
@@ -31,7 +32,7 @@ function link(v) {
 }
 function metadata(v) {
   const result={};
-  for(const k of ["source","project","task","correlation_id","context"]) if(v[k]!==undefined) result[k]=str(v[k],k==="context"?2000:128,k);
+  for(const k of ["source","project","task","correlation_id","context"]) if(v[k]!==undefined) result[k]=str(v[k],k==="context"?2000:k==="task"?200:128,k);
   for(const k of ["resource_url","chat_url"]) if(v[k]!==undefined) result[k]=link(v[k]);
   return result;
 }
@@ -99,11 +100,12 @@ function targets(s,input,type,now) {
 function eventInput(input) {
   const type=input.type;
   if(!TYPES.includes(type)) fail(400,"Invalid event type.");
-  const e={type,title:checkText(input.title,200,"title"),body:checkText(input.body,4000,"body"),...metadata(input)};
+  const e={type,title:checkText(input.title,200,"title"),body:checkText(input.body,4000,"body"),...metadata(input),...(input.legacy_contract===true?{legacy_contract:true}:{})};
+  if(input.legacy_contract===true&&!/^[A-Za-z0-9_.:-]{8,128}$/.test(input.request_key??""))fail(400,"Invalid legacy request key.");
   if(input.status!==undefined) { if(!["ok","warning","error","info"].includes(input.status)) fail(400,"Invalid status."); e.status=input.status; }
   if(input.preset_id!==undefined) e.preset_id=str(input.preset_id,128,"preset");
   if(type==="confirmation") e.action=checkText(input.action,2000,"exact action");
-  if(type==="confirmation"&&input.risk!==undefined) e.risk=checkText(input.risk,1000,"risk");
+  if(type!=="notification"&&input.risk!==undefined) e.risk=checkText(input.risk,1000,"risk");
   if(type==="choice") {
     if(!Array.isArray(input.choices)||input.choices.length<2||input.choices.length>6) fail(400,"Invalid choices.");
     e.choices=input.choices.map(c=>({id:str(c.id,64,"choice ID"),label:checkText(c.label,200,"choice label")}));
@@ -328,6 +330,23 @@ export function transition(previous,command,actor,now=Date.now()) {
     } else if(command.op==="activate") {
       bumpConfig(s,input.revision);if(!own(s.profiles,input.profile_id)) fail(404,"Profile unavailable.");s.active_profile=input.profile_id;result=config(s,now);
     } else if(command.op==="preview") result={device_ids:targets(s,input,input.type??"notification",now)};
+    else if(command.op==="import_legacy"){
+      if(input.confirmed!==true||!Array.isArray(input.records)||input.records.length<1||input.records.length>50)fail(400,"Explicit historical import and 1–50 records required.");
+      let imported=0,reused=0;
+      const seen=new Set();
+      for(const raw of input.records){
+        let e;try{e=convertLegacyRecord(raw,now,input.cancel_pending===true);}catch{fail(400,"Invalid, expired or active legacy record. Active requests require explicit cancellation in the import.");}
+        if(seen.has(e.id))fail(400,"Duplicate legacy record ID.");seen.add(e.id);
+        e.owner=actor.id;
+        const fingerprint=hash(JSON.stringify(e));
+        const old=own(s.events,e.id);
+        if(old){if(old.owner!==actor.id||!old.imported_historical||old.import_fingerprint!==fingerprint)fail(409,"Legacy request ID conflict.");reused++;continue;}
+        if(Object.keys(s.events).length>=MAX_EVENTS)fail(429,"Event quota exhausted.");
+        e.import_fingerprint=fingerprint;s.events[e.id]=e;imported++;
+      }
+      result={imported,reused,preview:input.preview!==false,historical_only:true};
+      if(input.preview!==false)return {state:previous??initialState(),result};
+    }
     else if(command.op==="create") result=createEvent(s,input,now,actor.id);
     else if(command.op==="correlation"){
       const correlation=str(input.correlation_id,128,"correlation ID");const limit=integer(input.limit??50,1,100,"limit");
@@ -346,7 +365,7 @@ export function transition(previous,command,actor,now=Date.now()) {
       const limit=integer(input.limit??50,1,100,"limit"),cursor=input.cursor??"0:0";
       if(!/^\d{1,20}:\d{1,7}$/.test(cursor))fail(400,"Invalid cursor.");const [time,order]=cursor.split(":").map(Number);
       const all=Object.values(s.events).filter(e=>e.owner===actor.id&&e.state==="pending"&&e.type!=="notification"&&(e.created_at>time||e.created_at===time&&(e.order??0)>order)&&(input.source===undefined||e.source===input.source)&&(input.task===undefined||e.task===input.task)).sort((a,b)=>a.created_at-b.created_at||(a.order??0)-(b.order??0));
-      const last=all[limit-1];result={items:all.slice(0,limit).map(e=>({id:e.id,request_id:e.id.replaceAll("-",""),type:e.type,state:e.state,expires_at:e.expires_at,source:e.source,project:e.project,task:e.task})),next_cursor:all.length>limit?last.created_at+":"+(last.order??0):null};
+      const last=all[limit-1];const page=all.slice(0,limit);result={items:page.map(e=>({id:e.id,request_id:e.id.replaceAll("-",""),type:e.type,state:e.state,expires_at:e.expires_at,source:e.source,project:e.project,task:e.task})),ok:true,requests:page.map(e=>legacyView(e,now,false)),truncated:all.length>limit,next_cursor:all.length>limit?last.created_at+":"+(last.order??0):null};
     } else fail(400,"Unknown operation.");
   } else fail(403,"Unauthorized operation.");
   s.revision++;

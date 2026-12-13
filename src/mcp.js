@@ -46,6 +46,7 @@ import { uploads } from "./uploads.js";
 import { UploadError } from "./upload-store.js";
 import { companions } from "./companion-service.js";
 import { DomainError } from "./companion-domain.js";
+import { legacyLink } from "./legacy-compat.js";
 import { dispatchInteractive, telegramRoute, telegramNotificationRoute, reconcileNotification, publicRequest, interactiveHealth, setInteractiveWebhook, terminalTelegram } from "./telegram-interactive.js";
 const mcpAdmission = new Admission(MCP_MAX_CONCURRENT, MCP_MAX_PER_PRINCIPAL);
 const telegramAdmission = new Admission(TELEGRAM_MAX_PENDING);
@@ -262,7 +263,7 @@ function createMcpServer(principal, req, disconnectSignal) {
       server.registerTool(name,{title:name.replaceAll("_"," "),description,inputSchema:schema,annotations:{readOnlyHint:readOnly,destructiveHint:!readOnly},...toolMeta("Processing companion request…","Companion operation completed")},async(args,extra)=>{
         try { let input=map(args);
           if(op==="create"){
-            const route=input.channel??(COMPANION_ENABLED?"companion":"telegram");
+            const route=input.channel??(input.legacy_contract?"telegram":COMPANION_ENABLED?"companion":"telegram");
             if(route!=="companion")input.telegram=await (input.type==="notification"?telegramNotificationRoute(input.chat_id):telegramRoute(input.chat_id));
             input.companions=COMPANION_ENABLED&&route!=="telegram";if(route==="companion"&&!COMPANION_ENABLED)throw new DomainError(409,"Companion channel disabled.");
             if(input.escalation?.telegram_chat_id!==undefined){input.escalation={...input.escalation,telegram:await telegramRoute(input.escalation.telegram_chat_id)};delete input.escalation.telegram_chat_id;}
@@ -272,7 +273,7 @@ function createMcpServer(principal, req, disconnectSignal) {
             const origin=getExternalBaseUrl(req);
             if(origin.startsWith("https://")){const link=new URL("mcpnotifier://pair");link.searchParams.set("origin",origin);link.searchParams.set("token",result.invitation_token);result={...result,pairing_link:link.href};}
           }
-          if(op==="create"&&result.event){let event=await dispatchInteractive(result.event);if(input.wait_seconds>0&&input.type!=="notification")event=await wait(event.id,input.wait_seconds,extra?.signal?AbortSignal.any([disconnectSignal,extra.signal]):disconnectSignal);const view=publicRequest(event);result={ok:true,request_id:view.request_id,state:view.state,decision_current:view.decision_current,...result,event:view};}
+          if(op==="create"&&result.event){let event=await dispatchInteractive(result.event);if(input.wait_seconds>0&&input.type!=="notification")event=await wait(event.id,input.wait_seconds,extra?.signal?AbortSignal.any([disconnectSignal,extra.signal]):disconnectSignal);const view=publicRequest(event);result={ok:view.ok!==false,request_id:view.request_id,state:view.state,decision_current:view.decision_current,...result,event:view,...(event.legacy_contract?{...view,duplicate:result.reused,event:view}:{})};}
           if(op==="get"||op==="cancel"||op==="update"){if(op==="cancel")await terminalTelegram(result);if(op==="update")try{result=await reconcileNotification(result);}catch{}result=publicRequest(result);}
           return toolResponse("Companion operation completed.",result); }
         catch(error){const message=error instanceof DomainError?error.message:"Companion state unavailable.";return toolResponse(message,{ok:false,error:message},true);}
@@ -304,8 +305,13 @@ function createMcpServer(principal, req, disconnectSignal) {
         const title=x.title??(type==="confirmation"?"Confirmation required":type==="choice"?"Choose an option":"Clarification required");
         const body=x.body??x.question;
         if(!body)throw new DomainError(400,"Question or body required.");
-        const normalized={...x,type,title,body,source:x.source??x.source_service,task:x.task??x.source_workflow_id,resource_url:x.resource_url??x.resource_link};
-        if(type==="confirmation"){normalized.action=x.action??x.question;if(!normalized.action)throw new DomainError(400,"Exact action required.");normalized.risk=x.risk??x.risk_level;}
+        const legacy=x.question!==undefined&&x.body===undefined;
+        let resource=x.resource_url??x.resource_link;
+        if(x.resource_link!==undefined)try{resource=legacyLink(x.resource_link);}catch{throw new DomainError(400,"Use a nonsecret HTTPS resource link without query or fragment.");}
+        if(legacy&&type==="confirmation"&&!x.risk_level)throw new DomainError(400,"Confirmation requires risk_level.");
+        const normalized={...x,type,title,body,legacy_contract:legacy,source:x.source??x.source_service,task:x.task??x.source_workflow_id,resource_url:resource};
+        normalized.risk=x.risk_level??(legacy?"low":undefined);
+        if(type==="confirmation"){normalized.action=x.action??x.question;if(!normalized.action)throw new DomainError(400,"Exact action required.");normalized.risk=x.risk??x.risk_level??(legacy?"low":undefined);}
         if(type==="choice"){normalized.choices=x.choices.map((c,i)=>typeof c==="string"?{id:String(i),label:c}:c);}
         return normalized;
       };
@@ -315,6 +321,7 @@ function createMcpServer(principal, req, disconnectSignal) {
       register("create_confirmation_request","Queue explicit approval/rejection/clarification for a precisely described action. Explicitly choose Telegram, companion or both.",{...interactive,action:z.string().max(2000).optional(),risk:z.string().max(1000).optional()},"create",x=>normalizeInteractive(x,"confirmation"));
       register("create_choice_request","Queue a 2–6 choice request for explicitly selected channels.",{...interactive,choices:z.array(z.union([z.string().min(1).max(64),z.object({id:uid,label:z.string().max(200)})])).min(2).max(6)},"create",x=>normalizeInteractive(x,"choice"));
       register("create_text_request","Queue a nonsecret text request for selected channels.",interactive,"create",x=>normalizeInteractive(x,"text"));
+      register("import_legacy_control_records","Explicitly preview or import historical legacy requests; no live webhook, credential or current authorization is imported. Active records require cancel_pending.",{records:z.array(z.object({id:z.string(),kind:z.enum(["confirmation","choice","text"]),state:z.enum(["answered","cancelled","expired","delivery_failed","pending"]),question:z.string(),risk_level:z.enum(["low","medium","high"]).optional(),source_service:z.string().nullable().optional(),source_workflow_id:z.string().nullable().optional(),resource_link:z.string().nullable().optional(),ttl:z.number().int(),created:z.number().int(),expires:z.number().int(),delivery:z.string().optional(),choices:z.array(z.string()).nullable().optional(),decision:z.object({type:z.enum(["confirmation","choice","text"]),value:z.string(),index:z.number().int().optional()}).nullable().optional(),answered_at:z.number().int().nullable().optional()})).min(1).max(50),confirmed:z.literal(true),preview:z.boolean().default(true),cancel_pending:z.boolean().default(false)},"import_legacy");
       register("get_request_status","Read exact decision and expiry; an expired decision is not authorization.",requestSchema,"get",x=>({event_id:requestId(x)}),true);
       server.registerTool("wait_for_response",{title:"Wait for response",description:"Wait for an existing request up to 240 seconds; no downstream action is authorized by waiting alone. Reuse the same request ID after timeout.",inputSchema:{...requestSchema,wait_seconds:z.number().int().min(0).max(240).default(240)},annotations:{readOnlyHint:true},...toolMeta("Waiting for response…","Request status")},async(args,extra)=>{
         try{const signal=extra?.signal?AbortSignal.any([disconnectSignal,extra.signal]):disconnectSignal;return toolResponse("Request status.",publicRequest(await wait(requestId(args),args.wait_seconds,signal)));}

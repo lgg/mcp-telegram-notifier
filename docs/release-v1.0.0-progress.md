@@ -139,3 +139,6 @@ Remaining gates (do not repeat completed implementation or unchanged successful 
 
 ## Native pairing and acknowledgement checkpoint
 - Added strict pure Kotlin deep-link parsing and explicit server review before pairing; links are unverified custom schemes, QR generation remains open. Android and Windows send separate informational acknowledgement/stop receipts; Windows adds local one-minute snooze. Android retains offline acknowledgement marker; Windows snooze currently session-local. Server invitation/receipt suite 14/14 passed locally on exact blobs 0ef68a5, 2857306 and 9bb93a9. New native source and parser tests still need verification.
+
+## Legacy compatibility checkpoint
+- Compared the actual prior Control Bot request/result contract. Added legacy question-style Telegram default, risk/key/link constraints, legacy result aliases and ISO timestamps for legacy calls, compatibility inventory fields, and bounded explicit historical import with preview, owner scoping and immutable imported IDs. Imported decisions are never current authorization; active records require explicit cancelled historical import. Old webhook, credentials and idempotency hashes are deliberately not transferred. Three pure tests added; pending execution.

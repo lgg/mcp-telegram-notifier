@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import { legacyView } from "./legacy-compat.js";
 import { INTERACTIVE_ENABLED, COMPANION_ENABLED, TELEGRAM_WEBHOOK_SECRET, TELEGRAM_DECISION_MAKER_IDS, getExternalBaseUrl } from "./config.js";
 import { telegramInteraction, sanitizeAndAuthorizeChatId } from "./telegram.js";
 import { companions } from "./companion-service.js";
@@ -77,12 +78,17 @@ export async function dispatchInteractive(e){
   return completed;
 }
 export function publicRequest(e){
-  const {telegram,escalation,order,...rest}=e;
+  const {telegram,escalation,order,owner,import_fingerprint,...rest}=e;
   rest.request_id=e.id.replaceAll("-","");
-  rest.decision_current=e.state==="answered"&&e.expires_at>Date.now();
+  rest.decision_current=e.state==="answered"&&e.expires_at>Date.now()&&!e.imported_historical;
   if(e.state==="pending"&&telegram?.state==="delivery_failed"&&!e.recipients.length&&!escalation)rest.state="delivery_failed";
   if(telegram)rest.telegram_delivery={state:telegram.state,...(e.type==="notification"?{synced_revision:telegram.edited_revision??null}: {})};
   if(rest.decision){const {sender_id,...decision}=rest.decision;rest.decision=decision;}
+  if(e.type!=="notification"){
+    const legacy=legacyView(e);
+    if(e.legacy_contract)return {...rest,created_at_ms:rest.created_at,expires_at_ms:rest.expires_at,choice_options:rest.choices,normalized_decision:rest.decision,...legacy};
+    return {...rest,ok:legacy.ok,status:legacy.status,kind:legacy.kind,delivery:legacy.delivery,decision_is_current:legacy.decision_is_current,next_action:legacy.next_action};
+  }
   return rest;
 }
 export async function terminalTelegram(e){
