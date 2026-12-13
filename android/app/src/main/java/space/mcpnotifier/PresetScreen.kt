@@ -57,6 +57,15 @@ import java.util.UUID
             Text("Vibration")
             Row{listOf("off","default","custom").forEach{mode->FilterChip(selected=p.vibration==mode,onClick={edit=p.copy(vibration=mode)},label={Text(mode)})}}
             if(p.vibration=="custom")OutlinedTextField(p.pattern.joinToString(","),{v->val parsed=v.split(",").mapNotNull{it.trim().toLongOrNull()};edit=p.copy(pattern=parsed)},label={Text("Pattern in milliseconds")})
+            Text("Notification lifetime")
+            Row{listOf("inherit","fixed","agent").forEach{mode->FilterChip(selected=p.ttlMode==mode,onClick={edit=p.copy(ttlMode=mode)},label={Text(mode)})}}
+            if(p.ttlMode=="fixed"){Text("Fixed lifetime: "+p.ttlSeconds+" seconds");Slider(p.ttlSeconds.toFloat(),{edit=p.copy(ttlSeconds=it.toInt())},valueRange=15f..3600f)}
+            if(p.sound=="custom"){
+                Text("Clip repetitions: "+p.repeatCount)
+                Slider(p.repeatCount.toFloat(),{edit=p.copy(repeatCount=it.toInt())},valueRange=1f..5f,steps=3)
+                Text("Pause: "+p.repeatPauseMs+" ms")
+                Slider(p.repeatPauseMs.toFloat(),{edit=p.copy(repeatPauseMs=it.toInt())},valueRange=250f..5000f)
+            }
             Text("Notification importance")
             Row{listOf(2,3,4).forEach{n->FilterChip(selected=p.importance==n,onClick={edit=p.copy(importance=n)},label={Text(listOf("Low","Normal","High")[n-2])})}}
             Row{Text("Show body",Modifier.weight(1f));Switch(p.showBody,{edit=p.copy(showBody=it)})}

@@ -101,3 +101,6 @@ Final local checkpoint: after feature-flag guard, all 11 companion domain/CAS te
 
 ## Independent component publication checkpoint
 - Added explicit component release policy, monotonic changed component versions, exact unchanged artifact provenance and fixed signing certificate, latest stable baseline check, exact server merge tree gate, explicit deployed server compatibility prerequisite for native-only publication, and stable download aliases. Added pure release policy tests. Publication remains unexecuted; no credentials or CI were used. The changed domain suite at 5ae8f12 passed 12/12 locally with exact blobs 374d33c, fc8f43a and cc9072f; the repository read-only correlation optimization changes its blob and needs the affected test again.
+
+## Android local action and expiry checkpoint
+- Added preset TTL policy, bounded custom clip repeats and pauses, deadline-aware playback, stop/acknowledge/snooze notification actions, persisted local markers, snooze reconnect, configurable fallback and local notification opt-out, notification/battery diagnostics and pure policy tests. Local acknowledgement is not an interactive decision. Full lifecycle, backup import/export and platform build remain open. No Android APK or CI generated.

@@ -18,11 +18,11 @@ class PresetStore(context:Context){
     fun catalog(items:List<Preset> = list())=JSONArray(items.map{JSONObject().put("id",it.id).put("name",it.name).put("description",it.description).put("tags",JSONArray(it.tags))})
     fun encode(p:Preset)=JSONObject().put("id",p.id).put("name",p.name).put("description",p.description).put("tags",JSONArray(p.tags))
         .put("sound",p.sound).put("audioUri",p.audioUri?:JSONObject.NULL).put("startMs",p.startMs).put("durationMs",p.durationMs).put("volume",p.volume)
-        .put("vibration",p.vibration).put("pattern",JSONArray(p.pattern)).put("importance",p.importance).put("showBody",p.showBody)
+        .put("vibration",p.vibration).put("pattern",JSONArray(p.pattern)).put("importance",p.importance).put("showBody",p.showBody).put("ttlMode",p.ttlMode).put("ttlSeconds",p.ttlSeconds).put("repeatCount",p.repeatCount).put("repeatPauseMs",p.repeatPauseMs)
     fun decode(j:JSONObject):Preset{
         val tags=j.getJSONArray("tags");val pattern=j.getJSONArray("pattern")
         return Preset(j.getString("id"),j.getString("name"),j.getString("description"),(0 until tags.length()).map{tags.getString(it)},
             j.getString("sound"),if(j.isNull("audioUri"))null else j.getString("audioUri"),j.getInt("startMs"),j.getInt("durationMs"),j.getInt("volume"),
-            j.getString("vibration"),(0 until pattern.length()).map{pattern.getLong(it)},j.getInt("importance"),j.getBoolean("showBody"))
+            j.getString("vibration"),(0 until pattern.length()).map{pattern.getLong(it)},j.getInt("importance"),j.getBoolean("showBody"),j.optString("ttlMode","inherit"),j.optInt("ttlSeconds",300),j.optInt("repeatCount",1),j.optInt("repeatPauseMs",1000))
     }
 }

@@ -9,45 +9,71 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 
-// Custom local clips deliberately respect the current OS interruption/ringer policy.
 object AlertPlayer {
     private val main=Handler(Looper.getMainLooper())
     private var player:MediaPlayer?=null
-    private var stopAction:Runnable?=null
+    private var timer:Runnable?=null
+    private var generation=0L
     private var completion:((Boolean)->Unit)?=null
     fun stop(){main.post{finish(false)}}
-    private fun finish(ok:Boolean){
-        stopAction?.let(main::removeCallbacks);stopAction=null
+    private fun release(){
+        timer?.let(main::removeCallbacks);timer=null
         val p=player;player=null;runCatching{p?.release()}
-        val cb=completion;completion=null;cb?.invoke(ok)
     }
-    fun play(context:Context,preset:Preset,done:(Boolean)->Unit={}){
+    private fun finish(ok:Boolean){
+        generation++;release();val cb=completion;completion=null;cb?.invoke(ok)
+    }
+    private fun allowed(context:Context):Boolean{
+        val manager=context.getSystemService(NotificationManager::class.java)
+        val audio=context.getSystemService(AudioManager::class.java)
+        return manager.areNotificationsEnabled()&&manager.currentInterruptionFilter==NotificationManager.INTERRUPTION_FILTER_ALL&&
+            audio.ringerMode==AudioManager.RINGER_MODE_NORMAL&&audio.getStreamVolume(AudioManager.STREAM_NOTIFICATION)>0
+    }
+    fun play(context:Context,preset:Preset,deadline:Long=System.currentTimeMillis()+30000,done:(Boolean)->Unit={}){
         main.post{
             finish(false)
-            val manager=context.getSystemService(NotificationManager::class.java)
-            val audio=context.getSystemService(AudioManager::class.java)
-            if(!manager.areNotificationsEnabled()||manager.currentInterruptionFilter!=NotificationManager.INTERRUPTION_FILTER_ALL||
-                audio.ringerMode!=AudioManager.RINGER_MODE_NORMAL||audio.getStreamVolume(AudioManager.STREAM_NOTIFICATION)==0||
-                preset.sound!="custom"||preset.audioUri==null){done(false);return@post}
-            try{
-                val p=MediaPlayer();player=p;completion=done
-                p.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
-                p.setDataSource(context,Uri.parse(preset.audioUri))
-                p.setOnErrorListener{m,_,_->if(player===m)finish(false);true}
-                p.setOnCompletionListener{m->if(player===m)finish(true)}
-                stopAction=Runnable{finish(false)}.also{main.postDelayed(it,10000)}
-                p.setOnPreparedListener{m->
-                    if(player!==m)return@setOnPreparedListener
-                    val clip=PresetPolicy.clip(preset.startMs,preset.durationMs,m.duration)
-                    if(clip==null){finish(false);return@setOnPreparedListener}
-                    stopAction?.let(main::removeCallbacks)
-                    val v=preset.volume/100f;m.setVolume(v,v)
-                    m.setOnSeekCompleteListener{q->if(player===q){try{stopAction?.let(main::removeCallbacks);q.start();stopAction=Runnable{finish(true)}.also{main.postDelayed(it,clip.second.toLong())}}catch(_:Exception){finish(false)}}}
-                    stopAction=Runnable{finish(false)}.also{main.postDelayed(it,5000)}
-                    m.seekTo(clip.first.toLong(),MediaPlayer.SEEK_CLOSEST)
-                }
-                p.prepareAsync()
-            }catch(_:Exception){finish(false)}
+            if(!allowed(context)||preset.sound!="custom"||preset.audioUri==null||deadline<=System.currentTimeMillis()){done(false);return@post}
+            completion=done;val token=generation
+            fun schedule(delay:Long,action:()->Unit){timer?.let(main::removeCallbacks);timer=Runnable{if(token==generation)action()}.also{main.postDelayed(it,delay.coerceAtLeast(1))}}
+            fun clip(number:Int){
+                if(token!=generation)return
+                if(!allowed(context)||deadline<=System.currentTimeMillis()){finish(false);return}
+                release()
+                try{
+                    val media=MediaPlayer();player=media
+                    fun completed(){
+                        if(player!==media||token!=generation)return
+                        release()
+                        val delay=PresetPolicy.repeatDelay(System.currentTimeMillis(),deadline,preset.repeatPauseMs)
+                        if(number>=preset.repeatCount||delay==null)finish(true)else schedule(delay){clip(number+1)}
+                    }
+                    media.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+                    media.setDataSource(context,Uri.parse(preset.audioUri))
+                    media.setOnErrorListener{m,_,_->if(player===m)finish(false);true}
+                    media.setOnCompletionListener{completed()}
+                    schedule(minOf(10000L,deadline-System.currentTimeMillis())){finish(false)}
+                    media.setOnPreparedListener{m->
+                        if(player!==m||token!=generation)return@setOnPreparedListener
+                        val range=PresetPolicy.clip(preset.startMs,preset.durationMs,m.duration)
+                        if(range==null){finish(false);return@setOnPreparedListener}
+                        val v=preset.volume/100f;m.setVolume(v,v)
+                        fun start(){
+                            if(player!==m||token!=generation)return
+                            val duration=minOf(range.second.toLong(),deadline-System.currentTimeMillis())
+                            if(duration<=0||!allowed(context)){finish(false);return}
+                            try{m.start();schedule(duration){completed()}}catch(_:Exception){finish(false)}
+                        }
+                        if(range.first==0)start()
+                        else{
+                            m.setOnSeekCompleteListener{start()}
+                            schedule(minOf(5000L,deadline-System.currentTimeMillis())){finish(false)}
+                            m.seekTo(range.first.toLong(),MediaPlayer.SEEK_CLOSEST)
+                        }
+                    }
+                    media.prepareAsync()
+                }catch(_:Exception){finish(false)}
+            }
+            clip(1)
         }
     }
 }

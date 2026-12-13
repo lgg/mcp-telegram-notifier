@@ -37,6 +37,9 @@ class MainActivity:ComponentActivity(){
         var quietEnd by remember{mutableIntStateOf(prefs.getInt("quietEnd",7))}
         var remote by remember{mutableStateOf(prefs.getBoolean("remotePreset",true))}
         var fixed by remember{mutableStateOf(prefs.getString("fixedPreset","")?:"")}
+        var notifications by remember{mutableStateOf(prefs.getBoolean("notifications",true))}
+        var snoozeSeconds by remember{mutableIntStateOf(prefs.getInt("snoozeSeconds",60))}
+        var fallback by remember{mutableStateOf(prefs.getString("fallbackPreset","info")?:"info")}
         var historyDays by remember{mutableIntStateOf(prefs.getInt("historyDays",2))}
         var dark by remember{mutableStateOf(prefs.getBoolean("dark",true))}
         var busy by remember{mutableStateOf(false)}
@@ -80,7 +83,7 @@ class MainActivity:ComponentActivity(){
                                     OutlinedTextField(code,{code=it.filter(Char::isDigit).take(8)},label={Text("8-digit invitation")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword),visualTransformation=PasswordVisualTransformation(),singleLine=true)
                                     Button(enabled=code.length==8&&!busy,onClick={busy=true;scope.launch{
                                         try{val origin=Policy.origin(server);val result=Api(origin).post("pair",JSONObject().put("code",code).put("name",name).put("platform","android").put("protocol_version",1).put("types",Api.subscriptions(interactive)))
-                                            historyStore.reset();RuntimeState.history.value=emptyList();vault.save(origin,result.getString("token"));prefs.edit().putString("name",name).apply();server=origin;code="";paired=true;start();tab=0
+                                            historyStore.reset();LocalActions(this@MainActivity).clear();RuntimeState.history.value=emptyList();vault.save(origin,result.getString("token"));prefs.edit().putString("name",name).apply();server=origin;code="";paired=true;start();tab=0
                                         }catch(_:Exception){message="Pairing failed. Verify URL and invitation."}finally{busy=false}
                                     }}){Text("Pair device")}
                                 }else{
@@ -89,6 +92,11 @@ class MainActivity:ComponentActivity(){
                                     OutlinedButton(onClick={scope.launch{runCatching{api().post("unpair",JSONObject())}.onSuccess{stop();vault.clear();historyStore.reset();RuntimeState.history.value=emptyList();paired=false;RuntimeState.events.value=emptyList();message="Device disconnected."}.onFailure{message="Could not revoke device. Retry or revoke via MCP."}}}){Text("Disconnect device")}
                                 }
                                 Text("Direct mode uses an ongoing foreground notification. Android or device battery restrictions may interrupt delivery.",style=MaterialTheme.typography.bodySmall)
+                                val manager=getSystemService(android.app.NotificationManager::class.java)
+                                val power=getSystemService(android.os.PowerManager::class.java)
+                                Text("Notifications: "+if(manager.areNotificationsEnabled())"enabled" else "blocked")
+                                Text("Battery optimization: "+if(power.isIgnoringBatteryOptimizations(packageName))"exempt" else "managed by Android")
+                                OutlinedButton(onClick={startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))}){Text("Battery settings")}
                             }
                         }
                         3->item{PresetScreen(this@MainActivity,remember{PresetStore(this@MainActivity)}){items->if(paired)scope.launch{runCatching{api().post("presets",JSONObject().put("presets",PresetStore(this@MainActivity).catalog(items)))}.onFailure{message="Preset catalog sync pending."}}}}
@@ -96,7 +104,10 @@ class MainActivity:ComponentActivity(){
                             Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
                                 Text("Local preferences",style=MaterialTheme.typography.headlineSmall)
                                 Setting("Receive interactive requests",interactive,::changeSubscription)
-                                Setting("Mute sound",mute){mute=it;prefs.edit().putBoolean("mute",it).apply()}
+                                Setting("Show notifications",notifications){notifications=it;prefs.edit().putBoolean("notifications",it).apply();if(!it)AlertPlayer.stop()}
+                                Setting("Mute sound",mute){mute=it;prefs.edit().putBoolean("mute",it).apply();if(it)AlertPlayer.stop()}
+                                Text("Snooze: "+snoozeSeconds+" seconds");Slider(snoozeSeconds.toFloat(),{snoozeSeconds=it.toInt();prefs.edit().putInt("snoozeSeconds",snoozeSeconds).apply()},valueRange=15f..600f)
+                                Text("Fallback preset");PresetStore(this@MainActivity).list().forEach{p->FilterChip(selected=fallback==p.id,onClick={fallback=p.id;prefs.edit().putString("fallbackPreset",fallback).apply()},label={Text(p.name)})}
                                 Setting("Allow remote preset selection",remote){remote=it;prefs.edit().putBoolean("remotePreset",it).apply()}
                                 Text("Fixed preset (takes precedence)")
                                 listOf(Preset("","Automatic")) .plus(PresetStore(this@MainActivity).list()).forEach{p->FilterChip(selected=fixed==p.id,onClick={fixed=p.id;prefs.edit().putString("fixedPreset",fixed).apply()},label={Text(p.name)})}

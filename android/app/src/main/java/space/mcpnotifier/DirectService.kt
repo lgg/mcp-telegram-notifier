@@ -32,6 +32,9 @@ class DirectService:Service(){
     }
     private val displayedRevisions=mutableMapOf<String,Int>()
     private var lastSoundAt=0L
+    @Volatile private var playingId:String?=null
+    private val snoozeJobs=mutableMapOf<String,Job>()
+    private val localActions by lazy{LocalActions(this)}
     private val manager get()=getSystemService(NotificationManager::class.java)
     override fun onBind(intent:Intent?):IBinder?=null
     override fun onCreate(){super.onCreate();vault=Vault(this)
@@ -42,7 +45,36 @@ class DirectService:Service(){
         manager.createNotificationChannel(NotificationChannel("silent","Silent notifications",NotificationManager.IMPORTANCE_LOW).apply{setSound(null,null);enableVibration(false)})
     }
     private fun launchIntent()=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    private fun actionIntent(kind:String,e:Event):PendingIntent {
+        val intent=Intent(this,DirectService::class.java).setAction(kind).setData(android.net.Uri.parse("notifier-action://"+kind+"/"+e.id)).putExtra("event_id",e.id)
+        return PendingIntent.getService(this,0,intent,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+    private fun applied(e:Event):Preset{
+        val prefs=vault.prefs
+        return PresetPolicy.choose(PresetStore(this).list(),prefs.getString("fixedPreset",null),prefs.getBoolean("remotePreset",true),e.presetId,e.status,prefs.getString("fallbackPreset","info"))
+    }
+    private fun localAction(kind:String,id:String){
+        val e=RuntimeState.events.value.firstOrNull{it.id==id}?:return
+        if(playingId==id){AlertPlayer.stop();playingId=null}
+        if(kind=="stop")return
+        val now=System.currentTimeMillis();val deadline=PresetPolicy.deadline(e,applied(e))
+        if(!e.active(now)||deadline<=now){manager.cancel(id,2);return}
+        if(kind=="ack"&&!e.interactive){localActions.set(id,-1,deadline);manager.cancel(id,2);snoozeJobs.remove(id)?.cancel()}
+        if(kind=="snooze"){
+            val until=PresetPolicy.snooze(now,deadline,vault.prefs.getInt("snoozeSeconds",60))?:return
+            localActions.set(id,until,deadline);manager.cancel(id,2);scheduleSnooze(id,until)
+        }
+    }
+    private fun scheduleSnooze(id:String,until:Long){
+        if(snoozeJobs[id]?.isActive==true)return
+        snoozeJobs[id]=scope.launch{
+            delay((until-System.currentTimeMillis()).coerceAtLeast(1))
+            val e=RuntimeState.events.value.firstOrNull{it.id==id}
+            if(e!=null&&e.active(System.currentTimeMillis())&&vault.prefs.getBoolean("directEnabled",false))currentApi?.disconnectStream()
+        }
+    }
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
+        if(intent?.action in setOf("ack","stop","snooze")){intent?.getStringExtra("event_id")?.let{localAction(intent.action!!,it)};return START_STICKY}
         if(intent?.action=="start")vault.prefs.edit().putBoolean("directEnabled",true).apply()
         if(!vault.prefs.getBoolean("directEnabled",false)){stopSelf();return START_NOT_STICKY}
         val foreground=Notification.Builder(this,"connection").setContentTitle("MCP Notifier").setContentText("Direct connection enabled").setSmallIcon(android.R.drawable.ic_dialog_info).setContentIntent(launchIntent()).setOngoing(true).build()
@@ -62,38 +94,49 @@ class DirectService:Service(){
                     RuntimeState.events.value=snapshot.events;RuntimeState.admin.value=snapshot.admin
                     runCatching{RuntimeState.history.value=HistoryStore(this).merge(snapshot.events,vault.prefs.getInt("historyDays",2))}
                     val liveIds=snapshot.events.map{it.id}.toSet()
+                    if(playingId!=null&&snapshot.events.none{it.id==playingId&&it.active(System.currentTimeMillis())&&it.type in snapshot.types&&(!it.interactive||vault.prefs.getBoolean("interactive",false))&&snapshot.pause!=-1L&&snapshot.pause<=System.currentTimeMillis()}){AlertPlayer.stop();playingId=null}
                     displayedRevisions.keys.filter{it !in liveIds}.forEach{manager.cancel(it,2);displayedRevisions.remove(it)}
                     val seen=vault.prefs.getStringSet("seen",emptySet())!!.toMutableSet()
                     val now=System.currentTimeMillis()
                     for(e in snapshot.events){
                         if(!e.active(now)){manager.cancel(e.id,2);displayedRevisions.remove(e.id);continue}
                         val interactive=vault.prefs.getBoolean("interactive",false)
-                        val update=displayedRevisions[e.id]?.let{e.revision>it}==true
+                        val action=localActions.get(e.id)
+                        if(action?.until==-1L){manager.cancel(e.id,2);continue}
+                        if(action!=null&&action.until>now){scheduleSnooze(e.id,action.until);continue}
+                        val replay=action!=null&&action.until in 1..now
+                        val update=!replay&&displayedRevisions[e.id]?.let{e.revision>it}==true
                         if(e.type !in snapshot.types || (e.interactive&&!interactive) || snapshot.pause==-1L || snapshot.pause>now){manager.cancel(e.id,2);continue}
-                        if(!update&&!Policy.alert(e,now,e.id in seen,snapshot.types,snapshot.pause,interactive))continue
+                        if(!replay&&!update&&!Policy.alert(e,now,e.id in seen,snapshot.types,snapshot.pause,interactive))continue
                         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)continue
                         if(!manager.areNotificationsEnabled())continue
                         val prefs=vault.prefs
-                        val preset=PresetPolicy.choose(PresetStore(this).list(),prefs.getString("fixedPreset",null),prefs.getBoolean("remotePreset",true),e.presetId,e.status,prefs.getString("fallbackPreset","info"))
+                        val preset=applied(e)
+                        val deadline=PresetPolicy.deadline(e,preset)
+                        if(deadline<=now||!prefs.getBoolean("notifications",true)){manager.cancel(e.id,2);continue}
+                        if(replay)localActions.remove(e.id)
                         val quiet=prefs.getBoolean("quiet",false)&&PresetPolicy.quiet(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY),prefs.getInt("quietStart",22),prefs.getInt("quietEnd",7))
                         val silent=update||quiet||prefs.getBoolean("mute",false)||now-lastSoundAt<1000
                         val channel=if(update)manager.activeNotifications.firstOrNull{it.tag==e.id&&it.id==2}?.notification?.channelId?:"silent" else if(silent)"silent" else channelFor(preset)
                         val osChannel=manager.getNotificationChannel(channel)
                         if(osChannel.importance==NotificationManager.IMPORTANCE_NONE)continue
-                        if(!update){
+                        if(!update&&!replay){
                             seen.add(e.id);prefs.edit().putStringSet("seen",seen.takeLastSafe(2048)).apply()
                             runCatching{api.post("receipt",JSONObject().put("event_id",e.id).put("state","received"))}
                         }
-                        val builder=Notification.Builder(this,channel).setContentTitle(e.title).setSmallIcon(android.R.drawable.ic_dialog_info).setContentIntent(launchIntent()).setAutoCancel(true).setOnlyAlertOnce(true).setTimeoutAfter((e.expiresAt-now).coerceAtLeast(1))
+                        val builder=Notification.Builder(this,channel).setContentTitle(e.title).setSmallIcon(android.R.drawable.ic_dialog_info).setContentIntent(launchIntent()).setAutoCancel(true).setOnlyAlertOnce(true).setTimeoutAfter((deadline-now).coerceAtLeast(1))
+                        builder.addAction(Notification.Action.Builder(null,"Stop sound",actionIntent("stop",e)).build())
+                        builder.addAction(Notification.Action.Builder(null,"Snooze",actionIntent("snooze",e)).build())
+                        if(!e.interactive)builder.addAction(Notification.Action.Builder(null,"Acknowledge",actionIntent("ack",e)).build())
                         if(preset.showBody)builder.setContentText(e.body).setStyle(Notification.BigTextStyle().bigText(e.body))
                         e.progress?.let{builder.setProgress(100,it,false)}
                         manager.notify(e.id,2,builder.build());displayedRevisions[e.id]=e.revision
-                        if(!update)runCatching{api.post("receipt",JSONObject().put("event_id",e.id).put("state","displayed"))}
+                        if(!update&&!replay)runCatching{api.post("receipt",JSONObject().put("event_id",e.id).put("state","displayed"))}
                         if(!silent){
                             lastSoundAt=now
-                            if(preset.sound=="custom"&&osChannel.importance>=NotificationManager.IMPORTANCE_DEFAULT)AlertPlayer.play(this,preset){ok->
+                            if(preset.sound=="custom"&&osChannel.importance>=NotificationManager.IMPORTANCE_DEFAULT){playingId=e.id;AlertPlayer.play(this,preset,deadline){ok->
                                 scope.launch{runCatching{api.post("receipt",JSONObject().put("event_id",e.id).put("state",if(ok)"playback_completed" else "playback_failed"))}}
-                            }
+                            }}
                         }
                     }
                 },{RuntimeState.status.value="Connected";delaySeconds=1})
