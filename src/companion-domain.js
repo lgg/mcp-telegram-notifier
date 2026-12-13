@@ -358,14 +358,23 @@ export function transition(previous,command,actor,now=Date.now()) {
       let e;
       if(input.event_id)e=getEvent(s,input.event_id);else e=Object.values(s.events).find(x=>x.type==="text"&&x.telegram?.chat_id===input.chat_id&&replyTarget(x,input.message_id,false));
       if(!e)fail(404,"Request unavailable.");const t=e.telegram;
-      if(!t||t.state!=="accepted"||t.chat_id!==input.chat_id||!replyTarget(e,input.message_id,input.event_id!==undefined)||t.bot_id!==input.bot_id||!t.sender_ids.includes(input.sender_id)|| ((e.type!=="text"||input.event_id!==undefined)&&!equal(t.nonce,input.nonce)))fail(403,"Unauthorized response.");
-      let updateKey;
+      const callback=input.event_id!==undefined;
+      if(!t||t.state!=="accepted"||t.chat_id!==input.chat_id||!replyTarget(e,input.message_id,false)||t.bot_id!==input.bot_id||!t.sender_ids.includes(input.sender_id)|| ((e.type!=="text"||callback)&&!equal(t.nonce,input.nonce)))fail(403,"Unauthorized response.");
+      const currentTarget=replyTarget(e,input.message_id,callback);
+      let updateKey,binding;
       if(input.update_id!==undefined){
         if(!Number.isSafeInteger(input.update_id)||input.update_id<0)fail(400,"Invalid update ID.");
         updateKey=hash(t.bot_id+":"+input.update_id);
+        binding=hash(JSON.stringify([e.id,input.chat_id,input.sender_id,input.message_id,callback?"callback":"reply",callback?input.index:input.part_message_id]));
         const previous=own(s.telegram_updates,updateKey);
-        if(previous){if(previous.event_id!==e.id)fail(409,"Telegram update already processed.");return {state:s,result:e,readOnly:true};}
+        if(previous){
+          if(previous.event_id!==e.id)fail(409,"Telegram update already processed.");
+          if(previous.binding!==undefined?previous.binding!==binding:!currentTarget)fail(403,"Unauthorized response.");
+          if(e.reply_mode==="collect"&&t.collection?.sender_id!==undefined&&t.collection.sender_id!==input.sender_id)fail(403,"Unauthorized response.");
+          return {state:s,result:e,readOnly:true};
+        }
       }
+      if(!currentTarget)fail(403,"Unauthorized response.");
       if(e.reply_mode==="collect"){
         if(e.state!=="pending"||e.expires_at<=now)fail(409,"Request is no longer actionable.");
         const c=t.collection;
@@ -396,7 +405,7 @@ export function transition(previous,command,actor,now=Date.now()) {
         result=applyDecision(e,input,now,{channel:"telegram",sender_id:input.sender_id});
         clarificationCollection(s,e,input,now);
       }
-      if(updateKey){s.telegram_updates[updateKey]={event_id:e.id,until:e.expires_at+2*DAY};const keys=Object.keys(s.telegram_updates);if(keys.length>1024)delete s.telegram_updates[keys[0]];}
+      if(updateKey){s.telegram_updates[updateKey]={event_id:e.id,binding,until:e.expires_at+2*DAY};const keys=Object.keys(s.telegram_updates);if(keys.length>1024)delete s.telegram_updates[keys[0]];}
     } else fail(403,"Unauthorized Telegram operation.");
   } else if(actor.kind==="device") {
     const d=auth(s,actor.token);

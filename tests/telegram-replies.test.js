@@ -273,3 +273,20 @@ test("retirement claim serializes retries and does not erase reply history",()=>
   assert.equal(done.telegram.ack.latest_id,undefined);
   assert.ok(done.telegram.ack.bound_ids.includes(30));
 });
+
+test("processed Finish on retired acknowledgement replays without accepting stale new callbacks",()=>{
+  const a=fixture();a.part({update_id:100});
+  const claim=a.run("telegram_ack_claim",{event_id:a.e.id},a.telegram).telegram.ack.claim;
+  a.run("telegram_ack_outcome",{event_id:a.e.id,claim_id:claim.id,state:"accepted",message_id:30},a.telegram);
+  const finish={message_id:30,update_id:101};
+  const answered=a.action(0,finish);
+  const retirement=a.run("telegram_ack_retire_claim",{event_id:a.e.id,message_id:30},a.telegram).telegram.ack.retire_claim;
+  a.run("telegram_ack_retired",{event_id:a.e.id,claim_id:retirement.id,state:"confirmed"},a.telegram);
+  const replay=a.action(0,finish);
+  assert.deepEqual(replay.decision,answered.decision);
+  assert.equal(replay.revision,answered.revision);
+  assert.throws(()=>a.action(0,{...finish,update_id:102}),/Unauthorized/);
+  assert.throws(()=>a.action(1,finish),/Unauthorized/);
+  assert.throws(()=>a.action(0,{...finish,sender_id:"43"}),/Unauthorized/);
+  assert.throws(()=>a.action(0,{...finish,nonce:"000000000000"}),/Unauthorized/);
+});

@@ -163,10 +163,17 @@ try{
   const voice=await call("tools/call",{name:"get_reply_attachment",arguments:{request_id:gathered.request_id,part_id:voicePage.parts[0].id}});assert.equal(voice.content[1].type,"audio");assert.deepEqual(Buffer.from(voice.content[1].data,"base64"),voiceBytes);
   await sendPart(20,116,{text:"/finish"},42,seq);const finishAck=seq;
   assert.ok(messages.get(finishAck).text.includes("Завершить ответ?"));assert.equal((await status()).reply_collection.part_count,4);
+  const finishNonce=messages.get(finishAck).reply_markup.inline_keyboard[0][0].callback_data.split(":")[2];
   await stop();await start();
   assert.equal((await status()).reply_collection.part_count,4);
   await post("/telegram/interactive/webhook",{update_id:21,callback_query:{id:"finish-ack",from:{id:42},message:{message_id:finishAck,chat:{id:123},from:{id:99}},data:messages.get(finishAck).reply_markup.inline_keyboard[0][0].callback_data}},null,200,secretHeader);const final=await status();
   assert.equal(messages.get(finishAck).reply_markup.inline_keyboard.length,0);
+  // Telegram may redeliver the identical callback after the keyboard has been
+  // retired. Keep the final decision, and do not send or edit another message.
+  const beforeFinishReplay=seq;
+  await post("/telegram/interactive/webhook",{update_id:21,callback_query:{id:"finish-ack",from:{id:42},message:{message_id:finishAck,chat:{id:123},from:{id:99}},data:"n:"+gathered.event.id+":"+finishNonce+":0"}},null,200,secretHeader);
+  assert.equal(seq,beforeFinishReplay);
+  assert.deepEqual((await status()).decision,final.decision);
   assert.equal(final.state,"answered");assert.equal(final.decision.value,"first\n\nsecond");
   assert.equal(final.reply_collection.parts.length,4);assert.ok(!JSON.stringify(final).includes("fixture_document"));
   const compactFinal=await tool("get_request_status",{request_id:gathered.request_id,response_format:"compact"});assert.equal(compactFinal.reply_collection.part_count,4);assert.equal(compactFinal.reply_collection.parts,undefined);assert.equal(compactFinal.decision.value,final.decision.value);assert.equal(compactFinal.telegram_delivery.terminal_sync.status,"confirmed");
