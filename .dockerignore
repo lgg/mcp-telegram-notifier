@@ -11,3 +11,14 @@ yarn-error.log*
 coverage
 dist
 telegram-notifier-mcp.zip
+
+android/
+desktop/
+apple/
+**/.gradle/
+**/build/
+**/bin/
+**/obj/
+**/*.apk
+**/*.jks
+**/*.keystore

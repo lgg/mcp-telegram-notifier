@@ -1,0 +1,15 @@
+# v1.0.0 implementation ledger
+
+Base: merged documentation PR #11, commit `8a39afe`; existing Smoke run 49039280582 succeeded before merge. The release work is not complete.
+
+## Implemented in this change, pending execution of tests
+
+- Explicit local-only noauth, startup auth validation, browser origin allowlist, canonical external URL and exact trusted proxy configuration.
+- New grants require S256 and the single supported scope; strict resource mode also applies to authorize. Legacy stored PKCE records remain verifiable.
+- Basic cross-site authorization guard, registration input bounds, login throttling, response security headers, minimal anonymous readiness, allowlisted log metadata and sanitized transport errors.
+- Docker context exclusions for isolated client subtrees; disable ordinary pull-request Smoke triggers on the release branch.
+- Add dependency-free security unit tests and extend server smoke test.
+
+## Remaining release blockers
+
+All other criteria in #9, #10, #13, #14 and #17 remain subject to implementation and verification, including migration of active OAuth clients, complete CSRF protection, persistent quotas, large streaming transfers, independent native clients, shared protocol, routing, signed release pipeline, secure signing bootstrap, and final candidate CI. No claim is made that this branch is deployable or release-ready. The currently available GitHub connector does not expose a Secrets write or workflow dispatch action; secure signing provisioning must be verified before stable release. Do not deploy this branch before verified migration and final checks.

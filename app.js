@@ -1,5 +1,6 @@
 import { createServer } from "node:http";
-import { APP_NAME, APP_VERSION, HOST, MCP_AUTH_MODE, MCP_PATH, PORT, PUBLIC_BASE_URL, getCorsHeaders, isOriginAllowed, log } from "./src/config.js";
+import { APP_NAME, APP_VERSION, HOST, MCP_AUTH_MODE, MCP_PATH, PORT, PUBLIC_BASE_URL, getCorsHeaders, isOriginAllowed, log, validateStartupAuth } from "./src/config.js";
+import { securityHeaders } from "./src/security.js";
 import { writeJson, writeText } from "./src/http-utils.js";
 import { configStatus, handleMcpRequest } from "./src/mcp.js";
 import { handleOAuthAuthorize, handleOAuthRegister, handleOAuthToken, oauthMetadata, protectedResourceMetadata } from "./src/oauth.js";
@@ -15,7 +16,8 @@ function oauthDisabledNotFound(res) {
   writeJson(res, 404, { ok: false, error: "Not found" });
 }
 
-const httpServer = createServer(async (req, res) => {
+const httpServer = createServer({ maxHeaderSize: 16384, headersTimeout: 15000, requestTimeout: 120000, keepAliveTimeout: 5000 }, async (req, res) => {
+  for (const [key, value] of Object.entries(securityHeaders)) res.setHeader(key, value);
   try {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
     const corsHeaders = getCorsHeaders(req);
@@ -28,7 +30,7 @@ const httpServer = createServer(async (req, res) => {
     if (req.method === "GET" && url.pathname === "/ready") {
       const status = configStatus();
       const ready = status.auth_ready && status.telegram_ready && status.state_store_ready;
-      return writeJson(res, ready ? 200 : 503, { ok: ready, ...status });
+      return writeJson(res, ready ? 200 : 503, { ok: ready });
     }
     if (req.method === "GET" && isProtectedResourceMetadataPath(url.pathname)) {
       if (MCP_AUTH_MODE !== "oauth") return oauthDisabledNotFound(res);
@@ -58,6 +60,8 @@ async function shutdown(signal) {
   });
 }
 
+httpServer.maxHeadersCount = 100;
+validateStartupAuth();
 await initStateStore();
 httpServer.listen(PORT, HOST, () => log("info", "server started", { service: APP_NAME, version: APP_VERSION, url: `http://${HOST}:${PORT}${MCP_PATH}`, auth_mode: MCP_AUTH_MODE, public_base_url_configured: Boolean(PUBLIC_BASE_URL) }));
 process.on("SIGTERM", () => { void shutdown("SIGTERM"); });

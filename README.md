@@ -166,7 +166,7 @@ See [`.env.example`](.env.example) for supported settings and defaults. The supp
 
 Use OAuth and HTTPS for remote access. The current OAuth flow is a single-user password gate, not a multi-user identity provider. OAuth codes and refresh tokens are consumed atomically using Redis GETDEL; token keys use SHA-256 fingerprints. Tokens are bound to the MCP resource even when the explicit resource parameter is optional. Retain the Redis volume across upgrades. Do not expose Redis publicly or use noauth for an internet-facing service.
 
-The current version permits any browser Origin when the allowlist is empty. Configure explicit trusted origins for browser clients; server-to-server requests may omit Origin. Use a trusted reverse proxy that sanitizes forwarded headers. Keep `.env` and tokens out of source control. For vulnerabilities, use GitHub's private security reporting if enabled or contact the maintainer without posting exploit details publicly.
+The default browser Origin allowlist is `https://chatgpt.com,https://chat.openai.com`. Server-to-server requests may omit Origin. Set `ALLOWED_ORIGINS` to an explicit list for other clients. Set `PUBLIC_BASE_URL` when automatic Coolify discovery is unavailable; only exact `TRUSTED_PROXY_IPS` peers may supply forwarded headers, and those proxies must sanitize them. New authorization grants use PKCE S256. Local `noauth` requires `LOCAL_DEBUG_NOAUTH=true` and a loopback `HOST`. Keep `.env` and tokens out of source control. For vulnerabilities, use GitHub's private security reporting if enabled or contact the maintainer without posting exploit details publicly.
 
 </details>
 
@@ -182,7 +182,7 @@ cp .env.example .env
 node --env-file=.env main.js
 ```
 
-For direct local development, set `HOST=127.0.0.1` and retain OAuth or a deliberately configured local-only auth mode. In-memory OAuth state is lost on restart.
+For direct local development, set `HOST=127.0.0.1` and retain OAuth or a deliberately configured local-only auth mode. In-memory OAuth state is lost on restart. The unauthenticated smoke test opts into local-only debug mode.
 
 ```bash
 npm run check

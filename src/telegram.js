@@ -100,13 +100,13 @@ async function telegramForm(method, form) {
 
 async function parseTelegramResponse(response) {
   const data = await response.json().catch(() => ({}));
-  if (!response.ok || data?.ok !== true) throw new Error(`Telegram API error: ${data?.description || `${response.status} ${response.statusText}`}`);
+  if (!response.ok || data?.ok !== true) throw new Error(`Telegram API error (HTTP ${response.status}).`);
   return data.result;
 }
 
 function normalizeTelegramTransportError(error) {
   if (error?.name === "AbortError") return new Error(`Telegram API timeout after ${TELEGRAM_TIMEOUT_MS}ms.`);
-  return error;
+  return new Error("Telegram API request failed.");
 }
 
 function ensureTelegramToken() {

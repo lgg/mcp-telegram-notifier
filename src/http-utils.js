@@ -17,6 +17,8 @@ export function writeHtml(res, statusCode, body, headers = {}) {
 }
 
 export async function readRequestBody(req, limitBytes = 65536) {
+  const declared = req.headers?.["content-length"];
+  if (declared !== undefined && (!/^\d+$/.test(String(declared)) || Number(declared) > limitBytes)) throw new Error("Request body too large.");
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
