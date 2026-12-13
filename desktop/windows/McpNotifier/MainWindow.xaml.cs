@@ -20,7 +20,7 @@ public partial class MainWindow:Window {
     readonly Connection connection=new();
     readonly AudioPlayer audio=new();
     DesktopIntegration? integration;
-    List<Preset> presets=Vault.Read("presets.json",Preset.Defaults().ToList());
+    List<Preset> presets;
     string? playingId;long playingDeadline;
     readonly Dictionary<string,long> snoozed=new();
     readonly HashSet<string> acknowledged=new();
@@ -31,10 +31,12 @@ public partial class MainWindow:Window {
     HashSet<string> seen=Vault.Read("seen.json",new HashSet<string>());
     LocalHistory localHistory=Vault.ReadPrivate("history.bin",new LocalHistory());
     readonly HashSet<string> expiredRendered=new();
-    Preferences prefs=Vault.Read("settings.json",new Preferences());
+    Preferences prefs;
     CancellationTokenSource? session; Device? device; bool initialized,quitting; Window? overlay; int overlayRevision; long configRevision; long lastSoundAt;
     long now=>DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
     public MainWindow(){
+        var saved=Vault.Read("local-settings-v1.json",new LocalSettings(Vault.Read("settings.json",new Preferences()),Vault.Read("presets.json",Preset.Defaults().ToList())));
+        prefs=saved.Preferences??new Preferences();presets=(saved.Presets??Preset.Defaults().ToList()).Where(p=>p!=null&&p.Valid()).Take(128).ToList();
         InitializeComponent();ServerUrl.Text=prefs.Server;DeviceName.Text=prefs.Name;Mute.IsChecked=prefs.Mute;Dark.IsChecked=prefs.Dark;Interactive.IsChecked=prefs.Interactive;OverlayEnabled.IsChecked=prefs.Overlay;ClickThrough.IsChecked=prefs.ClickThrough;Quiet.IsChecked=prefs.Quiet;QuietStart.Text=prefs.QuietStart.ToString();QuietEnd.Text=prefs.QuietEnd.ToString();HistoryDays.Text=prefs.HistoryDays.ToString();Autostart.IsChecked=prefs.Autostart;SuppressFullscreen.IsChecked=prefs.SuppressFullscreen;Hotkeys.IsChecked=prefs.Hotkeys;ApplyTheme();RenderPresets();
         SourceInitialized+=(_,_)=>ApplyHotkeys();
         var menu=new Forms.ContextMenuStrip();menu.Items.Add("Open inbox",null,(_,_)=>Dispatcher.Invoke(()=>{Show();Activate();}));menu.Items.Add("Quit",null,(_,_)=>Dispatcher.Invoke(Quit));tray.ContextMenuStrip=menu;tray.DoubleClick+=(_,_)=>Dispatcher.Invoke(()=>{Show();Activate();});
@@ -114,7 +116,7 @@ public partial class MainWindow:Window {
         w.Closed+=(_,_)=>{if(overlay==w)overlay=null;};w.LocationChanged+=(_,_)=>{if(w.IsLoaded){prefs=OverlayPlacement.Capture(w,prefs);Save();}};overlay=w;overlayRevision=e.Revision;w.Show();
     }
     void ApplyTheme(){var dark=Dark.IsChecked==true;Application.Current.Resources["Surface"]=new SolidColorBrush((Color)ColorConverter.ConvertFromString(dark?"#202124":"#F5F5F5"));Application.Current.Resources["Panel"]=new SolidColorBrush((Color)ColorConverter.ConvertFromString(dark?"#2C2D30":"#E5E5E5"));Application.Current.Resources["Ink"]=new SolidColorBrush((Color)ColorConverter.ConvertFromString(dark?"#F5F5F5":"#151515"));Application.Current.Resources["Muted"]=new SolidColorBrush((Color)ColorConverter.ConvertFromString(dark?"#B7B8BB":"#555555"));}
-    void Save()=>Vault.Write("settings.json",prefs);
+    void Save()=>Vault.Write("local-settings-v1.json",new LocalSettings(prefs,presets));
     void SnoozeClick(object sender,RoutedEventArgs e){StopAudio();prefs=prefs with{SnoozeUntil=now+1800000};Save();overlay?.Close();Status.Text="Alerts snoozed for 30 minutes";}
     void ResumeClick(object sender,RoutedEventArgs e){prefs=prefs with{SnoozeUntil=0};Save();Status.Text="Alerts resumed";}
     void ResetPositionClick(object sender,RoutedEventArgs e){prefs=prefs with{Left=null,Top=null,Monitor=null};Save();}
@@ -146,9 +148,31 @@ public partial class MainWindow:Window {
     }
     void NewPresetClick(object sender,RoutedEventArgs e){if(presets.Count<128)EditPreset(new Preset(Guid.NewGuid().ToString(),"New preset","",Array.Empty<string>()));}
     void EditPreset(Preset p){var editor=new PresetEditor(p,this);if(editor.ShowDialog()==true&&editor.Result is Preset result){var i=presets.FindIndex(x=>x.Id==result.Id);if(i>=0)presets[i]=result;else presets.Add(result);SavePresets();}}
-    void SavePresets(){Vault.Write("presets.json",presets);RenderPresets();_=SyncPresets();}
+    void SavePresets(){Save();RenderPresets();_=SyncPresets();}
     async Task SyncPresets(){if(Vault.Token()==null)return;try{await connection.Post("presets",new{presets=presets.Select(p=>new{id=p.Id,name=p.Name,description=p.Description,tags=p.Tags}).ToArray()},Token);}catch{catalogSynced=false;Status.Text="Preset catalog sync pending.";}}
     void ApplyRoutingClick(object sender,RoutedEventArgs e){prefs=prefs with{PresetMode=(PresetMode.SelectedItem as ComboBoxItem)?.Content?.ToString()??"agent",FixedPreset=FixedPreset.SelectedValue as string??"info",FallbackPreset=FallbackPreset.SelectedValue as string??"info"};Save();}
+    async void ExportLocalClick(object sender,RoutedEventArgs e){
+        var dialog=new SaveFileDialog{FileName="notifier-presets.zip",Filter="ZIP archive|*.zip"};
+        if(dialog.ShowDialog()!=true)return;
+        try{var p=prefs;var copy=presets.ToArray();await Task.Run(()=>PortableBackup.Export(dialog.FileName,p,copy));Status.Text="Local preset backup exported.";}
+        catch{Status.Text="Local backup export failed.";}
+    }
+    async void ImportLocalClick(object sender,RoutedEventArgs e){
+        var dialog=new OpenFileDialog{Filter="ZIP archive|*.zip"};
+        if(dialog.ShowDialog()!=true)return;
+        try{
+            using var preview=await Task.Run(()=>PortableBackup.Inspect(dialog.FileName));
+            var choice=MessageBox.Show("Import "+preview.Manifest.Presets.Length+" presets and portable preferences? Yes: merge; No: replace; Cancel: no change. Credentials, server identity, history and interactive opt-in are excluded.","Local backup preview",MessageBoxButton.YesNoCancel,MessageBoxImage.Question);
+            if(choice==MessageBoxResult.Cancel)return;
+            StopAudio();
+            // The one atomic local-settings record commits both the imported
+            // preferences and preset references before any old audio is removed.
+            var result=PortableBackup.Apply(preview,choice==MessageBoxResult.No,prefs,presets,s=>Vault.Write("local-settings-v1.json",s));
+            prefs=result.Preferences;presets=result.Presets;
+            Mute.IsChecked=prefs.Mute;Dark.IsChecked=prefs.Dark;Quiet.IsChecked=prefs.Quiet;QuietStart.Text=prefs.QuietStart.ToString();QuietEnd.Text=prefs.QuietEnd.ToString();HistoryDays.Text=prefs.HistoryDays.ToString();OverlayEnabled.IsChecked=prefs.Overlay;ClickThrough.IsChecked=prefs.ClickThrough;SuppressFullscreen.IsChecked=prefs.SuppressFullscreen;
+            ApplyTheme();RenderPresets();Render();_=SyncPresets();Status.Text="Local backup imported.";
+        }catch{Status.Text="Local backup invalid or import failed.";}
+    }
     CancellationToken Token=>session?.Token??CancellationToken.None;
     async void RefreshManagementClick(object sender,RoutedEventArgs e)=>await RefreshManagement();
     async Task RefreshManagement(){

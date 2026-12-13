@@ -148,3 +148,6 @@ Remaining gates (do not repeat completed implementation or unchanged successful 
 
 ## Offline pairing QR checkpoint
 - Added pinned, unmodified MIT QR encoder source and license, local PNG generation with strict link/origin validation, explicit authorized Telegram QR/link/both delivery and paste-link fallback. No third-party QR service or credential-bearing external URL. Added PNG/negative-path tests; test execution and native camera/launcher behavior remain pending at this checkpoint.
+
+## Windows local archive checkpoint
+- Added bounded Windows preset ZIP export/import, explicit preview/merge/replace, private staged audio, safe entry names, portable preferences and single-record atomic config migration. Added pure Windows policy tests; .NET execution remains unavailable. Source-level review only, not a native build.

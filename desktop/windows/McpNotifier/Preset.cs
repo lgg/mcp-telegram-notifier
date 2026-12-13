@@ -4,7 +4,7 @@ using System.Collections.Generic;
 
 namespace McpNotifier;
 public sealed record Preset(string Id,string Name,string Description,string[] Tags,string Sound="system",string? AudioFile=null,int StartMs=0,int DurationMs=3000,int Volume=100,bool ShowBody=true,int TtlSeconds=300,string TtlMode="inherit"){
-    public bool Valid()=>!string.IsNullOrWhiteSpace(Id)&&Id.Length<=128&&!string.IsNullOrWhiteSpace(Name)&&Name.Length<=100&&Description.Length<=300&&Tags.Length<=12&&Tags.All(t=>t.Length is >0 and <=40)&&(Sound is "off" or "system" or "custom")&&(Sound!="custom"||!string.IsNullOrWhiteSpace(AudioFile))&&StartMs is >=0 and <=600000&&DurationMs is >=100 and <=30000&&Volume is >=0 and <=100&&TtlSeconds is >=15 and <=86400&&(TtlMode is "inherit" or "fixed" or "agent");
+    public bool Valid()=>!string.IsNullOrWhiteSpace(Id)&&Id.Length<=128&&!string.IsNullOrWhiteSpace(Name)&&Name.Length<=100&&Description!=null&&Description.Length<=300&&Tags!=null&&Tags.Length<=12&&Tags.All(t=>t!=null&&t.Length is >0 and <=40)&&(Sound is "off" or "system" or "custom")&&(Sound!="custom"||!string.IsNullOrWhiteSpace(AudioFile))&&StartMs is >=0 and <=600000&&DurationMs is >=100 and <=30000&&Volume is >=0 and <=100&&TtlSeconds is >=15 and <=86400&&(TtlMode is "inherit" or "fixed" or "agent");
     public static Preset[] Defaults()=>new[]{
         new Preset("success","Success","Task completed successfully",new[]{"ok","success"}),
         new Preset("warning","Warning","Needs attention",new[]{"warning"}),
