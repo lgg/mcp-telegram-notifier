@@ -36,8 +36,13 @@ class DirectService:Service(){
     private val snoozeJobs=java.util.concurrent.ConcurrentHashMap<String,Job>()
     private val localActions by lazy{LocalActions(this)}
     private val manager get()=getSystemService(NotificationManager::class.java)
+    private val prefListener=android.content.SharedPreferences.OnSharedPreferenceChangeListener{_,key->
+        if(key=="mute"&&vault.prefs.getBoolean("mute",false)){AlertPlayer.stop();playingId=null}
+        if(key=="notifications"&&!vault.prefs.getBoolean("notifications",true)){AlertPlayer.stop();playingId=null;manager.activeNotifications.filter{it.id==2}.forEach{manager.cancel(it.tag,it.id)}}
+        if(key=="interactive"&&!vault.prefs.getBoolean("interactive",false)){RuntimeState.events.value.filter{it.interactive}.forEach{manager.cancel(it.id,2);if(playingId==it.id){AlertPlayer.stop();playingId=null}}}
+    }
     override fun onBind(intent:Intent?):IBinder?=null
-    override fun onCreate(){super.onCreate();vault=Vault(this)
+    override fun onCreate(){super.onCreate();vault=Vault(this);vault.prefs.registerOnSharedPreferenceChangeListener(prefListener)
         RuntimeState.history.value=HistoryStore(this).list()
         runCatching{connectivity.registerDefaultNetworkCallback(networkCallback)}
         manager.createNotificationChannel(NotificationChannel("connection","Direct connection",NotificationManager.IMPORTANCE_LOW))
@@ -165,6 +170,6 @@ class DirectService:Service(){
         }
         return id
     }
-    override fun onDestroy(){AlertPlayer.stop();currentApi?.disconnectStream();runCatching{connectivity.unregisterNetworkCallback(networkCallback)};connection?.cancel();scope.cancel();RuntimeState.admin.value=false;RuntimeState.events.value=emptyList();manager.activeNotifications.filter{it.id==2}.forEach{manager.cancel(it.tag,it.id)};if(RuntimeState.status.value!="Pairing revoked")RuntimeState.status.value="Disconnected";QuickControls.refresh(this);super.onDestroy()}
+    override fun onDestroy(){vault.prefs.unregisterOnSharedPreferenceChangeListener(prefListener);AlertPlayer.stop();currentApi?.disconnectStream();runCatching{connectivity.unregisterNetworkCallback(networkCallback)};connection?.cancel();scope.cancel();RuntimeState.admin.value=false;RuntimeState.events.value=emptyList();manager.activeNotifications.filter{it.id==2}.forEach{manager.cancel(it.tag,it.id)};if(RuntimeState.status.value!="Pairing revoked")RuntimeState.status.value="Disconnected";QuickControls.refresh(this);super.onDestroy()}
     private fun Set<String>.takeLastSafe(n:Int)=toList().takeLast(n).toSet()
 }

@@ -13,6 +13,7 @@ import java.util.UUID
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.CancellationException
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable fun PresetScreen(context:Context,store:PresetStore,onChanged:(List<Preset>)->Unit){
@@ -24,7 +25,7 @@ import kotlinx.coroutines.withContext
     val backup=remember{LocalBackup(context)};val scope=rememberCoroutineScope()
     DisposableEffect(Unit){onDispose{preview?.discard()}}
     val exportPicker=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")){uri->if(uri!=null)scope.launch{busy=true;try{withContext(Dispatchers.IO){backup.export(uri)};error="Backup exported."}catch(_:Exception){error="Backup export failed; partial output may need deletion."}finally{busy=false}}}
-    val importPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)scope.launch{busy=true;try{preview?.discard();preview=withContext(Dispatchers.IO){backup.preview(uri)};error=""}catch(_:Exception){error="Backup invalid or too large."}finally{busy=false}}}
+    val importPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)scope.launch{busy=true;try{preview?.discard();preview=withContext(Dispatchers.IO){backup.preview(uri)};error=""}catch(e:CancellationException){throw e}catch(_:Exception){error="Backup invalid or too large."}finally{busy=false}}}
     fun applyBackup(replace:Boolean){val plan=preview?:return;preview=null;scope.launch{busy=true;try{items=withContext(Dispatchers.IO){backup.apply(plan,replace)};onChanged(items);error="Backup imported. Reopen settings to review restored preferences."}catch(_:Exception){error="Backup import failed."}finally{busy=false}}}
     fun save(next:List<Preset>){try{store.save(next);items=next;onChanged(next);error=""}catch(_:Exception){error="Invalid preset or storage limit."}}
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->

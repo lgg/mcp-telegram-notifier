@@ -70,6 +70,7 @@ class LocalBackup(private val context:Context){
     }
     fun preview(uri:Uri):Preview{
         // Staging is private; never extract to paths from the archive.
+        stagingRoot.listFiles()?.filter{it.isDirectory&&it.lastModified()<System.currentTimeMillis()-86400000L}?.forEach{it.deleteRecursively()}
         val stage=File(stagingRoot,id());require(stage.mkdirs())
         try{
             val entries=mutableMapOf<String,File>();var total=0L
@@ -107,7 +108,10 @@ class LocalBackup(private val context:Context){
         // Merge replaces matching stable preset IDs, not pairing credentials.
         plan.presets.forEach{byId[it.id]=it}
         val items=byId.values.toList();require(items.size<=128&&items.all{it.valid()})
-        audioDir.mkdirs()
+        require(audioDir.isDirectory||audioDir.mkdirs())
+        val referenced=items.mapNotNull{it.audioUri?.takeIf(BackupPolicy::validPrivateRef)?.let(BackupPolicy::localFileName)}.toSet()
+        val projected=referenced.sumOf{name->val size=plan.audio[name]?.length()?:File(audioDir,name).length();require(size in 1..BackupPolicy.maxAudioBytes);size}
+        require(projected<=BackupPolicy.maxTotalBytes){"Local audio storage quota exceeded."}
         val written=mutableListOf<File>()
         try{
             for((name,source) in plan.audio){
@@ -123,6 +127,8 @@ class LocalBackup(private val context:Context){
             check(edit.commit()){"Backup preferences could not be saved."}
         }catch(e:Exception){written.forEach{it.delete()};throw e}
         finally{plan.discard()}
+        // Remove only app-generated, unreferenced private assets after preferences commit.
+        audioDir.listFiles()?.filter{BackupPolicy.validPrivateRef("private:"+it.name)&&it.name !in referenced}?.forEach{it.delete()}
         return items
     }
 }

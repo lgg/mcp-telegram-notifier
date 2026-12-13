@@ -114,3 +114,22 @@ Final local checkpoint: after feature-flag guard, all 11 companion domain/CAS te
 
 ## Android local archive checkpoint
 - Added bounded local ZIP export/import with private staging, allowlisted archive entry names, validated versioned manifest, bundled audio, preview and explicit merge/replace, portable preference allowlist and app-private imported audio references. Added pure backup path policy tests (not yet run). Native build, archive runtime and lifecycle tests remain open. No server file transfer feature was added.
+
+
+## Latest continuation checkpoint — authoritative remaining-work list
+
+Completed since 896829e: Windows preset/editor/audio/fullscreen/hotkeys and group/profile UI; Telegram routed edit reconciliation and correlation query; independent stable publication policy; Android local actions and TTL/repeated custom audio, widget/tile/boot, bounded ZIP backup with private audio. SDK pinned to 1.32.2 and pre-parse JSON structure bounds added. Local audio storage cap and immediate local opt-out cleanup added.
+
+Verified locally on exact source/test blobs:
+- Companion domain/CAS: 12/12 after correlation change, domain 374d33c, test fc8f43a, repository 9bb93a9.
+- Publication policy: 3/3, blobs 44ba59a and 8698438.
+- Admission and JSON structure: 6/6, blobs 7c834b7 and 6a6bd53 (three new tests and three affected existing tests).
+- Kotlin standalone: 13 archive/reference assertions and 6 TTL/snooze/repeat assertions against exact BackupPolicy 0d42397, PresetPolicy 3327f36, Policy 2f65ffb. These are JVM compiler/harness results, not Android Gradle/JUnit or APK verification.
+
+Remaining gates (do not repeat completed implementation or unchanged successful unit checks):
+- #9: obtain authentic npm lockfile from registry-enabled environment, audit resolved dependencies and reachable Git history, switch Docker to npm ci, execute real SDK/Redis/OAuth migration/provider/load/container fixtures. Current source-only security review is not the final audit.
+- #10: QR/deep link enrollment, complete notification presentation/icon/accent/OS-aware vibration preview, ordered priority playback queue and until-ack mode, server-side explicit acknowledgement/stop receipt semantics, complete JSON-driven localization/theme and accessibility review, native build/lint, archive/runtime/permission/quick-control lifecycle tests.
+- #13: exact legacy tool schema and record import parity (including legacy retention and response mapping), remaining fallback/reminder and update deduplication semantics, provider fixture execution and complete security audit.
+- #14: native build and platform tests, final accessibility/theme/localization design review, per-notification acknowledgement/snooze semantics and native local backup parity, multi-monitor DPI verification, final packaging and upgrade behavior.
+- #17: actual signing identity provisioning in protected environment (existing bootstrap script, no available authorized write mechanism in current connector), dependency lock, finish all child criteria, exact final candidate version bump and single final CI, immutable signed APK and ZIP, merge and stable publication, Coolify deploy after successful gates. No later roadmap work.
+- Blockers verified: no registry DNS/local npm cache, no Android SDK/Gradle/.NET/Redis in current local execution environment. Existing connector has no secure Secrets write, new workflow dispatch or release publication operations. Do not use insecure key storage, fabricate a lockfile, weaken tests, or trigger intermediate CI. Server version remains 0.6.1 and production is unchanged.
