@@ -26,6 +26,8 @@ for(const name of names){
   if(run.status!=="completed"||run.workflow_id!==workflow||run.path!==".github/workflows/smoke.yml"||run.head_repository?.full_name!==repo||run.actor?.login!==owner||(run.triggering_actor&&run.triggering_actor.login!==owner)||!run.head_branch?.startsWith("release/")||!["push","workflow_dispatch"].includes(run.event)||!sha40(run.head_sha)||artifact.workflow_run.head_sha!==run.head_sha)continue;
   const jobs=gh("api","repos/"+repo+"/actions/runs/"+id+"/jobs?filter=all&per_page=100","--paginate","--jq",".jobs[] | @json").trim().split("\n").filter(Boolean).map(x=>JSON.parse(x));
   if(!jobs.some(j=>j.name===name&&j.conclusion==="success"))continue;
+  // Split build and registry publication: both must have succeeded when the latter exists.
+  if(name==="server"&&jobs.some(j=>j.name==="server_publish")&&!jobs.some(j=>j.name==="server_publish"&&j.conclusion==="success"))continue;
   const temp=mkdtempSync(join(tmpdir(),"notifier-proof-"));
   try{
    gh("run","download",String(id),"--repo",repo,"--name",artifactName,"--dir",temp);

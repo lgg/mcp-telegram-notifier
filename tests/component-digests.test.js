@@ -16,6 +16,9 @@ jobs:
   server:
     runs-on: ubuntu-latest
     steps: []
+  server_publish:
+    runs-on: ubuntu-latest
+    steps: []
   android:
     runs-on: ubuntu-latest
     steps: []
@@ -60,6 +63,7 @@ test("independent component inputs and workflow job digests",t=>{
   change(".github/workflows/smoke.yml",workflow.replace("workflow_dispatch:","workflow_dispatch:\n  push:"),[]);
   change("scripts/release/publish-candidate.sh","publish-only",[]);
   change("tests/publication-policy.test.js","orchestration-only",[]);
+  change(".github/workflows/smoke.yml",workflow.replace("server_publish:\n    runs-on: ubuntu-latest","server_publish:\n    runs-on: ubuntu-24.04").replace("workflow_dispatch:","workflow_dispatch:\n  push:"),[]);
   change(".github/workflows/smoke.yml",workflow.replace("  plan:\n    runs-on: ubuntu-latest","  plan:\n    runs-on: ubuntu-24.04").replace("workflow_dispatch:","workflow_dispatch:\n  push:"),[]);
   change(".github/workflows/smoke.yml",workflow.replace("server:\n    runs-on: ubuntu-latest","server:\n    runs-on: ubuntu-24.04"),["server"]);
   change(".github/workflows/smoke.yml",workflow.replace("server:\n    runs-on: ubuntu-latest","server:\n    runs-on: ubuntu-24.04").replace("seal:\n    runs-on: ubuntu-latest","seal:\n    runs-on: ubuntu-24.04"),[]);

@@ -119,7 +119,6 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      packages: write
     services:
       redis:
         image: redis:7-alpine
@@ -175,6 +174,57 @@ jobs:
           if [[ -f "$RUNNER_TEMP/compose-ci.yml" ]]; then
             docker compose -f docker-compose.coolify.yml -f "$RUNNER_TEMP/compose-ci.yml" down -v
           fi
+      # component-evidence-only
+      - name: Retain the tested image before registry publication
+        env:
+          INPUT_DIGEST: ${{ needs.plan.outputs.server_digest }}
+        run: |
+          set -euo pipefail
+          [[ "$INPUT_DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          dir="$RUNNER_TEMP/tested-server"
+          mkdir -p "$dir"
+          image="ghcr.io/lgg/mcp-telegram-notifier:input-$INPUT_DIGEST"
+          docker image inspect --format '{{.Id}}' "$image" > "$dir/image-id"
+          docker save "$image" | gzip -1 > "$dir/image.tar.gz"
+          (cd "$dir" && sha256sum image.tar.gz image-id > SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: tested-server-${{ needs.plan.outputs.server_digest }}
+          path: ${{ runner.temp }}/tested-server/
+          if-no-files-found: error
+          retention-days: 7
+
+  server_publish:
+    needs: [plan, server]
+    if: needs.plan.outputs.server == 'true' && needs.server.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: tested-server-${{ needs.plan.outputs.server_digest }}
+          path: ${{ runner.temp }}/tested-server
+      - name: Restore exact tested image (no build)
+        env:
+          INPUT_DIGEST: ${{ needs.plan.outputs.server_digest }}
+        run: |
+          set -euo pipefail
+          [[ "$INPUT_DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          cd "$RUNNER_TEMP/tested-server"
+          sha256sum --strict -c SHA256SUMS
+          docker load -i image.tar.gz
+          image="ghcr.io/lgg/mcp-telegram-notifier:input-$INPUT_DIGEST"
+          [[ "$(docker image inspect --format '{{.Id}}' "$image")" == "$(cat image-id)" ]]
       - name: Push the already tested image to GHCR (no rebuild)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -377,8 +427,8 @@ jobs:
           retention-days: 7
 
   seal:
-    needs: [plan, server, android, windows]
-    if: always() && needs.plan.result == 'success' && (needs.server.result == 'success' || needs.server.result == 'skipped') && (needs.android.result == 'success' || needs.android.result == 'skipped') && (needs.windows.result == 'success' || needs.windows.result == 'skipped')
+    needs: [plan, server, server_publish, android, windows]
+    if: always() && needs.plan.result == 'success' && (needs.server.result == 'success' || needs.server.result == 'skipped') && (needs.server_publish.result == 'success' || needs.server_publish.result == 'skipped') && (needs.android.result == 'success' || needs.android.result == 'skipped') && (needs.windows.result == 'success' || needs.windows.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -415,7 +465,7 @@ jobs:
           PREVIOUS_TAG: ${{ needs.plan.outputs.previous_tag }}
           CANDIDATE_SHA: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
           SEALED_DIR: ${{ runner.temp }}/sealed
-          SERVER_RESULT: ${{ needs.server.result }}
+          SERVER_RESULT: ${{ needs.server_publish.result }}
           ANDROID_RESULT: ${{ needs.android.result }}
           WINDOWS_RESULT: ${{ needs.windows.result }}
         run: |

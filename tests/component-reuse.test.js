@@ -23,7 +23,7 @@ test("reuse successful component artifacts from failed candidate, build only mis
  const url=args[1];
  if(url.endsWith("/actions/workflows/smoke.yml"))console.log(JSON.stringify({id:42}));
  else if(url.includes("/actions/artifacts?")){for(const name of ["server","windows"])if(url.includes("component-proof-"+name+"-"+digests[name]))console.log(JSON.stringify({name:"component-proof-"+name+"-"+digests[name],expired:false,workflow_run:{id:123,head_sha:sha}}));}
- else if(url.includes("/jobs?")){for(const name of ["server","windows"])console.log(JSON.stringify({name,conclusion:"success"}));}
+ else if(url.includes("/jobs?")){for(const name of ["server","windows"])console.log(JSON.stringify({name,conclusion:"success"}));console.log(JSON.stringify({name:"server_publish",conclusion:process.env.FAIL_PUBLISH?"failure":"success"}));}
  else if(url.endsWith("/actions/runs/123"))console.log(JSON.stringify({status:"completed",conclusion:"failure",workflow_id:42,path:".github/workflows/smoke.yml",head_repository:{full_name:"owner/repo"},actor:{login:"owner"},head_branch:"release/v1.0.0",event:"push",head_sha:sha}));
  else process.exit(2);
  }else if(args[0]==="run"&&args[1]==="download"){
@@ -42,6 +42,10 @@ test("reuse successful component artifacts from failed candidate, build only mis
  assert.equal(result.reused.windows.verified_run_id,"123");
  assert.equal(readFileSync(join(reuse,asset),"utf8"),bytes);
  assert.match(readFileSync(output,"utf8"),/android_affected=true/);
+ // A successful build without successful publication must never be treated as a complete server proof.
+ put("plan.json",JSON.stringify({schema:1,source_sha:next,digests,affected:{server:true,android:true,windows:true}}));
+ execFileSync(process.execPath,[script],{cwd:root,env:{...env,FAIL_PUBLISH:"1"}});
+ assert.equal(JSON.parse(readFileSync(plan,"utf8")).affected.server,true);
  // A corrupted retained asset must fail closed instead of being republished.
  put("fixtures/"+asset,"tampered");
  put("plan.json",JSON.stringify({schema:1,source_sha:next,digests,affected:{server:true,android:true,windows:true}}));

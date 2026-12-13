@@ -26,7 +26,7 @@ const blocks={};let current=null;
 for(const line of workflow.slice(jobsAt+1)){
   if(line.trim()&&!line.trimStart().startsWith("#")&&(/^[^ ]/.test(line)||/^ +\t/.test(line)))throw Error("Unexpected top-level workflow content after jobs.");
   if(/^  \S/.test(line)&&!/^  #/.test(line)){
-    const match=/^  (plan|server|android|windows|seal|android_apk|prepare_lockfile|signing_preflight|publish):$/.exec(line);
+    const match=/^  (plan|server|server_publish|android|windows|seal|android_apk|prepare_lockfile|signing_preflight|publish):$/.exec(line);
     if(!match||Object.hasOwn(blocks,match[1]))throw Error("Unrecognized or duplicate release job.");
     current=match[1];blocks[current]=[line];
   }else if(current)blocks[current].push(line);
