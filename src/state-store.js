@@ -208,3 +208,22 @@ export function stateStoreStatus() {
     state_prefix_configured: Boolean(STATE_PREFIX || APP_NAME)
   };
 }
+
+
+// Separate versioned namespace; existing OAuth keys are untouched.
+const companionKey = key("companion", "v1", "state");
+export const companionStorage = {
+  read: () => getJson(companionKey),
+  async compareAndSet(expected, next) {
+    const payload = JSON.stringify(next);
+    if (storeKind === "redis") {
+      const script = "local raw=redis.call('GET',KEYS[1]); if raw then if ARGV[1]=='' or tostring(cjson.decode(raw).revision)~=ARGV[1] then return 0 end else if ARGV[1]~='' then return 0 end end; redis.call('SET',KEYS[1],ARGV[2]); return 1";
+      return Number(await redisClient.eval(script,{keys:[companionKey],arguments:[expected===null?"":String(expected),payload]}))===1;
+    }
+    const before=memoryStore.get(companionKey)?.value;
+    if((before?.revision??null)!==expected) return false;
+    ensureMemoryCapacity(companionKey);
+    memoryStore.set(companionKey,{value:structuredClone(next),expiresAt:0});
+    return true;
+  }
+};

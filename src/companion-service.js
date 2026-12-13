@@ -1,0 +1,60 @@
+import { CompanionRepository } from "./companion-repository.js";
+import { companionStorage, incrementWithTtl, stateKey, tokenFingerprint } from "./state-store.js";
+import { COMPANION_ENABLED, INTERACTIVE_ENABLED, getExternalBaseUrl, getClientAddress } from "./config.js";
+import { DomainError } from "./companion-domain.js";
+import { readRequestBody, writeJson } from "./http-utils.js";
+import { Admission } from "./admission.js";
+import { setTimeout as sleep } from "node:timers/promises";
+export const companions=new CompanionRepository(companionStorage);
+const streams=new Admission(16,1);
+const shutdown=new AbortController();
+export function stopCompanions(){shutdown.abort();}
+const token=req=>/^Bearer (ndv_[a-f0-9]{64})$/.exec(req.headers.authorization??"")?.[1];
+function secure(req){return getExternalBaseUrl(req).startsWith("https://");}
+async function body(req){try{return JSON.parse(await readRequestBody(req,65536));}catch{throw new DomainError(400,"Invalid request body.");}}
+export async function companionHttp(req,res,path){
+  if(!COMPANION_ENABLED)return writeJson(res,404,{error:"Not found."});
+  try {
+    if(!secure(req))throw new DomainError(403,"HTTPS is required.");
+    // Native clients do not send Origin. No browser-facing management API.
+    if(req.headers.origin!==undefined)throw new DomainError(403,"Browser origin not permitted.");
+    if(path==="/companion/v1/pair"&&req.method==="POST"){
+      const ip=tokenFingerprint(getClientAddress(req));
+      if(await incrementWithTtl(stateKey("companion","pair-ip",ip),300)>10||await incrementWithTtl(stateKey("companion","pair-global"),300)>40)throw new DomainError(429,"Pairing attempts exceeded.");
+      return writeJson(res,200,await companions.execute({op:"pair",input:await body(req)},{kind:"anonymous"}));
+    }
+    const credential=token(req);
+    if(!credential)throw new DomainError(401,"Unauthorized device.");
+    const actor={kind:"device",token:credential};
+    if(path==="/companion/v1/events"&&req.method==="GET"){
+      const first=await companions.execute({op:"snapshot"},actor);
+      const release=streams.acquire(first.device.id);
+      if(!release)throw new DomainError(429,"Event stream limit reached.");
+      const controller=new AbortController();
+      res.once("close",()=>controller.abort());
+      const signal=AbortSignal.any([controller.signal,shutdown.signal]);
+      try {
+        res.writeHead(200,{"content-type":"text/event-stream; charset=utf-8","cache-control":"no-store","x-accel-buffering":"no","connection":"keep-alive"});
+        const send=snapshot=>{
+          const visible={...snapshot,events:INTERACTIVE_ENABLED?snapshot.events:snapshot.events.filter(e=>e.type==="notification")};
+          if(!res.write("event: snapshot\ndata: "+JSON.stringify(visible)+"\n\n"))controller.abort();
+        };
+        send(first);
+        let last=JSON.stringify([first.events,first.device.types,first.device.paused_until]);
+        while(!signal.aborted){
+          await sleep(2500,undefined,{signal});
+          const next=await companions.execute({op:"snapshot"},actor);
+          const fingerprint=JSON.stringify([next.events,next.device.types,next.device.paused_until]);
+          if(fingerprint!==last){send(next);last=fingerprint;}
+          else if(!res.write(": heartbeat\n\n"))controller.abort();
+        }
+      } catch {} finally {release();if(!res.writableEnded)res.end();}
+      return;
+    }
+    const ops={"/companion/v1/receipt":"receipt","/companion/v1/answer":"answer","/companion/v1/subscriptions":"subscriptions","/companion/v1/presets":"presets","/companion/v1/unpair":"unpair"};
+    const op=ops[path];
+    if(req.method!=="POST"||!op||op==="answer"&&!INTERACTIVE_ENABLED)throw new DomainError(404,"Not found.");
+    if(await incrementWithTtl(stateKey("companion","device-rate",tokenFingerprint(credential)),60)>180)throw new DomainError(429,"Device request limit reached.");
+    return writeJson(res,200,await companions.execute({op,input:await body(req)},actor));
+  }catch(error){if(!res.headersSent&&!res.destroyed)return writeJson(res,error instanceof DomainError?error.status:503,{error:error instanceof DomainError?error.message:"Companion state unavailable."});if(!res.writableEnded)res.end();}
+}

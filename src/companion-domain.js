@@ -1,0 +1,230 @@
+import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
+
+export const PROTOCOL_VERSION = 1;
+export const TYPES = ["notification", "confirmation", "choice", "text"];
+const MAX_EVENTS = 512, MAX_DEVICES = 32, MAX_INVITES = 16, MAX_GROUPS = 32, MAX_PROFILES = 32;
+const DAY = 86400000;
+export class DomainError extends Error {
+  constructor(status, message) { super(message); this.status = status; }
+}
+const fail = (status, message) => { throw new DomainError(status, message); };
+const hash = value => createHash("sha256").update(String(value)).digest("hex");
+const equal = (a,b) => typeof a === "string" && typeof b === "string" && a.length === b.length && timingSafeEqual(Buffer.from(a),Buffer.from(b));
+const id = () => randomUUID();
+const own = (o,k) => Object.hasOwn(o,k) ? o[k] : undefined;
+function str(v,max,label,min=1) {
+  if(typeof v !== "string" || v.length > max || v.trim().length < min) fail(400,"Invalid "+label+".");
+  return v.trim();
+}
+function integer(v,min,max,label) {
+  if (!Number.isSafeInteger(v) || v < min || v > max) fail(400,"Invalid "+label+".");
+  return v;
+}
+function subset(v,allowed,label) {
+  if(!Array.isArray(v)||v.length>allowed.length||v.some(x=>!allowed.includes(x))) fail(400,"Invalid "+label+".");
+  return [...new Set(v)];
+}
+function link(v) {
+  if(v===undefined) return undefined;
+  try { const u=new URL(str(v,2048,"link")); if(!["https:","http:"].includes(u.protocol)||u.username||u.password) throw Error(); return u.href; }
+  catch { fail(400,"Invalid link."); }
+}
+function metadata(v) {
+  const result={};
+  for(const k of ["source","project","task","correlation_id","context"]) if(v[k]!==undefined) result[k]=str(v[k],k==="context"?2000:128,k);
+  for(const k of ["resource_url","chat_url"]) if(v[k]!==undefined) result[k]=link(v[k]);
+  return result;
+}
+function hasSecret(s) { return /-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:bearer\s+[a-z0-9._~-]{20,}|gh[pousr]_[a-z0-9]{20,}|sk-[a-z0-9_-]{20,})/i.test(s); }
+const checkText = (v,max,label) => { const s=str(v,max,label); if(hasSecret(s)) fail(400,"Do not submit secrets."); return s; };
+export function initialState() {
+  const profiles=Object.fromEntries(["Home","Away","Work","Rest"].map(name=>[name.toLowerCase(),{id:name.toLowerCase(),name,device_ids:[],group_ids:[],types:[...TYPES]}]));
+  return {version:1,revision:0,config_revision:0,devices:{},invites:{},events:{},keys:{},groups:{},profiles,active_profile:"home"};
+}
+function expire(s,now) {
+  for(const [k,v] of Object.entries(s.invites)) if(v.expires_at<=now) delete s.invites[k];
+  for(const [k,v] of Object.entries(s.keys)) if(v.until<=now) delete s.keys[k];
+  for(const [k,e] of Object.entries(s.events)) {
+    if(e.expires_at<=now && e.state==="pending") { e.state="expired"; e.revision++; }
+    if(e.expires_at+2*DAY<=now) delete s.events[k];
+  }
+}
+function getDevice(s,deviceId) {
+  const d=own(s.devices,deviceId);
+  if(!d||d.revoked) fail(404,"Device unavailable.");
+  return d;
+}
+function getEvent(s,eventId) { const e=own(s.events,eventId); if(!e) fail(404,"Event unavailable."); return e; }
+function deviceView(d) { const {token_hash,...publicDevice}=d; return publicDevice; }
+function auth(s,token) {
+  if(typeof token!=="string"||!/^ndv_[a-f0-9]{64}$/.test(token)) fail(401,"Unauthorized device.");
+  const h=hash(token);
+  const d=Object.values(s.devices).find(x=>!x.revoked&&equal(x.token_hash,h));
+  if(!d) fail(401,"Unauthorized device.");
+  return d;
+}
+function config(s) {return {revision:s.config_revision,devices:Object.values(s.devices).filter(d=>!d.revoked).map(deviceView),groups:Object.values(s.groups),profiles:Object.values(s.profiles),active_profile:s.active_profile};}
+function bumpConfig(s,expected) {if(expected!==s.config_revision) fail(409,"Configuration revision changed."); s.config_revision++;}
+function targets(s,input,type,now) {
+  const profile=own(s.profiles,input.profile_id??s.active_profile);
+  if(!profile) fail(404,"Profile unavailable.");
+  if(!profile.types.includes(type)) return [];
+  let ids=input.device_ids??profile.device_ids;
+  let groups=input.group_ids??profile.group_ids;
+  if(!Array.isArray(ids)||ids.length>MAX_DEVICES||!Array.isArray(groups)||groups.length>MAX_GROUPS) fail(400,"Invalid recipients.");
+  for(const g of groups) { const group=own(s.groups,g); if(!group) fail(404,"Group unavailable."); ids=[...ids,...group.device_ids]; }
+  if(input.all===true) ids=Object.keys(s.devices);
+  const unique=[...new Set(ids)];
+  for(const i of unique) getDevice(s,i);
+  return unique.filter(i=>{const d=s.devices[i];return d.types.includes(type)&&!(d.paused_until===-1||d.paused_until>now);});
+}
+function eventInput(input) {
+  const type=input.type;
+  if(!TYPES.includes(type)) fail(400,"Invalid event type.");
+  const e={type,title:checkText(input.title,200,"title"),body:checkText(input.body,4000,"body"),...metadata(input)};
+  if(input.status!==undefined) { if(!["ok","warning","error","info"].includes(input.status)) fail(400,"Invalid status."); e.status=input.status; }
+  if(input.preset_id!==undefined) e.preset_id=str(input.preset_id,128,"preset");
+  if(type==="confirmation") e.action=checkText(input.action,2000,"exact action");
+  if(type==="confirmation"&&input.risk!==undefined) e.risk=checkText(input.risk,1000,"risk");
+  if(type==="choice") {
+    if(!Array.isArray(input.choices)||input.choices.length<2||input.choices.length>6) fail(400,"Invalid choices.");
+    e.choices=input.choices.map(c=>({id:str(c.id,64,"choice ID"),label:checkText(c.label,200,"choice label")}));
+    if(new Set(e.choices.map(c=>c.id)).size!==e.choices.length) fail(400,"Duplicate choice ID.");
+  }
+  e.ttl_seconds=integer(input.ttl_seconds??(type==="notification"?300:900),15,86400,"TTL");
+  return e;
+}
+function createEvent(s,input,now,owner) {
+  const payload=eventInput(input);
+  const key=str(input.request_key,128,"request key",8);
+  const scope=hash(owner+":"+key);
+  const fingerprint=hash(JSON.stringify([payload,input.device_ids??null,input.group_ids??null,input.profile_id??null,input.all===true]));
+  const previous=own(s.keys,scope);
+  if(previous) {
+    if(previous.fingerprint!==fingerprint) fail(409,"Request key already used with different content.");
+    return {event:getEvent(s,previous.event_id),reused:true};
+  }
+  if(Object.keys(s.events).length>=MAX_EVENTS||Object.keys(s.keys).length>=1024) fail(429,"Event quota exhausted.");
+  const recipients=targets(s,input,payload.type,now);
+  if(!recipients.length) fail(409,"No eligible companion devices.");
+  const e={...payload,id:id(),owner,revision:1,created_at:now,expires_at:now+payload.ttl_seconds*1000,state:"pending",recipients,receipts:Object.fromEntries(recipients.map(i=>[i,{state:"queued",at:now}]))};
+  s.events[e.id]=e; s.keys[scope]={event_id:e.id,fingerprint,until:now+3*DAY+60000};
+  return {event:e,reused:false};
+}
+function visibleEvent(e,d) {
+  const {owner,recipients,receipts,decision,...event}=e;
+  return {...event,receipt:receipts[d.id],...(decision?{decision:{kind:decision.kind,at:decision.at}}:{})};
+}
+function answer(s,d,input,now) {
+  const e=getEvent(s,input.event_id);
+  if(!e.recipients.includes(d.id)||!d.types.includes(e.type)) fail(403,"Device is not an eligible responder.");
+  if(e.type==="notification"||e.state!=="pending"||e.expires_at<=now) fail(409,"Request is no longer actionable.");
+  let kind=input.kind,value;
+  if(e.type==="confirmation") {
+    if(!["approve","reject","clarify"].includes(kind)) fail(400,"Invalid decision.");
+    if(kind==="clarify"&&input.value!==undefined) value=checkText(input.value,2000,"clarification");
+  } else if(e.type==="choice") {
+    if(kind!=="choice"||!e.choices.some(c=>c.id===input.value)) fail(400,"Invalid choice.");
+    value=input.value;
+  } else {
+    if(kind!=="text") fail(400,"Invalid response type.");
+    value=checkText(input.value,2000,"response");
+  }
+  e.decision={kind,...(value!==undefined?{value}:{}),device_id:d.id,at:now}; e.state="answered"; e.revision++;
+  return visibleEvent(e,d);
+}
+export function transition(previous,command,actor,now=Date.now()) {
+  const s=structuredClone(previous??initialState());
+  expire(s,now);
+  const input=command.input??{};
+  let result;
+  if(command.op==="pair") {
+    const code=str(input.code,8,"pairing code",8);
+    if(!/^\d{8}$/.test(code)||input.protocol_version!==PROTOCOL_VERSION) fail(400,"Invalid pairing request.");
+    const invitation=Object.values(s.invites).find(v=>equal(v.code_hash,hash(code)));
+    if(!invitation) fail(401,"Invalid or expired invitation.");
+    if(Object.values(s.devices).filter(d=>!d.revoked).length>=MAX_DEVICES) fail(429,"Device quota exhausted.");
+    if(!["android","windows"].includes(input.platform)) fail(400,"Unsupported platform.");
+    const token="ndv_"+randomBytes(32).toString("hex");
+    const d={id:id(),name:str(input.name,100,"device name"),platform:input.platform,types:subset(input.types??["notification"],TYPES,"subscriptions"),token_hash:hash(token),created_at:now,last_seen:now,paused_until:0,revoked:false,presets:[]};
+    if(Object.keys(s.devices).length>=MAX_DEVICES*2) fail(429,"Device history quota exhausted.");
+    delete s.invites[invitation.id];s.devices[d.id]=d;s.config_revision++;
+    result={protocol_version:PROTOCOL_VERSION,device:deviceView(d),token};
+  } else if(actor.kind==="device") {
+    const d=auth(s,actor.token);
+    if(command.op==="snapshot") {
+      d.last_seen=now;
+      result={protocol_version:PROTOCOL_VERSION,server_time:now,device:deviceView(d),events:Object.values(s.events).filter(e=>e.recipients.includes(d.id)).map(e=>visibleEvent(e,d))};
+    } else if(command.op==="subscriptions") {
+      d.types=subset(input.types,TYPES,"subscriptions");s.config_revision++; result=deviceView(d);
+    } else if(command.op==="presets") {
+      if(!Array.isArray(input.presets)||input.presets.length>128) fail(400,"Invalid preset catalog.");
+      d.presets=input.presets.map(p=>({id:str(p.id,128,"preset ID"),name:str(p.name,100,"preset name"),description:str(p.description??"",300,"preset description",0),tags:Array.isArray(p.tags)&&p.tags.length<=12?p.tags.map(t=>str(t,40,"tag")):[]}));
+      if(new Set(d.presets.map(p=>p.id)).size!==d.presets.length) fail(400,"Duplicate preset ID.");
+      result=deviceView(d);
+    } else if(command.op==="receipt") {
+      const e=getEvent(s,input.event_id);
+      if(!e.recipients.includes(d.id)) fail(403,"Event is not assigned to device.");
+      const states=["queued","received","displayed","playback_completed","playback_failed"];
+      const prior=e.receipts[d.id], next=states.indexOf(input.state);
+      if(next<1) fail(400,"Invalid receipt.");
+      if(e.expires_at<=now||e.state!=="pending") fail(409,"Event no longer active.");
+      if(states.indexOf(prior.state)<3&&next>states.indexOf(prior.state)) e.receipts[d.id]={state:input.state,at:now};
+      result=e.receipts[d.id];
+    } else if(command.op==="answer") result=answer(s,d,input,now);
+    else if(command.op==="unpair") {d.revoked=true;delete d.token_hash;s.config_revision++;result={revoked:true};}
+    else fail(403,"Device operation not allowed.");
+  } else if(actor.kind==="admin") {
+    if(command.op==="invite") {
+      if(Object.keys(s.invites).length>=MAX_INVITES) fail(429,"Invitation quota exhausted.");
+      let code; do {code=String(randomInt(100000000)).padStart(8,"0");} while(Object.values(s.invites).some(x=>x.code_hash===hash(code)));
+      const invitation={id:id(),code_hash:hash(code),expires_at:now+300000};s.invites[invitation.id]=invitation;
+      result={code,expires_at:invitation.expires_at,protocol_version:PROTOCOL_VERSION};
+    } else if(command.op==="config") result=config(s);
+    else if(command.op==="revoke") {
+      bumpConfig(s,input.revision);const d=getDevice(s,input.device_id);d.revoked=true;delete d.token_hash;
+      for(const x of [...Object.values(s.groups),...Object.values(s.profiles)]) x.device_ids=x.device_ids.filter(i=>i!==d.id);
+      result=config(s);
+    } else if(command.op==="pause") {
+      bumpConfig(s,input.revision);
+      const until=input.seconds===null?-1:input.seconds===0?0:now+integer(input.seconds,1,7*86400,"pause duration")*1000;
+      const ids=input.group_id?own(s.groups,input.group_id)?.device_ids:[input.device_id];
+      if(!ids) fail(404,"Group unavailable.");for(const i of ids) getDevice(s,i).paused_until=until;
+      result=config(s);
+    } else if(command.op==="group"||command.op==="profile") {
+      bumpConfig(s,input.revision);const profile=command.op==="profile";const collection=profile?s.profiles:s.groups;
+      const key=input.id??id(); if(!/^[a-zA-Z0-9_-]{1,64}$/.test(key)||["__proto__","constructor","prototype"].includes(key)) fail(400,"Invalid configuration ID.");
+      if(input.delete===true) {
+        if(profile&&key===s.active_profile) fail(409,"Cannot delete active profile.");
+        delete collection[key];if(!profile) for(const p of Object.values(s.profiles)) p.group_ids=p.group_ids.filter(i=>i!==key);
+      } else {
+        if(!own(collection,key)&&Object.keys(collection).length>=(profile?MAX_PROFILES:MAX_GROUPS)) fail(429,"Configuration quota exhausted.");
+        if(!Array.isArray(input.device_ids)||input.device_ids.length>MAX_DEVICES) fail(400,"Invalid devices.");
+        const device_ids=[...new Set(input.device_ids)];device_ids.forEach(i=>getDevice(s,i));
+        const v={id:key,name:str(input.name,100,"name"),device_ids};
+        if(profile){v.types=subset(input.types??TYPES,TYPES,"event types");v.group_ids=subset(input.group_ids??[],Object.keys(s.groups),"groups");}
+        collection[key]=v;
+      } result=config(s);
+    } else if(command.op==="activate") {
+      bumpConfig(s,input.revision);if(!own(s.profiles,input.profile_id)) fail(404,"Profile unavailable.");s.active_profile=input.profile_id;result=config(s);
+    } else if(command.op==="preview") result={device_ids:targets(s,input,input.type??"notification",now)};
+    else if(command.op==="create") result=createEvent(s,input,now,actor.id);
+    else if(command.op==="get"||command.op==="cancel"||command.op==="update") {
+      const e=getEvent(s,input.event_id);if(e.owner!==actor.id) fail(404,"Event unavailable.");
+      if(command.op==="cancel") {if(e.state!=="pending") fail(409,"Already terminal.");e.state="cancelled";e.revision++;}
+      if(command.op==="update") {
+        if(e.type!=="notification"||e.state!=="pending"||input.revision!==e.revision) fail(409,"Event cannot be updated at this revision.");
+        if(input.body!==undefined)e.body=checkText(input.body,4000,"body");
+        if(input.progress!==undefined)e.progress=integer(input.progress,0,100,"progress");
+        e.revision++;
+      }result=e;
+    } else if(command.op==="pending") {
+      const limit=integer(input.limit??50,1,100,"limit"),cursor=input.cursor??"";
+      const all=Object.values(s.events).filter(e=>e.owner===actor.id&&e.state==="pending"&&e.type!=="notification"&&e.id>cursor&&(input.source===undefined||e.source===input.source)).sort((a,b)=>a.id.localeCompare(b.id));
+      result={items:all.slice(0,limit).map(e=>({id:e.id,type:e.type,state:e.state,expires_at:e.expires_at,source:e.source,project:e.project})),next_cursor:all.length>limit?all[limit-1].id:null};
+    } else fail(400,"Unknown operation.");
+  } else fail(403,"Unauthorized operation.");
+  s.revision++;
+  if(Buffer.byteLength(JSON.stringify(s))>8*1024*1024) fail(429,"State quota exhausted.");
+  return {state:s,result};
+}

@@ -1,0 +1,7 @@
+# Companion protocol v1
+
+Native clients pair over HTTPS POST /companion/v1/pair with code, name, platform, protocol_version=1 and types. The returned bearer token is scoped to the paired device; retain it only in OS secure storage. Admin creates the invitation via authenticated MCP. Native clients open GET /companion/v1/events with Authorization: Bearer <device token>. SSE snapshots are full bounded reconciliation views; heartbeat comments require no reply. Reconnect with exponential backoff; persist event IDs/revisions locally and do not replay sound on updates. Timestamp fields are Unix milliseconds.
+
+POST receipt (event_id, state), answer (event_id, kind, optional value), subscriptions (types), presets (presets), unpair (empty object) under /companion/v1/. Each requires the device token. A receipt is not a decision. A terminal decision is atomic and never reopened. Snapshot decision values are intentionally omitted for other devices. Local notification controls always take precedence. No companion file transport, arbitrary audio URL, or remote OS control.
+
+Current implementation uses a versioned bounded CAS snapshot in the existing Redis state store; ordinary device credentials do not allow central admin operations. Protocol schema describes the snapshot envelope. All clients must ignore unknown additive fields. No Telegram interactive adapter yet; ordinary Telegram tools remain independent.

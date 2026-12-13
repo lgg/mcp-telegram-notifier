@@ -15,6 +15,8 @@ import {
   MAX_MESSAGE_LENGTH,
   MAX_PHOTO_BYTES,
   MCP_AUTH_MODE,
+  COMPANION_ENABLED,
+  INTERACTIVE_ENABLED,
   MCP_MAX_BODY_BYTES,
   MCP_MAX_CONCURRENT,
   MCP_MAX_PER_PRINCIPAL,
@@ -42,6 +44,8 @@ import { authorizedPrincipal, unauthorizedHeaders } from "./oauth.js";
 import { Admission, BodyLimitError } from "./admission.js";
 import { uploads } from "./uploads.js";
 import { UploadError } from "./upload-store.js";
+import { companions } from "./companion-service.js";
+import { DomainError } from "./companion-domain.js";
 const mcpAdmission = new Admission(MCP_MAX_CONCURRENT, MCP_MAX_PER_PRINCIPAL);
 const telegramAdmission = new Admission(TELEGRAM_MAX_PENDING);
 import { stateStoreStatus } from "./state-store.js";
@@ -240,6 +244,38 @@ function createMcpServer(principal, req) {
       const chatId = sanitizeAndAuthorizeChatId(args.chat_id);
       return uploads.send(principal, args.upload_id, upload => sendUploadedTelegramDocument({ chatId, upload, caption: args.caption, parseMode: args.parse_mode, disableNotification: args.disable_notification }));
     }));
+  }
+  if(COMPANION_ENABLED){
+    const actor={kind:"admin",id:principal};
+    const uid=z.string().min(1).max(128), rev=z.number().int().nonnegative();
+    const types=z.array(z.enum(["notification","confirmation","choice","text"])).max(4);
+    const route={device_ids:z.array(uid).max(32).optional(),group_ids:z.array(uid).max(32).optional(),profile_id:uid.optional(),all:z.boolean().optional()};
+    const common={...route,request_key:z.string().min(8).max(128),title:z.string().max(200),body:z.string().max(4000),ttl_seconds:z.number().int().min(15).max(86400).optional(),source:uid.optional(),project:uid.optional(),task:uid.optional(),correlation_id:uid.optional(),context:z.string().max(2000).optional(),resource_url:z.string().max(2048).optional(),chat_url:z.string().max(2048).optional(),preset_id:uid.optional()};
+    const register=(name,description,schema,op,map=x=>x,readOnly=false)=>{
+      server.registerTool(name,{title:name.replaceAll("_"," "),description,inputSchema:schema,annotations:{readOnlyHint:readOnly,destructiveHint:!readOnly},...toolMeta("Processing companion request…","Companion operation completed")},async args=>{
+        try { const result=await companions.execute({op,input:map(args)},actor);return toolResponse("Companion operation completed.",result); }
+        catch(error){const message=error instanceof DomainError?error.message:"Companion state unavailable.";return toolResponse(message,{ok:false,error:message},true);}
+      });
+    };
+    register("create_pairing_invitation","Create a single-use 8-digit native device invitation, valid for five minutes. Share only with the intended device owner.",{},"invite");
+    register("list_companion_configuration","Read devices, presets, groups, profiles and revision; no credentials.",{},"config",x=>x,true);
+    register("revoke_companion_device","Revoke a paired device and its credential.",{device_id:uid,revision:rev},"revoke");
+    register("pause_companion_reception","Pause device or group reception only. Null seconds means indefinite, zero restores.",{device_id:uid.optional(),group_id:uid.optional(),seconds:z.number().int().min(0).max(604800).nullable(),revision:rev},"pause");
+    register("set_companion_group","Create/update/delete a routing group using configuration revision.",{id:uid.optional(),name:z.string().max(100).optional(),device_ids:z.array(uid).max(32).optional(),delete:z.boolean().optional(),revision:rev},"group");
+    register("set_routing_profile","Create/update/delete a presence profile.",{id:uid.optional(),name:z.string().max(100).optional(),device_ids:z.array(uid).max(32).optional(),group_ids:z.array(uid).max(32).optional(),types:types.optional(),delete:z.boolean().optional(),revision:rev},"profile");
+    register("activate_presence_profile","Select a presence profile.",{profile_id:uid,revision:rev},"activate");
+    register("preview_companion_route","Preview eligible companion recipients without sending.",{...route,type:z.enum(["notification","confirmation","choice","text"])},"preview",x=>x,true);
+    register("send_companion_notification","Queue an informational event for eligible paired companions. Queued is not displayed. Telegram is independent.",{...common,status:z.enum(["ok","warning","error","info"]).optional()},"create",x=>({...x,type:"notification"}));
+    register("update_companion_notification","Update an existing pending notification without replaying sound.",{event_id:uid,revision:rev,body:z.string().max(4000).optional(),progress:z.number().int().min(0).max(100).optional()},"update");
+    register("get_companion_event","Read event and delivery receipts by exact ID.",{event_id:uid},"get",x=>x,true);
+    if(INTERACTIVE_ENABLED){
+      register("create_confirmation_request","Queue explicit approval/rejection/clarification for a precisely described action. Companion channel only in this implementation.",{...common,action:z.string().max(2000),risk:z.string().max(1000).optional()},"create",x=>({...x,type:"confirmation"}));
+      register("create_choice_request","Queue a 2–6 choice request for paired companions.",{...common,choices:z.array(z.object({id:uid,label:z.string().max(200)})).min(2).max(6)},"create",x=>({...x,type:"choice"}));
+      register("create_text_request","Queue a nonsecret text request for paired companions.",common,"create",x=>({...x,type:"text"}));
+      register("get_request_status","Read exact decision and expiry; an expired decision is not authorization.",{event_id:uid},"get",x=>x,true);
+      register("cancel_request","Cancel an unresolved request.",{event_id:uid},"cancel");
+      register("list_pending_requests","List bounded pending request metadata, without question or answer content.",{limit:z.number().int().min(1).max(100).optional(),cursor:uid.optional(),source:uid.optional()},"pending",x=>x,true);
+    }
   }
   return server;
 }

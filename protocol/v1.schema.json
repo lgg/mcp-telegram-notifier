@@ -1,0 +1,202 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mcp-notifier.example/protocol/v1",
+  "title": "MCP Notifier companion v1",
+  "type": "object",
+  "required": [
+    "protocol_version",
+    "server_time",
+    "device",
+    "events"
+  ],
+  "properties": {
+    "protocol_version": {
+      "const": 1
+    },
+    "server_time": {
+      "type": "integer"
+    },
+    "device": {
+      "$ref": "#/$defs/device"
+    },
+    "events": {
+      "type": "array",
+      "maxItems": 512,
+      "items": {
+        "$ref": "#/$defs/event"
+      }
+    }
+  },
+  "$defs": {
+    "device": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "platform",
+        "types",
+        "paused_until"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "platform": {
+          "enum": [
+            "android",
+            "windows"
+          ]
+        },
+        "types": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "notification",
+              "confirmation",
+              "choice",
+              "text"
+            ]
+          }
+        },
+        "paused_until": {
+          "type": "integer",
+          "minimum": -1
+        }
+      }
+    },
+    "event": {
+      "type": "object",
+      "required": [
+        "id",
+        "type",
+        "title",
+        "body",
+        "revision",
+        "expires_at",
+        "state",
+        "receipt"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "type": {
+          "enum": [
+            "notification",
+            "confirmation",
+            "choice",
+            "text"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "expires_at": {
+          "type": "integer"
+        },
+        "state": {
+          "enum": [
+            "pending",
+            "answered",
+            "cancelled",
+            "expired"
+          ]
+        },
+        "receipt": {
+          "$ref": "#/$defs/receipt"
+        },
+        "choices": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 6,
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "label"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "decision": {
+          "type": "object",
+          "required": [
+            "kind",
+            "at"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "approve",
+                "reject",
+                "clarify",
+                "choice",
+                "text"
+              ]
+            },
+            "at": {
+              "type": "integer"
+            }
+          }
+        },
+        "resource_url": {
+          "type": "string",
+          "format": "uri"
+        },
+        "chat_url": {
+          "type": "string",
+          "format": "uri"
+        },
+        "progress": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        }
+      }
+    },
+    "receipt": {
+      "type": "object",
+      "required": [
+        "state",
+        "at"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "queued",
+            "received",
+            "displayed",
+            "playback_completed",
+            "playback_failed"
+          ]
+        },
+        "at": {
+          "type": "integer"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,60 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { transition, initialState } from "../src/companion-domain.js";
+import { CompanionRepository } from "../src/companion-repository.js";
+const admin={kind:"admin",id:"fixture-admin"};
+let now=100000;
+function fixture(){
+  let state=initialState();
+  const run=(op,input={},actor=admin)=>{const x=transition(state,{op,input},actor,now);state=x.state;return x.result;};
+  const pair=(platform="android")=>{const inv=run("invite");const p=run("pair",{code:inv.code,protocol_version:1,platform,name:platform,types:["notification","confirmation","choice","text"]},{kind:"anonymous"});return p;};
+  return {run,pair,state:()=>state};
+}
+test("invitation is single use and credentials are scoped",()=>{
+  const {run,pair,state}=fixture();const p=pair();assert.equal(state().devices[p.device.id].token_hash.length,64);assert.ok(!JSON.stringify(state()).includes(p.token));
+  const inv=run("invite");run("pair",{code:inv.code,protocol_version:1,platform:"windows",name:"win"},{kind:"anonymous"});
+  assert.throws(()=>run("pair",{code:inv.code,protocol_version:1,platform:"windows",name:"win"},{kind:"anonymous"}),/Invalid or expired/);
+  assert.throws(()=>run("config",{}, {kind:"device",token:p.token}),/not allowed/);
+});
+test("first decision wins; scoped recipients, dedupe and terminal reconciliation",()=>{
+  const {run,pair}=fixture();const a=pair(),b=pair("windows"),c=pair();
+  const input={type:"confirmation",title:"Fixture",body:"Proceed?",action:"Run fixture",request_key:"fixture-01",device_ids:[a.device.id,b.device.id]};
+  const e=run("create",input).event;
+  assert.equal(run("create",input).event.id,e.id);
+  assert.throws(()=>run("create",{...input,body:"different"}),/different content/);
+  assert.throws(()=>run("answer",{event_id:e.id,kind:"approve"},{kind:"device",token:c.token}),/not an eligible/);
+  run("answer",{event_id:e.id,kind:"approve"},{kind:"device",token:a.token});
+  assert.throws(()=>run("answer",{event_id:e.id,kind:"reject"},{kind:"device",token:b.token}),/no longer/);
+  assert.equal(run("snapshot",{}, {kind:"device",token:b.token}).events[0].state,"answered");
+  assert.equal(run("get",{event_id:e.id}).decision.kind,"approve");
+});
+test("pause, subscription, revision, receipt and update",()=>{
+  const {run,pair}=fixture();const a=pair(),b=pair("windows");
+  let c=run("config");run("pause",{device_id:a.device.id,seconds:60,revision:c.revision});
+  assert.throws(()=>run("pause",{device_id:a.device.id,seconds:0,revision:c.revision}),/revision/);
+  const e=run("create",{type:"notification",title:"Fixture",body:"Working",request_key:"fixture-02",all:true}).event;
+  assert.deepEqual(e.recipients,[b.device.id]);
+  run("receipt",{event_id:e.id,state:"displayed"},{kind:"device",token:b.token});
+  const update=run("update",{event_id:e.id,revision:e.revision,progress:50});
+  assert.equal(update.progress,50);assert.equal(update.receipts[b.device.id].state,"displayed");
+  assert.throws(()=>run("update",{event_id:e.id,revision:e.revision,progress:90}),/revision/);
+});
+test("expiry and revocation deny stale actions",()=>{
+  const {run,pair}=fixture();const a=pair();
+  const e=run("create",{type:"text",title:"Fixture",body:"Answer",request_key:"fixture-03",all:true,ttl_seconds:15}).event;
+  now+=15001;
+  assert.throws(()=>run("answer",{event_id:e.id,kind:"text",value:"answer"},{kind:"device",token:a.token}),/no longer/);
+  assert.equal(run("get",{event_id:e.id}).state,"expired");
+  run("revoke",{device_id:a.device.id,revision:run("config").revision});
+  assert.throws(()=>run("snapshot",{}, {kind:"device",token:a.token}),/Unauthorized/);
+});
+test("CAS retries competing writers and returns only committed decisions",async()=>{
+  let state=null;const storage={read:async()=>structuredClone(state),compareAndSet:async(expected,next)=>{if((state?.revision??null)!==expected)return false;state=structuredClone(next);return true;}};
+  const repo=new CompanionRepository(storage,()=>now);
+  const inv=await repo.execute({op:"invite"},admin);
+  const pair=await repo.execute({op:"pair",input:{code:inv.code,name:"fixture",platform:"android",protocol_version:1,types:["confirmation"]}},{kind:"anonymous"});
+  const e=(await repo.execute({op:"create",input:{type:"confirmation",title:"Fixture",body:"Proceed?",action:"Fixture",request_key:"fixture-04",all:true}},admin)).event;
+  const results=await Promise.allSettled(["approve","reject"].map(kind=>repo.execute({op:"answer",input:{event_id:e.id,kind}},{kind:"device",token:pair.token})));
+  assert.equal(results.filter(x=>x.status==="fulfilled").length,1);
+  assert.equal(results.filter(x=>x.status==="rejected").length,1);
+});

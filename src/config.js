@@ -51,6 +51,8 @@ export const UPLOAD_TTL_SECONDS = clamp(numberEnv("UPLOAD_TTL_SECONDS", 1800), 6
 export const UPLOAD_SEND_TIMEOUT_MS = clamp(numberEnv("UPLOAD_SEND_TIMEOUT_MS", 600000), 10000, 1200000);
 export const MAX_BATCH_ITEMS = clamp(numberEnv("MAX_BATCH_ITEMS", 10), 1, 10);
 export const MCP_MAX_BODY_BYTES = clamp(numberEnv("MCP_MAX_BODY_BYTES", 32 * MIB), 64 * KIB, 128 * MIB);
+export const COMPANION_ENABLED = boolEnv("COMPANION_ENABLED", false);
+export const INTERACTIVE_ENABLED = boolEnv("INTERACTIVE_ENABLED", false);
 export const MCP_MAX_CONCURRENT = clamp(numberEnv("MCP_MAX_CONCURRENT", 4), 1, 16);
 export const MCP_MAX_PER_PRINCIPAL = clamp(numberEnv("MCP_MAX_PER_PRINCIPAL", 2), 1, MCP_MAX_CONCURRENT);
 export const TELEGRAM_MAX_PENDING = clamp(numberEnv("TELEGRAM_MAX_PENDING", 4), 1, 16);
@@ -147,6 +149,7 @@ export function validateStartupAuth() {
     throw new Error("noauth requires LOCAL_DEBUG_NOAUTH=true and a loopback HOST.");
   }
   if (!authReady()) throw new Error("Authentication is not configured.");
+  if ((COMPANION_ENABLED || INTERACTIVE_ENABLED) && MCP_AUTH_MODE === "noauth") throw new Error("Companion and interactive features require authentication.");
   if (DOCUMENT_UPLOAD_ENABLED && MCP_AUTH_MODE === "noauth") throw new Error("Document uploads require authentication.");
 }
 
