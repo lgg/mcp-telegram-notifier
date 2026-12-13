@@ -21,3 +21,5 @@ Interactive reminders use one persisted seen marker per request, respect the ori
 Local acknowledgement and per-event snooze markers are now stored in a bounded DPAPI-protected file, cleared when pairing changes, and retained only to their original deadline. Offline acknowledgement retries on authenticated reconnection; no replay of stale interactive buttons. A disconnected stream closes the overlay and disables answer actions until a fresh snapshot is observed. These paths require native build and host-side tests.
 
 Native SSE reader and buffered HTTP responses have bounded input allocation. Server-controlled snapshots are never accepted as authorization after stream disconnection.
+
+Admin-granted clients have rename/revoke, timed or indefinite device/group reception pause and central backup merge/replace preview. These dialogs make revision-checked explicit changes only and do not control device power or expand the administrator grant.

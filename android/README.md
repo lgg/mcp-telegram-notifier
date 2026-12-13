@@ -25,3 +25,5 @@ The English JSON catalog is now loaded at runtime with detected locale and Engli
 Explicit interactive reminders use one durable local marker per request and respect active expiry, subscription, local opt-in, quiet hours and original server pause. Ordinary progress updates still never deliberately replay sound.
 
 Native response readers cap the body/line before full allocation. Local informational acknowledgement retains its marker until the original server deadline and reconciles missing received/acknowledged receipts on snapshots and periodic reconnect retry; a fresh snapshot is required before interactive UI reports Connected.
+
+Admin-granted clients can rename/revoke paired devices, choose a bounded timed or indefinite reception pause for a device/group, and preview either central backup merge or replace including subscription counts and unresolved names. Changes require explicit confirmation and current configuration revision.

@@ -242,7 +242,7 @@ public partial class MainWindow:Window {
                 var id=g.GetProperty("id").GetString();var name=g.GetProperty("name").GetString();var row=new WrapPanel();row.Children.Add(new TextBlock{Text=name,Width=150,VerticalAlignment=VerticalAlignment.Center});
                 var edit=new Button{Content=Strings.Get("ui.edit")};edit.Click+=async(_,_)=>await EditRouting("group",cfg,g);row.Children.Add(edit);
                 var del=new Button{Content=Strings.Get("ui.delete")};del.Click+=async(_,_)=>await ManageChange("group",new{id,delete=true,revision=configRevision},"Delete "+name+"?");row.Children.Add(del);
-                var pause=new Button{Content=Strings.Get("ui.pause.30.min")};pause.Click+=async(_,_)=>await ManageChange("pause",new{group_id=id,seconds=1800,revision=configRevision},"Pause "+name+"?");row.Children.Add(pause);
+                var pause=new Button{Content=Strings.Get("admin.pause")};pause.Click+=async(_,_)=>await PauseTarget("group_id",id!,name!);row.Children.Add(pause);
                 var resume=new Button{Content=Strings.Get("ui.restore")};resume.Click+=async(_,_)=>await ManageChange("pause",new{group_id=id,seconds=0,revision=configRevision},"Restore "+name+"?");row.Children.Add(resume);Management.Children.Add(row);
             }
             var addGroup=new Button{Content=Strings.Get("ui.new.group")};addGroup.Click+=async(_,_)=>await EditRouting("group",cfg,null);Management.Children.Add(addGroup);
@@ -250,11 +250,25 @@ public partial class MainWindow:Window {
             foreach(var d in cfg.GetProperty("devices").EnumerateArray()){
                 var id=d.GetProperty("id").GetString();var name=d.GetProperty("name").GetString();var until=d.GetProperty("paused_until").GetInt64();
                 var row=new WrapPanel();row.Children.Add(new TextBlock{Text=name+(until==-1||until>now?" · paused":""),Width=160,VerticalAlignment=VerticalAlignment.Center});
-                var pause=new Button{Content=Strings.Get("ui.pause.30.min")};pause.Click+=async(_,_)=>await ManageChange("pause",new{device_id=id,seconds=1800,revision=configRevision},"Pause reception on "+name+"?");row.Children.Add(pause);
+                var pause=new Button{Content=Strings.Get("admin.pause")};pause.Click+=async(_,_)=>await PauseTarget("device_id",id!,name!);row.Children.Add(pause);
+                var rename=new Button{Content=Strings.Get("admin.rename")};rename.Click+=async(_,_)=>await RenameTarget(id!,name!);row.Children.Add(rename);
+                var revoke=new Button{Content=Strings.Get("admin.revoke")};revoke.Click+=async(_,_)=>await ManageChange("revoke",new{device_id=id,revision=configRevision},Strings.Format("admin.revoke.confirm",new Dictionary<string,string>{{"name",name!}}));row.Children.Add(revoke);
                 var resume=new Button{Content=Strings.Get("ui.restore")};resume.Click+=async(_,_)=>await ManageChange("pause",new{device_id=id,seconds=0,revision=configRevision},"Restore reception on "+name+"?");row.Children.Add(resume);
                 Management.Children.Add(row);
             }
         }catch{Status.Text=Strings.Get("ui.could.not.load.central.configuration");}
+    }
+    async Task PauseTarget(string field,string id,string name){
+        var dialog=new AdminValueDialog(this,Strings.Get("admin.pause"),Strings.Get("admin.minutes"),"30",5,true,x=>int.TryParse(x,out var n)&&n>=1&&n<=10080,Strings.Get("admin.duration.invalid"));
+        if(dialog.ShowDialog()!=true)return;
+        int? seconds=dialog.Indefinite?null:int.Parse(dialog.Value)*60;
+        var args=new Dictionary<string,object?>{{field,id},{"seconds",seconds},{"revision",configRevision}};
+        await ManageChange("pause",args,Strings.Format(dialog.Indefinite?"admin.pause.indefinite.confirm":"admin.pause.confirm",new Dictionary<string,string>{{"name",name}}));
+    }
+    async Task RenameTarget(string id,string name){
+        var dialog=new AdminValueDialog(this,Strings.Get("admin.rename"),Strings.Get("name"),name,100,false,x=>!string.IsNullOrWhiteSpace(x)&&x.Trim().Length<=100,Strings.Get("admin.name.invalid"));
+        if(dialog.ShowDialog()!=true)return;
+        await ManageChange("rename",new{device_id=id,name=dialog.Value,revision=configRevision},Strings.Format("admin.rename.confirm",new Dictionary<string,string>{{"name",name},{"new",dialog.Value}}));
     }
     async Task EditRouting(string kind,JsonElement cfg,JsonElement? item){if(device?.Admin!=true)return;var editor=new RoutingEditor(this,kind,cfg,item);if(editor.ShowDialog()==true&&editor.Result!=null)await ManageChange(kind,editor.Result,"Save "+kind+"?");}
     async Task ManageChange(string op,object args,string prompt){
@@ -270,9 +284,13 @@ public partial class MainWindow:Window {
         if(device?.Admin!=true)return;
         try{var dialog=new OpenFileDialog{Filter="JSON|*.json"};if(dialog.ShowDialog()!=true)return;if(new FileInfo(dialog.FileName).Length>65536)throw new IOException();
             using var document=JsonDocument.Parse(File.ReadAllText(dialog.FileName));var backup=document.RootElement.Clone();
-            var preview=await connection.Manage("import",new{backup,mode="merge",preview=true,revision=configRevision},true,Token);
+            var choice=MessageBox.Show(Strings.Get("admin.choose.mode"),Strings.Get("admin.preview.backup"),MessageBoxButton.YesNoCancel,MessageBoxImage.Question);
+            if(choice==MessageBoxResult.Cancel)return;
+            var mode=choice==MessageBoxResult.Yes?"merge":"replace";var rev=configRevision;
+            var preview=await connection.Manage("import",new{backup,mode,preview=true,revision=rev},true,Token);
             var missing=string.Join(", ",preview.GetProperty("unresolved").EnumerateArray().Select(x=>x.GetString()));
-            await ManageChange("import",new{backup,mode="merge",preview=false,revision=configRevision},"Merge backup? Unresolved devices: "+(missing.Length==0?"none":missing));
+            var prompt=Strings.Format("admin.import.preview",new Dictionary<string,string>{{"mode",mode},{"groups",preview.GetProperty("group_count").ToString()},{"profiles",preview.GetProperty("profile_count").ToString()},{"subscriptions",preview.GetProperty("subscription_count").ToString()},{"unresolved",missing.Length==0?Strings.Get("admin.none"):missing}});
+            await ManageChange("import",new{backup,mode,preview=false,revision=rev},prompt);
         }catch{Status.Text=Strings.Get("ui.backup.validation.failed");}
     }
     protected override void OnClosing(CancelEventArgs e){if(!quitting){e.Cancel=true;Hide();}base.OnClosing(e);}

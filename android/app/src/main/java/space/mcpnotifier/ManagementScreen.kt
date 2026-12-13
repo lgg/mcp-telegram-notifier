@@ -21,6 +21,8 @@ import org.json.JSONObject
     var error by remember{mutableStateOf("")}
     var confirm by remember{mutableStateOf<Triple<String,String,JSONObject>?>(null)}
     var backup by remember{mutableStateOf<JSONObject?>(null)}
+    var pauseTarget by remember{mutableStateOf<Triple<String,String,String>?>(null)}
+    var renameTarget by remember{mutableStateOf<Pair<String,String>?>(null)}
     var editor by remember{mutableStateOf<Pair<String,JSONObject>?>(null)}
     var exportData by remember{mutableStateOf<JSONObject?>(null)}
     suspend fun refresh(){try{config=api.manage("config");error=""}catch(_:Exception){error=L10n.t("ui.could.not.read.configuration.check.your.admin.grant.and.connection")}}
@@ -30,11 +32,15 @@ import org.json.JSONObject
     val importPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
         if(uri!=null)scope.launch{try{
             val data=withContext(Dispatchers.IO){context.contentResolver.openInputStream(uri)?.use{stream->val out=java.io.ByteArrayOutputStream();val buf=ByteArray(4096);while(true){val n=stream.read(buf);if(n<0)break;require(out.size()+n<=65536);out.write(buf,0,n)};JSONObject(out.toString("UTF-8"))}?:error("No input")}
-            val rev=config?.getLong("revision")?:return@launch
-            val preview=api.manage("import",JSONObject().put("backup",data).put("mode","merge").put("preview",true).put("revision",rev),true)
-            val unresolved=preview.getJSONArray("unresolved")
-            confirm=Triple("Merge backup? Unresolved devices: "+(if(unresolved.length()==0)"none" else unresolved.toString()),"import",JSONObject().put("backup",data).put("mode","merge").put("preview",false).put("revision",rev))
+            backup=data
         }catch(_:Exception){error=L10n.t("ui.backup.validation.failed")}}
+    }
+    suspend fun previewImport(data:JSONObject,mode:String){
+        try{val rev=config?.getLong("revision")?:return
+            val args=JSONObject().put("backup",data).put("mode",mode).put("preview",true).put("revision",rev)
+            val preview=api.manage("import",args,true);val unresolved=preview.getJSONArray("unresolved")
+            confirm=Triple(L10n.t("admin.import.preview","mode" to mode,"groups" to preview.getInt("group_count").toString(),"profiles" to preview.getInt("profile_count").toString(),"subscriptions" to preview.optInt("subscription_count").toString(),"unresolved" to if(unresolved.length()==0)L10n.t("admin.none") else unresolved.toString()),"import",args.put("preview",false))
+        }catch(_:Exception){error=L10n.t("ui.backup.validation.failed")}
     }
     LaunchedEffect(Unit){refresh()}
     fun ask(label:String,op:String,args:JSONObject){args.put("revision",config?.getLong("revision")?:-1);confirm=Triple(label,op,args)}
@@ -50,7 +56,7 @@ import org.json.JSONObject
             for(i in 0 until profiles.length()){
                 val item=profiles.getJSONObject(i);val id=item.getString("id");val name=item.getString("name")
                 Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
-                    Text(name+if(id==active)" · active" else "")
+                    Text(name+if(id==active)" · "+L10n.t("admin.active") else "")
                     Row{TextButton(enabled=id!=active,onClick={ask("Activate "+name+"?","activate",JSONObject().put("profile_id",id))}){Text(L10n.t("ui.activate"))};TextButton(onClick={editor="profile" to JSONObject(item.toString())}){Text(L10n.t("ui.edit"))};TextButton(enabled=id!=active,onClick={ask("Delete "+name+"?","profile",JSONObject().put("id",id).put("delete",true))}){Text(L10n.t("ui.delete"))}}
                 }}
             }
@@ -62,7 +68,7 @@ import org.json.JSONObject
                 Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
                     Text(name)
                     Row{TextButton(onClick={editor="group" to JSONObject(g.toString())}){Text(L10n.t("ui.edit"))};TextButton(onClick={ask("Delete "+name+"?","group",JSONObject().put("id",id).put("delete",true))}){Text(L10n.t("ui.delete"))}}
-                    Row{TextButton(onClick={ask("Pause "+name+"?","pause",JSONObject().put("group_id",id).put("seconds",1800))}){Text(L10n.t("ui.pause.30.min"))};TextButton(onClick={ask("Restore "+name+"?","pause",JSONObject().put("group_id",id).put("seconds",0))}){Text(L10n.t("ui.restore"))}}
+                    Row{TextButton(onClick={pauseTarget=Triple("group_id",id,name)}){Text(L10n.t("admin.pause"))};TextButton(onClick={ask(L10n.t("admin.restore.confirm","name" to name),"pause",JSONObject().put("group_id",id).put("seconds",0))}){Text(L10n.t("ui.restore"))}}
                 }}
             }
             OutlinedButton(onClick={editor="group" to JSONObject().put("name","").put("device_ids",JSONArray())}){Text(L10n.t("ui.new.group"))}
@@ -72,7 +78,8 @@ import org.json.JSONObject
                 val d=devices.getJSONObject(i);val id=d.getString("id");val name=d.getString("name");val until=d.getLong("paused_until")
                 Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
                     Text(name+" · "+d.getString("platform")+if(until==-1L||until>System.currentTimeMillis())" · paused" else "")
-                    Row{TextButton(onClick={ask("Pause "+name+"?","pause",JSONObject().put("device_id",id).put("seconds",1800))}){Text(L10n.t("ui.pause.30.min"))};TextButton(onClick={ask("Restore "+name+"?","pause",JSONObject().put("device_id",id).put("seconds",0))}){Text(L10n.t("ui.restore"))}}
+                    Row{TextButton(onClick={pauseTarget=Triple("device_id",id,name)}){Text(L10n.t("admin.pause"))};TextButton(onClick={ask(L10n.t("admin.restore.confirm","name" to name),"pause",JSONObject().put("device_id",id).put("seconds",0))}){Text(L10n.t("ui.restore"))}}
+                    Row{TextButton(onClick={renameTarget=id to name}){Text(L10n.t("admin.rename"))};TextButton(onClick={ask(L10n.t("admin.revoke.confirm","name" to name),"revoke",JSONObject().put("device_id",id))}){Text(L10n.t("admin.revoke"))}}
                 }}
             }
             editor?.let{(op,item)->
@@ -97,7 +104,23 @@ import org.json.JSONObject
             }
             Text(L10n.t("ui.configuration.backup"),style=MaterialTheme.typography.titleLarge)
             OutlinedButton(onClick={scope.launch{try{exportData=api.manage("export");exportPicker.launch("notifier-config.json")}catch(_:Exception){error=L10n.t("ui.backup.export.failed")}}}){Text(L10n.t("ui.export"))}
-            OutlinedButton(onClick={importPicker.launch(arrayOf("application/json","text/plain"))}){Text(L10n.t("ui.preview.and.merge.backup"))}
+            OutlinedButton(onClick={importPicker.launch(arrayOf("application/json","text/plain"))}){Text(L10n.t("admin.preview.backup"))}
+        }
+        backup?.let{data->AlertDialog(onDismissRequest={backup=null},title={Text(L10n.t("admin.preview.backup"))},text={Text(L10n.t("admin.import.mode"))},
+            confirmButton={TextButton(onClick={backup=null;scope.launch{previewImport(data,"merge")}}){Text(L10n.t("admin.merge"))}},
+            dismissButton={Row{TextButton(onClick={backup=null;scope.launch{previewImport(data,"replace")}}){Text(L10n.t("admin.replace"))};TextButton(onClick={backup=null}){Text(L10n.t("ui.cancel"))}}})}
+        pauseTarget?.let{(field,id,name)->
+            var minutes by remember(field,id){mutableStateOf("30")}
+            val duration=minutes.toIntOrNull()?.takeIf{it in 1..10080}
+            AlertDialog(onDismissRequest={pauseTarget=null},title={Text(L10n.t("admin.pause"))},text={Column{Text(name);OutlinedTextField(minutes,{minutes=it.filter(Char::isDigit).take(5)},label={Text(L10n.t("admin.minutes"))},singleLine=true)}},
+                confirmButton={TextButton(enabled=duration!=null,onClick={pauseTarget=null;ask(L10n.t("admin.pause.confirm","name" to name),"pause",JSONObject().put(field,id).put("seconds",duration!!*60))}){Text(L10n.t("admin.pause"))}},
+                dismissButton={Row{TextButton(onClick={pauseTarget=null;ask(L10n.t("admin.pause.indefinite.confirm","name" to name),"pause",JSONObject().put(field,id).put("seconds",JSONObject.NULL))}){Text(L10n.t("admin.indefinite"))};TextButton(onClick={pauseTarget=null}){Text(L10n.t("ui.cancel"))}}})
+        }
+        renameTarget?.let{(id,old)->
+            var name by remember(id){mutableStateOf(old)}
+            AlertDialog(onDismissRequest={renameTarget=null},title={Text(L10n.t("admin.rename"))},text={OutlinedTextField(name,{name=it.take(100)},label={Text(L10n.t("name"))},singleLine=true)},
+                confirmButton={TextButton(enabled=name.isNotBlank(),onClick={renameTarget=null;ask(L10n.t("admin.rename.confirm","name" to old,"new" to name.trim()),"rename",JSONObject().put("device_id",id).put("name",name.trim()))}){Text(L10n.t("ui.save"))}},
+                dismissButton={TextButton(onClick={renameTarget=null}){Text(L10n.t("ui.cancel"))}})
         }
         confirm?.let{(message,op,args)->AlertDialog(onDismissRequest={confirm=null},title={Text(L10n.t("ui.confirm.change"))},text={Text(message)},confirmButton={TextButton(onClick={confirm=null;scope.launch{try{api.manage(op,args,true);refresh()}catch(_:Exception){error=L10n.t("ui.operation.denied.or.revision.changed.refresh.and.retry")}}}){Text(L10n.t("ui.confirm"))}},dismissButton={TextButton(onClick={confirm=null}){Text(L10n.t("ui.cancel"))}})}
     }
