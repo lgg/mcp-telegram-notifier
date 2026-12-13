@@ -14,7 +14,14 @@ const configured=()=>INTERACTIVE_ENABLED&&TELEGRAM_WEBHOOK_SECRET&&TELEGRAM_DECI
 const bot = createTelegramIdentityLookup(() => telegramInteraction("getMe"), () => new DomainError(503,"Telegram bot identity unavailable."));
 export async function interactiveHealth(req){
   let reachable=false,webhook="unknown",pending_updates=null,last_webhook_error_at=null;
-  if(configured())try{await bot();reachable=true;const info=await telegramInteraction("getWebhookInfo");webhook=info.url===getExternalBaseUrl(req)+"/telegram/interactive/webhook"?"configured":info.url?"unrelated":"missing";pending_updates=Number.isSafeInteger(info.pending_update_count)?info.pending_update_count:null;last_webhook_error_at=Number.isSafeInteger(info.last_error_date)?new Date(info.last_error_date*1000).toISOString():null;}catch{}
+  if(configured())try{
+    await bot();const info=await telegramInteraction("getWebhookInfo");
+    if(typeof info?.url!=="string")throw new Error("Invalid webhook status.");
+    // A cached bot identity alone is not proof of current provider reachability.
+    reachable=true;webhook=info.url===getExternalBaseUrl(req)+"/telegram/interactive/webhook"?"configured":info.url?"unrelated":"missing";
+    pending_updates=Number.isSafeInteger(info.pending_update_count)&&info.pending_update_count>=0?info.pending_update_count:null;
+    last_webhook_error_at=Number.isSafeInteger(info.last_error_date)&&info.last_error_date>=0&&info.last_error_date<=8640000000000?new Date(info.last_error_date*1000).toISOString():null;
+  }catch{}
   return {ok:!configured()||webhook!=="unknown",configured:Boolean(configured()),interactive_enabled:INTERACTIVE_ENABLED,telegram_configured:Boolean(configured()),telegram_reachable:reachable,webhook,webhook_registered:!configured()?false:webhook==="unknown"?null:webhook==="configured",other_webhook:webhook==="unrelated",pending_updates,last_webhook_error_at,wait_max_seconds:240,combined_wait_max_seconds:210};
 }
 export async function setInteractiveWebhook(req){

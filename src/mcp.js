@@ -214,7 +214,7 @@ function createMcpServer(principal, req, disconnectSignal) {
     annotations: { readOnlyHint: true },
     ...toolMeta("Checking file transport…", "File transport capabilities")
   }, async () => {
-    const result = { mode: DOCUMENT_CAPABILITIES.mode, provider_max_document_bytes: DOCUMENT_CAPABILITIES.providerMaxBytes, max_stream_document_bytes: DOCUMENT_UPLOAD_ENABLED ? DOCUMENT_CAPABILITIES.documentBytes : 0, streaming_enabled: DOCUMENT_UPLOAD_ENABLED, base64_document_bytes: MAX_FILE_BYTES, base64_photo_bytes: MAX_PHOTO_BYTES, aggregate_mcp_body_bytes: MCP_MAX_BODY_BYTES, note: "Streaming requires an authenticated HTTP client that can supply the original bytes; chat attachments are not automatically accessible." };
+    const result = { mode: DOCUMENT_CAPABILITIES.mode, provider_max_document_bytes: DOCUMENT_CAPABILITIES.providerMaxBytes, max_stream_document_bytes: DOCUMENT_UPLOAD_ENABLED ? DOCUMENT_CAPABILITIES.documentBytes : 0, streaming_enabled: DOCUMENT_UPLOAD_ENABLED, base64_document_bytes: MAX_FILE_BYTES, base64_photo_bytes: MAX_PHOTO_BYTES, aggregate_mcp_body_bytes: MCP_MAX_BODY_BYTES, reply_limits: REPLY_LIMITS, reply_asr_enabled: Boolean(privateAsr), note: "Streaming requires an authenticated HTTP client that can supply the original bytes; chat attachments are not automatically accessible." };
     return toolResponse("File transport capabilities.", result);
   });
   server.registerTool("send_telegram_file_id", {
