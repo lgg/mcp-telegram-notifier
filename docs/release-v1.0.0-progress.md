@@ -217,3 +217,6 @@ Remaining gates (do not repeat completed implementation or unchanged successful 
 
 ## ForceReply terminal recovery checkpoint
 - Added bounded durable one-time terminal reply claim after definite ForceReply edit rejection, exact reply binding, separate accepted/uncertain/failed notice outcome and crash-expired claim reconciliation. Ambiguous edits remain idempotently retryable; ambiguous reply sends never duplicate. Added domain regression; local execution pending.
+
+## Fail-closed release prerequisites checkpoint
+- Docker and final server gate now require `npm ci`; added registry-enabled isolated lockfile preparation and metadata validation script/tests. No genuine lockfile could be resolved here, so candidate Docker build intentionally remains blocked until lockfile exists. Corrected Node and photo-limit docs. Signing bootstrap refuses unknown partial credentials, verifies recovery path outside repo, journals identity and never rewrites existing secrets; candidate compares protected key fingerprint before Gradle and signed APK after build. No actual signing material provisioned. Shell/metadata fixture checks pending.

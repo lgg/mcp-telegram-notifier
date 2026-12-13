@@ -87,6 +87,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22.16.0'
+      - run: node scripts/release/validate-lockfile.mjs
       - run: npm ci --no-audit --no-fund
       - run: npm audit --omit=dev --audit-level=high
       - run: npm run check
@@ -152,6 +153,8 @@ jobs:
           export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/notifier-release.p12"
           trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
           printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d > "$ANDROID_KEYSTORE_PATH"
+          actual="$(keytool -exportcert -keystore "$ANDROID_KEYSTORE_PATH" -storepass:env ANDROID_KEYSTORE_PASSWORD -alias "$ANDROID_KEY_ALIAS" | openssl dgst -sha256 -r | cut -d' ' -f1)"
+          [[ "$actual" == "$ANDROID_CERT_SHA256" ]] || { echo "Protected signing key fingerprint mismatch" >&2; exit 1; }
           sdkmanager "platforms;android-36" "build-tools;36.0.0"
           ./gradlew --no-daemon testReleaseUnitTest lintRelease assembleRelease
           mkdir -p "$RUNNER_TEMP/android"

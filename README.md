@@ -148,7 +148,7 @@ Default limits in v0.6.1:
 | `MAX_MESSAGE_LENGTH` | 3,900 characters |
 | `MAX_CAPTION_LENGTH` | 1,024 characters |
 | `MAX_FILE_BYTES` | 15 MiB |
-| `MAX_PHOTO_BYTES` | 10 MiB |
+| `MAX_PHOTO_BYTES` | 10 MB (provider limit) |
 | `MAX_BATCH_ITEMS` | 10 |
 
 The Base64 caps do not guarantee that the MCP client can transfer files of that size; Telegram and client-side limits also apply. The aggregate MCP JSON body is bounded by `MCP_MAX_BODY_BYTES` (32 MiB by default). Prefer URL delivery when appropriate. For formatted text use Telegram-compatible HTML or escaped MarkdownV2. Oversized formatted content is rejected; plain text may be truncated.
@@ -192,10 +192,10 @@ The default browser Origin allowlist is `https://chatgpt.com,https://chat.openai
 <details>
 <summary><strong>Local Node.js development</strong></summary>
 
-Requires Node.js 20.11+ (Node.js 22 recommended) and npm.
+Requires Node.js 22.16+ within the Node 22 line and npm. The release branch requires a genuine reviewed `package-lock.json`; do not bypass the missing-lockfile gate.
 
 ```bash
-npm install
+npm ci
 cp .env.example .env
 # Edit .env; use a reachable Redis instance or STATE_STORE=memory for local testing.
 node --env-file=.env main.js
