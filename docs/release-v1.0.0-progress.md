@@ -92,3 +92,6 @@ Node 22.16.0: 17 dependency-free tests passed (security 5, login session 3, admi
 - Confirmed tooling restrictions: current local environment cannot resolve GitHub or registry.npmjs.org, even via configured proxy; no installed dotnet/Gradle/Android SDK or Redis server. GitHub connector cannot read environment/secret endpoints or securely write protected secrets, dispatch new workflows or publish releases. Signing bootstrap scripts exist but provisioning has not occurred. Do not invent signing credentials, use debug APK, bypass npm ci, or claim unexecuted tests passed.
 
 Final local checkpoint: after feature-flag guard, all 11 companion domain/CAS tests passed again against exact Git blob b40d4fd, test blob 56cd8b6 and repository blob cc9072f. No intermediate remote CI was run. Remaining release gates above are still open.
+
+## Windows preset and desktop integration checkpoint
+- Added bounded native preset library/editor, local audio clipping/preview/stop, fixed/status/agent selection, local notification TTL cap, metadata-only catalog sync, fullscreen detection and opt-in inbox/audio hotkeys. Added pure Windows policy and history tests (not executed without .NET). Fixed null decision value being serialized for confirmation actions. Remaining native build, platform audit and management editor work are open.
