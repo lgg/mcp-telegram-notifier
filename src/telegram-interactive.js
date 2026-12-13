@@ -43,7 +43,7 @@ function markup(e){
   return {inline_keyboard:labels.map((text,i)=>[{text,callback_data:"n:"+e.id+":"+e.telegram.nonce+":"+i}])};
 }
 export async function dispatchInteractive(e){
-  if(!e.telegram||e.telegram.state!=="queued")return e;
+  if(!e.telegram||e.telegram.state!=="queued"||(e.type==="notification"?!COMPANION_ENABLED:!INTERACTIVE_ENABLED))return e;
   let claimed;
   try{claimed=await companions.execute({op:"telegram_claim",input:{event_id:e.id}},actor);}catch(error){if(error instanceof DomainError&&error.status===409)return companions.execute({op:"telegram_get",input:{event_id:e.id}},actor);throw error;}
   const t=claimed.telegram;
@@ -83,7 +83,7 @@ export async function terminalTelegram(e){
 export function startInteractiveMaintenance(){
   if(!INTERACTIVE_ENABLED&&!COMPANION_ENABLED)return ()=>{};
   let busy=false;
-  const timer=setInterval(async()=>{if(busy)return;busy=true;try{const events=await companions.execute({op:"sweep"},{kind:"maintenance"});for(const e of events){if(e.state==="pending"&&e.telegram?.state==="queued")await dispatchInteractive(e);else await terminalTelegram(e);}}catch{}finally{busy=false;}},30000);
+  const timer=setInterval(async()=>{if(busy)return;busy=true;try{const events=await companions.execute({op:"sweep",input:{interactive:INTERACTIVE_ENABLED,notifications:COMPANION_ENABLED}},{kind:"maintenance"});for(const e of events){if(e.state==="pending"&&e.telegram?.state==="queued")await dispatchInteractive(e);else await terminalTelegram(e);}}catch{}finally{busy=false;}},30000);
   timer.unref();return ()=>clearInterval(timer);
 }
 function secretMatches(value){const a=Buffer.from(typeof value==="string"?value:""),b=Buffer.from(TELEGRAM_WEBHOOK_SECRET);return a.length===b.length&&timingSafeEqual(a,b);}
