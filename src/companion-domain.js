@@ -99,11 +99,16 @@ function auth(s,token) {
   if(!d) fail(401,"Unauthorized device.");
   return d;
 }
-function config(s,now) {
-  const profiles=Object.values(s.profiles).map(p=>({...p,eligible_by_type:Object.fromEntries(TYPES.map(type=>[type,targets(s,{profile_id:p.id},type,now)]))}));
-  const groups=Object.values(s.groups).map(g=>({...g,paused_until:g.paused_until===-1?-1:Math.max(0,g.paused_until>now?g.paused_until:0)}));
-  return {revision:s.config_revision,server_time:now,devices:Object.values(s.devices).filter(d=>!d.revoked).map(d=>deviceView(d,s,now)),groups,profiles,active_profile:s.active_profile};
+const CONFIG_SECTIONS=["devices","groups","profiles"];
+function config(s,now,requested) {
+  const sections=requested===undefined?CONFIG_SECTIONS:subset(requested,CONFIG_SECTIONS,"configuration sections");
+  const result={revision:s.config_revision,server_time:now};
+  if(sections.includes("devices"))result.devices=Object.values(s.devices).filter(d=>!d.revoked).map(d=>deviceView(d,s,now));
+  if(sections.includes("groups"))result.groups=Object.values(s.groups).map(g=>({...g,paused_until:g.paused_until===-1?-1:Math.max(0,g.paused_until>now?g.paused_until:0)}));
+  if(sections.includes("profiles"))result.profiles=Object.values(s.profiles).map(p=>({...p,eligible_by_type:Object.fromEntries(TYPES.map(type=>[type,targets(s,{profile_id:p.id},type,now)]))}));
+  return {...result,active_profile:s.active_profile};
 }
+function configMutation(s,now,input){return config(s,now,input.response_format==="compact"?[]:undefined);}
 function checkConfig(s,expected){if(expected!==s.config_revision)fail(409,"Configuration revision changed.");}
 function bumpConfig(s,expected) {checkConfig(s,expected);s.config_revision++;}
 function targets(s,input,type,now) {
@@ -491,7 +496,7 @@ export function transition(previous,command,actor,now=Date.now()) {
       const invitation=own(s.invites,input.invitation_id);
       if(!invitation||invitation.owner!==actor.id)fail(404,"Invitation unavailable.");
       delete s.invites[invitation.id];result={revoked:true};
-    } else if(command.op==="config") result=config(s,now);
+    } else if(command.op==="config") result=config(s,now,input.sections);
     else if(command.op==="export") {
       const devices=Object.values(s.devices).filter(d=>!d.revoked);
       const ambiguous=[...new Set(devices.filter(d=>devices.filter(x=>x.name===d.name).length!==1).map(d=>d.name))];
@@ -522,42 +527,42 @@ export function transition(previous,command,actor,now=Date.now()) {
     }
     else if(command.op==="device_subscriptions") {
       checkConfig(s,input.revision);const d=getDevice(s,input.device_id),types=subset(input.types,TYPES,"central subscriptions");
-      if(JSON.stringify(types)===JSON.stringify(d.types))return {state:s,result:config(s,now),readOnly:true};
-      d.types=types;s.config_revision++;suppressQueued(s,now);result=config(s,now);
+      if(JSON.stringify(types)===JSON.stringify(d.types))return {state:s,result:configMutation(s,now,input),readOnly:true};
+      d.types=types;s.config_revision++;suppressQueued(s,now);result=configMutation(s,now,input);
     }
     else if(command.op==="rename"||command.op==="grant_admin") {
       checkConfig(s,input.revision);const d=getDevice(s,input.device_id);
       if(command.op==="rename"){
         const name=str(input.name,100,"device name");
-        if(d.name===name)return {state:s,result:config(s,now),readOnly:true};
+        if(d.name===name)return {state:s,result:configMutation(s,now,input),readOnly:true};
         d.name=name;
       }else{
         if(input.confirmed!==true||typeof input.admin!=="boolean")fail(400,"Explicit administrator grant confirmation required.");
-        if(Boolean(d.admin)===input.admin)return {state:s,result:config(s,now),readOnly:true};
+        if(Boolean(d.admin)===input.admin)return {state:s,result:configMutation(s,now,input),readOnly:true};
         d.admin=input.admin;
       }
-      s.config_revision++;result=config(s,now);
+      s.config_revision++;result=configMutation(s,now,input);
     }
     else if(command.op==="revoke") {
       bumpConfig(s,input.revision);const d=getDevice(s,input.device_id);d.revoked=true;delete d.token_hash;
       for(const x of [...Object.values(s.groups),...Object.values(s.profiles)]) x.device_ids=x.device_ids.filter(i=>i!==d.id);
-      result=config(s,now);
+      result=configMutation(s,now,input);
     } else if(command.op==="pause") {
       checkConfig(s,input.revision);
       const until=input.seconds===null?-1:input.seconds===0?0:now+integer(input.seconds,1,7*86400,"pause duration")*1000;
       if(Boolean(input.group_id)===Boolean(input.device_id))fail(400,"Choose one device or group.");
       const target=input.group_id?own(s.groups,input.group_id):getDevice(s,input.device_id);
       if(!target)fail(404,"Group unavailable.");
-      if((target.paused_until??0)===until)return {state:s,result:config(s,now),readOnly:true};
+      if((target.paused_until??0)===until)return {state:s,result:configMutation(s,now,input),readOnly:true};
       target.paused_until=until;s.config_revision++;
       suppressQueued(s,now);
-      result=config(s,now);
+      result=configMutation(s,now,input);
     } else if(command.op==="group"||command.op==="profile") {
       checkConfig(s,input.revision);const profile=command.op==="profile";const collection=profile?s.profiles:s.groups;
       const key=input.id??id(); if(!/^[a-zA-Z0-9_-]{1,64}$/.test(key)||["__proto__","constructor","prototype"].includes(key)) fail(400,"Invalid configuration ID.");
       if(input.delete===true) {
         if(profile&&key===s.active_profile) fail(409,"Cannot delete active profile.");
-        if(!own(collection,key))return {state:s,result:config(s,now),readOnly:true};
+        if(!own(collection,key))return {state:s,result:configMutation(s,now,input),readOnly:true};
         delete collection[key];if(!profile) for(const p of Object.values(s.profiles)) p.group_ids=p.group_ids.filter(i=>i!==key);
       } else {
         if(!own(collection,key)&&Object.keys(collection).length>=(profile?MAX_PROFILES:MAX_GROUPS)) fail(429,"Configuration quota exhausted.");
@@ -565,13 +570,13 @@ export function transition(previous,command,actor,now=Date.now()) {
         const device_ids=[...new Set(input.device_ids)];device_ids.forEach(i=>getDevice(s,i));
         const v={id:key,name:str(input.name,100,"name"),device_ids,...(!profile?{paused_until:own(collection,key)?.paused_until??0}:{})};
         if(profile){v.types=subset(input.types??TYPES,TYPES,"event types");v.group_ids=subset(input.group_ids??[],Object.keys(s.groups),"groups");}
-        if(JSON.stringify(own(collection,key))===JSON.stringify(v))return {state:s,result:config(s,now),readOnly:true};
+        if(JSON.stringify(own(collection,key))===JSON.stringify(v))return {state:s,result:configMutation(s,now,input),readOnly:true};
         collection[key]=v;
-      } s.config_revision++;suppressQueued(s,now);result=config(s,now);
+      } s.config_revision++;suppressQueued(s,now);result=configMutation(s,now,input);
     } else if(command.op==="activate") {
       checkConfig(s,input.revision);if(!own(s.profiles,input.profile_id))fail(404,"Profile unavailable.");
-      if(s.active_profile===input.profile_id)return {state:s,result:config(s,now),readOnly:true};
-      s.active_profile=input.profile_id;s.config_revision++;result=config(s,now);
+      if(s.active_profile===input.profile_id)return {state:s,result:configMutation(s,now,input),readOnly:true};
+      s.active_profile=input.profile_id;s.config_revision++;result=configMutation(s,now,input);
     } else if(command.op==="preview") result={device_ids:targets(s,input,input.type??"notification",now)};
     else if(command.op==="import_legacy"){
       if(input.confirmed!==true||!Array.isArray(input.records)||input.records.length<1||input.records.length>50)fail(400,"Explicit historical import and 1–50 records required.");

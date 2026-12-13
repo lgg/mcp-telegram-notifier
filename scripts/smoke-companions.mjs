@@ -259,10 +259,11 @@ try{
   const deviceId=pair.device.id;
   let cfg=await tool("list_companion_configuration");
   assert.ok(cfg.devices.some(d=>d.id===deviceId));assert.ok(!JSON.stringify(cfg).includes("token_hash"));
+  const scopedCfg=await tool("list_companion_configuration",{sections:["devices"]});assert.equal(scopedCfg.revision,cfg.revision);assert.equal(scopedCfg.groups,undefined);assert.equal(scopedCfg.profiles,undefined);assert.ok(scopedCfg.devices.some(d=>d.id===deviceId));
   cfg=await tool("rename_companion_device",{device_id:deviceId,name:"Audit fixture",revision:cfg.revision});
   assert.equal(cfg.devices.find(d=>d.id===deviceId).name,"Audit fixture");
   const noOpRevision=cfg.revision;
-  cfg=await tool("rename_companion_device",{device_id:deviceId,name:"Audit fixture",revision:cfg.revision});assert.equal(cfg.revision,noOpRevision);
+  const compactRename=await tool("rename_companion_device",{device_id:deviceId,name:"Audit fixture",revision:cfg.revision,response_format:"compact"});assert.equal(compactRename.revision,noOpRevision);assert.equal(compactRename.devices,undefined);
   await tool("rename_companion_device",{device_id:deviceId,name:"Stale",revision:cfg.revision-1},true);
   cfg=await tool("set_companion_device_subscriptions",{device_id:deviceId,types:["notification"],revision:cfg.revision});
   assert.deepEqual(cfg.devices.find(d=>d.id===deviceId).types,["notification"]);

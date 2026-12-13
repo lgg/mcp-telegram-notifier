@@ -496,3 +496,19 @@ test("internal SSE cursor preserves receipt, expiry, pause and credential bounda
   await run("revoke",{device_id:pair.device.id,revision:state.config_revision});
   await assert.rejects(snapshot(seen.cursor),/Unauthorized/);
 });
+
+test("configuration sections and compact mutation preserve revision and dynamic routing truth",()=>{
+  const {run,pair}=fixture(),p=pair();
+  const full=run("config"),scoped=run("config",{sections:["devices"]});
+  assert.deepEqual(scoped.devices,full.devices);
+  assert.equal(scoped.profiles,undefined);assert.equal(scoped.groups,undefined);
+  assert.deepEqual(run("config",{sections:[]}),{revision:full.revision,server_time:full.server_time,active_profile:full.active_profile});
+  assert.throws(()=>run("config",{sections:["token_hash"]}),/configuration sections/);
+  const renamed=run("rename",{device_id:p.device.id,name:"New fixture",revision:full.revision,response_format:"compact"});
+  assert.equal(renamed.revision,full.revision+1);assert.equal(renamed.devices,undefined);
+  assert.equal(run("config",{sections:["devices"]}).devices[0].name,"New fixture");
+  const duplicate=run("rename",{device_id:p.device.id,name:"New fixture",revision:renamed.revision,response_format:"compact"});
+  assert.deepEqual(duplicate,renamed);
+  assert.throws(()=>run("rename",{device_id:p.device.id,name:"New fixture",revision:full.revision,response_format:"compact"}),/revision/);
+  assert.throws(()=>run("grant_admin",{device_id:p.device.id,admin:true,revision:renamed.revision,response_format:"compact"}),/confirmation/);
+});

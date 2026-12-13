@@ -191,3 +191,7 @@ Cross-check checkpoint: related fixes EFF-003/004/010 share the repository no-op
 
 ## EFF-020 — exact callback replay after ACK retirement
 - T37/T44, S07/S11/S12: prior callback target validation rejected a redelivery of an already accepted Finish after its acknowledgement keyboard was retired. Preserve authorization (chat, bot, sender, nonce, bound message), store a hash of immutable update binding (including callback choice or reply message ID), allow only an exact previously processed binding on retired targets, reject fresh/stale callbacks or conflicting replay. Older dedupe records lacking a binding retain current-target requirement; no privilege expansion. No extra provider/DB call. Added domain and actual webhook fixture regression; runtime evidence pending.
+
+## EFF-021 — opt-in configuration projection
+- T16–24/S02/S04/S06: callers previously had to compute all profile eligibility and return all configuration records on every admin action/read. Add explicit scoped sections to configuration read, and explicit compact mutation result (revision/time/active profile); keep native/legacy default and validation unchanged. Dynamic pause and last_seen are not suppressed by a config revision-only cache; no unsafe unchanged shortcut. Regression covers exact full/scoped fields, stale revision, grant confirmation and no-op. Actual SDK fixture extended. No new tool or dependency. Measurement pending.
+- EFF-020 exact new domain regression passed in isolated V8 synthetic crypto/Buffer; real Telegram/SDK proof pending.
