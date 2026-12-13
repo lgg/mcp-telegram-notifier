@@ -218,7 +218,11 @@ class DirectService:Service(){
         if(manager.getNotificationChannel(id)==null){
             // Never silently change an existing user-controlled channel.
             if(manager.notificationChannels.count{it.id.startsWith("preset-")}>=256)return "silent"
-            val channel=NotificationChannel(id,p.name,p.importance)
+            val channel=NotificationChannel(id,p.name,when(p.importance){
+                2->NotificationManager.IMPORTANCE_LOW
+                4->NotificationManager.IMPORTANCE_HIGH
+                else->NotificationManager.IMPORTANCE_DEFAULT
+            })
             if(p.sound!="system"||!soundEnabled)channel.setSound(null,null)
             channel.enableVibration(vibrationEnabled&&p.vibration!="off")
             if(vibrationEnabled&&p.vibration=="custom")channel.vibrationPattern=p.pattern.toLongArray()

@@ -286,6 +286,14 @@ jobs:
           cd "$RUNNER_TEMP/android"
           sha256sum MCP-Notifier-Android.apk > MCP-Notifier-Android.apk.sha256
       # component-evidence-only
+      - name: Retain Android lint report on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-lint-report-${{ github.run_attempt }}
+          path: android/app/build/intermediates/lint_intermediate_text_report/release/lintReportRelease/lint-results-release.txt
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Record verified Android artifact
         run: ANDROID_CERT_SHA256="$(cat "$RUNNER_TEMP/notifier-cert.sha256")" node scripts/release/component-proof.mjs android '${{ needs.plan.outputs.android_digest }}' "$RUNNER_TEMP/android"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
