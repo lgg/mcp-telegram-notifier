@@ -127,6 +127,17 @@ try {
   const cookie = loginPage.headers.get("set-cookie")?.split(";")[0];
   const loginSession = page.match(/name="login_session" value="([A-Za-z0-9_-]{43})"/)?.[1];
   if (!loginPage.ok || !cookie || !loginSession) throw new Error("Login session missing.");
+  if (loginPage.headers.get("referrer-policy") !== "same-origin") throw new Error("OAuth login must preserve the native same-origin form Origin header without leaking referrers cross-origin.");
+  if (!(loginPage.headers.get("content-security-policy") || "").includes("form-action 'self'")) throw new Error("OAuth form action must remain restricted to self.");
+  // Chromium emits Origin: null for no-referrer documents. Do not solve that by accepting opaque origins.
+  for (const [origin, site] of [["null", "same-origin"], ["https://untrusted.example", "cross-site"], [baseUrl, "cross-site"]]) {
+    const rejected = await fetch(`${baseUrl}/oauth/authorize`, {
+      method: "POST", redirect: "manual",
+      headers: { "content-type": "application/x-www-form-urlencoded", cookie, origin, "sec-fetch-site": site },
+      body: new URLSearchParams({ ...Object.fromEntries(authorizeParams), login_session: loginSession, password: loginPassword })
+    });
+    if (rejected.status !== 403) throw new Error("Unsafe browser origin/site accepted.");
+  }
   const forged = await fetch(`${baseUrl}/oauth/authorize`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -137,7 +148,7 @@ try {
   const authorizeResponse = await fetch(`${baseUrl}/oauth/authorize`, {
     method: "POST",
     redirect: "manual",
-    headers: { "content-type": "application/x-www-form-urlencoded", cookie, origin: baseUrl },
+    headers: { "content-type": "application/x-www-form-urlencoded", cookie, origin: baseUrl, "sec-fetch-site": "same-origin" },
     body: new URLSearchParams({ ...Object.fromEntries(authorizeParams), login_session: loginSession, password: loginPassword })
   });
 
