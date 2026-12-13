@@ -1,0 +1,66 @@
+name: Release maintenance (no build)
+on:
+  push:
+    branches: [master]
+    paths: [.github/publication-request.json, .github/branch-cleanup-request.json]
+permissions:
+  contents: read
+concurrency:
+  group: release-maintenance-${{ github.repository }}
+  cancel-in-progress: false
+jobs:
+  publish:
+    name: Publish previously verified artifacts (no build)
+    if: github.event_name == 'push' && github.event.head_commit.message == 'Request verified release publication' && github.actor == github.repository_owner && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - name: Publish exact verified assets without application checks or builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$REQUEST_SHA" =~ ^[a-f0-9]{40}$ && "$REQUEST_SHA" == "$GITHUB_SHA" && "$REQUEST_SHA" == "$(git rev-parse HEAD)" ]]
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            [[ "$(git diff-tree --no-commit-id --name-only -r HEAD)" == .github/publication-request.json ]]
+            request="$(node --input-type=module -e 'import {readFileSync} from "node:fs";import {execFileSync} from "node:child_process";const x=JSON.parse(readFileSync(".github/publication-request.json","utf8"));if(x.schema!==1||x.operation!=="publish"||x.sourceSha!==execFileSync("git",["rev-parse","HEAD^"],{encoding:"utf8"}).trim()||typeof x.runId!=="string"||!/^\d+$/.test(x.runId)||typeof x.verifiedSourceSha!=="string"||! /^[a-f0-9]{40}$/.test(x.verifiedSourceSha)||typeof x.tag!=="string"||! /^(?:(server|android|windows)-)?v\d+\.\d+\.\d+$/.test(x.tag)||typeof (x.deployedServerDigest??"")!=="string"||! /^(?:[a-f0-9]{64})?$/.test(x.deployedServerDigest??""))throw Error("Invalid publication request");console.log([x.runId,x.verifiedSourceSha,x.tag,x.deployedServerDigest??""].join("\n"))')"
+            mapfile -t values <<< "$request"
+            VERIFIED_RUN_ID="${values[0]}"
+            VERIFIED_SOURCE_SHA="${values[1]}"
+            RELEASE_TAG="${values[2]}"
+            DEPLOYED_SERVER_DIGEST="${values[3]:-}"
+          fi
+          export DEPLOYED_SERVER_DIGEST
+          git fetch --no-tags origin "$VERIFIED_SOURCE_SHA"
+          git merge-base --is-ancestor "$VERIFIED_SOURCE_SHA" HEAD
+          bash scripts/release/publish-candidate.sh "$VERIFIED_RUN_ID" "$VERIFIED_SOURCE_SHA" "$RELEASE_TAG"
+
+  cleanup:
+    name: Delete verified published release branches
+    if: github.event_name == 'push' && github.event.head_commit.message == 'Request verified release branch cleanup' && github.actor == github.repository_owner && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+      - name: Validate published branches and delete using exact leases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/release/cleanup-published-branches.sh
