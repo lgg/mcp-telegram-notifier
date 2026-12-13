@@ -250,6 +250,9 @@ jobs:
               gh release download "$PREVIOUS_TAG" --pattern MCP-Notifier-Windows-x64-Portable.zip --pattern MCP-Notifier-Windows-x64-Portable.zip.sha256 --dir "$SEALED_DIR"
             fi
           fi
+          if [[ ! -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" ]]; then
+            sdkmanager "build-tools;36.0.0"
+          fi
           bash scripts/release/verify-android.sh "$SEALED_DIR/MCP-Notifier-Android.apk"
           node scripts/release/seal-candidate.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
