@@ -1,5 +1,10 @@
 # Changelog
 
+## Server 1.0.4 — 2026-12-13
+
+- Fix OAuth browser form submission in Chromium: the login document uses a same-origin referrer policy so native POST requests retain the expected Origin. Other routes keep their restrictive policy.
+- Keep strict Origin, Fetch Metadata, cookie/session binding and PKCE checks. Add regression coverage for opaque and cross-site origins. Native client inputs and dependencies are unchanged.
+
 ## Server 1.0.3 — 2026-12-13
 
 - Collect ordinary private-chat forwards without Reply when an authorized active collection is unambiguous or explicitly selected; preserve source attribution, safe links, captions, media group/order and verified attachments.
