@@ -280,3 +280,10 @@ Extract the Windows ZIP into its own folder and launch McpNotifier.exe. Android 
 </details>
 
 The streaming transport is exercised by a synthetic spool-to-loopback HTTP fixture at 15 MiB, 50 MB, 512 MiB and 1 GiB. The fixture checks the exact document SHA-256, multipart framing, content length, bounded memory and single-use upload reservation; it does not depend on a live Telegram bot or promise an MCP attachment size. Successful file/photo sends expose the provider's `file_id` when returned, for reuse with the same bot.
+
+<details>
+<summary>Streaming spool crash recovery</summary>
+
+The runtime image creates a private, container-local `notifier-upload-spool` directory. When streaming is enabled, startup removes abandoned upload directories from that exclusive spool before accepting new reservations. It refuses insecure permissions or a symlink root and never follows a symlink to another directory. **Do not mount or share this spool across running instances.** Outside Docker, the default system temporary-directory mode never sweeps other processes' directories. An operator can explicitly set `NOTIFIER_UPLOAD_EXCLUSIVE_SPOOL` to a private absolute directory named `notifier-upload-spool` used exclusively by one process. Do not point it at existing data. Crash recovery intentionally invalidates old upload handles; it never resends a document.
+
+</details>

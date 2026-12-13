@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { safeUploadName, safeUploadMime } from "./telegram-transport.js";
+import { resetExclusiveSpool } from "./exclusive-spool.js";
 
 export class UploadError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -16,12 +17,14 @@ export class UploadStore {
   #dir;
   #timer;
   #closed = false;
-  constructor({ maxBytes, quotaBytes, maxSessions = 8, perOwner = 2, ttlMs = 1800000, now = Date.now, spoolBase = tmpdir() }) {
+  constructor({ maxBytes, quotaBytes, maxSessions = 8, perOwner = 2, ttlMs = 1800000, now = Date.now, spoolBase = tmpdir(), exclusiveSpool = false }) {
     if (![maxBytes, quotaBytes, maxSessions, perOwner, ttlMs].every(x => Number.isSafeInteger(x) && x > 0) || quotaBytes < maxBytes || perOwner > maxSessions) throw new Error("Invalid upload limits.");
-    Object.assign(this, { maxBytes, quotaBytes, maxSessions, perOwner, ttlMs, now, spoolBase });
+    Object.assign(this, { maxBytes, quotaBytes, maxSessions, perOwner, ttlMs, now, spoolBase, exclusiveSpool });
   }
   async init() {
-    this.#dir = await mkdtemp(join(this.spoolBase, "notifier-upload-"));
+    if(this.#dir||this.#closed)throw Error("Upload store already initialized or closed.");
+    const base=this.exclusiveSpool?await resetExclusiveSpool(this.spoolBase):this.spoolBase;
+    this.#dir = await mkdtemp(join(base, "notifier-upload-"));
     this.#timer = setInterval(() => { void this.sweep().catch(() => {}); }, 15000);
     this.#timer.unref();
   }

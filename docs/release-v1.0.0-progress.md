@@ -211,3 +211,6 @@ Remaining gates (do not repeat completed implementation or unchanged successful 
 
 ## Cross-platform history attribution checkpoint
 - Windows now tracks first local observation and actual presentation preset, filters/groups inbox and history, and persists per-record deletion markers in DPAPI history. Android retention uses original creation time to prevent reappearance; migrated unknown observation times remain unknown and grouping chips scroll on narrow screens. Added Windows policy test (not executed). Kotlin policy verification pending. No new protocol fields emitted to server.
+
+## Private spool crash recovery checkpoint
+- Added explicit exclusive container spool with startup cleanup of abandoned owned private upload directories, strict path/mode/ownership validation, symlink avoidance, and no global temp sweep. Docker runtime uses its own nonshared writable layer. Two new isolated cleanup tests; execution pending. Outside container, shared temporary storage is intentionally not automatically swept.
