@@ -24,6 +24,7 @@ public partial class MainWindow:Window {
     string? playingId;long playingDeadline;
     LocalActionState localActions=Vault.ReadPrivate("local-actions.bin",new LocalActionState());
     readonly HashSet<string> acknowledgementsInFlight=new();
+    readonly HashSet<string> deliveryInFlight=new();
     bool connected,pairing,receptionSyncInFlight;long nextReceiptRetry,nextReceptionSync;
     bool catalogSynced;
     readonly Forms.NotifyIcon tray=new(){Icon=System.Drawing.SystemIcons.Information,Visible=true,Text=Strings.Get("app")};
@@ -70,13 +71,20 @@ public partial class MainWindow:Window {
                 localActions.Remove(e.Id);SaveActions();
                 if(prefs.Overlay)ShowOverlay(e);
                 else tray.ShowBalloonTip(3000,e.Title,e.Interactive||Applied(e).ShowBody?e.Body:"",Forms.ToolTipIcon.Info);
-                localHistory.MarkPresented(e.Id,Applied(e).Name);Vault.WritePrivate("history.bin",localHistory);
+                localHistory.MarkPresented(e.Id,Applied(e).Name);MarkPresented(e);Vault.WritePrivate("history.bin",localHistory);
             }
-            if(nextReceiptRetry<=now){nextReceiptRetry=now+5000;foreach(var e in events.Values.Where(e=>e.Active(now)&&localActions.IsAcknowledged(e.Id)&&e.Receipt.State!="acknowledged"&&e.Receipt.State!="suppressed"))_=ReconcileAcknowledgement(e);}
+            if(nextReceiptRetry<=now){nextReceiptRetry=now+5000;foreach(var e in events.Values.Where(e=>e.Active(now)&&localActions.IsAcknowledged(e.Id)&&e.Receipt.State!="acknowledged"&&e.Receipt.State!="suppressed").Take(8))_=ReconcileAcknowledgement(e);foreach(var e in events.Values.Where(e=>!localActions.IsAcknowledged(e.Id)&&DeliveryState(e)!=null).Take(8))_=ReconcileDelivery(e);}
         }
         if(events.Values.Any(e=>e.State=="pending"&&e.ExpiresAt<=now&&expiredRendered.Add(e.Id)))Render();
         if(overlay?.Tag is string oid&&events.TryGetValue(oid,out var e)&&(!Eligible(e)||!e.Interactive&&PresetPolicy.Deadline(e,Applied(e))<=now))overlay.Close();
     }
+    string? DeliveryState(Event e)=>ReceiptRecovery.Next(e.Active(now),e.Receipt.State,seen.Contains(e.Id),seen.Contains(e.Id+":presented"));
+    async Task ReconcileDelivery(Event e){
+        var state=DeliveryState(e);if(!connected||state==null||!deliveryInFlight.Add(e.Id))return;
+        try{await connection.Post("receipt",new{event_id=e.Id,state},Token);}catch{}finally{deliveryInFlight.Remove(e.Id);}
+    }
+    bool SaveSeen(){try{Vault.Write("seen.json",seen);return true;}catch{Status.Text=Strings.Get("ui.local.actions.save.failed");return false;}}
+    void MarkPresented(Event e){seen.Add(e.Id);seen.Add(e.Id+":presented");if(SaveSeen())_=ReconcileDelivery(e);}
     async Task ReconcileAcknowledgement(Event e){
         if(!connected||!e.Active(now)||e.Interactive||!localActions.IsAcknowledged(e.Id)||!acknowledgementsInFlight.Add(e.Id))return;
         var ct=session?.Token??CancellationToken.None;
@@ -98,6 +106,7 @@ public partial class MainWindow:Window {
     void Accept(Snapshot s){
         device=s.Device;Status.Text=Strings.Get("online");if(!ReceptionMatches(device))_=SyncReception();if(!catalogSynced){catalogSynced=true;_=SyncPresets();}ManagementTab.Visibility=device.Admin?Visibility.Visible:Visibility.Collapsed;
         var ids=s.Events.Select(x=>x.Id).ToHashSet();foreach(var id in events.Keys.Where(k=>!ids.Contains(k)).ToArray())events.Remove(id);
+        seen.RemoveWhere(k=>!ids.Contains(k.Split(':')[0]));
         localHistory.Merge(s.Events,now,prefs.HistoryDays);
         foreach(var e in s.Events){
             events[e.Id]=e;
@@ -106,11 +115,11 @@ public partial class MainWindow:Window {
             if(localActions.IsSnoozed(e.Id,now)||localActions.IsDue(e.Id,now))continue;
             var reminder=Protocol.CanReminder(e,s.Device,now,seen.Contains(e.Id+":reminder"));
             if((reminder||Protocol.CanAlert(e,s.Device,now,seen.Contains(e.Id)))&&(!e.Interactive||prefs.Interactive)){
-                seen.Add(e.Id);if(reminder)seen.Add(e.Id+":reminder");Vault.Write("seen.json",seen.TakeLast(2048).ToHashSet());if(!reminder)_=Receipt(e,"received");
+                seen.Add(e.Id);if(reminder)seen.Add(e.Id+":reminder");if(!SaveSeen())continue;if(!reminder)_=ReconcileDelivery(e);
                 var preset=Applied(e);var deadline=e.Interactive?e.ExpiresAt:PresetPolicy.Deadline(e,preset);
                 if(prefs.SnoozeUntil<=now&&deadline>now){
-                    if(prefs.Overlay&&!(prefs.SuppressFullscreen&&DesktopIntegration.Fullscreen())){ShowOverlay(e);localHistory.MarkPresented(e.Id,preset.Name);if(!reminder)_=Receipt(e,"displayed");}
-                    else if(!prefs.SuppressFullscreen||!DesktopIntegration.Fullscreen()){tray.ShowBalloonTip(3000,e.Title,e.Interactive||preset.ShowBody?e.Body:"",Forms.ToolTipIcon.Info);localHistory.MarkPresented(e.Id,preset.Name);}
+                    if(prefs.Overlay&&!(prefs.SuppressFullscreen&&DesktopIntegration.Fullscreen())){ShowOverlay(e);localHistory.MarkPresented(e.Id,preset.Name);MarkPresented(e);}
+                    else if(!prefs.SuppressFullscreen||!DesktopIntegration.Fullscreen()){tray.ShowBalloonTip(3000,e.Title,e.Interactive||preset.ShowBody?e.Body:"",Forms.ToolTipIcon.Info);localHistory.MarkPresented(e.Id,preset.Name);MarkPresented(e);}
                     if(!prefs.Mute&&!(prefs.Quiet&&Protocol.QuietAt(DateTime.Now.Hour,prefs.QuietStart,prefs.QuietEnd))&&now-lastSoundAt>=1000){
                         StopAudio();if(preset.Sound=="custom"){playingId=e.Id;playingDeadline=deadline;}audio.Play(preset,deadline,ok=>{if(playingId==e.Id){playingId=null;_=Receipt(e,ok?"playback_completed":"playback_failed");}});lastSoundAt=now;
                     }

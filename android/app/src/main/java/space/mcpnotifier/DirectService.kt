@@ -41,6 +41,7 @@ class DirectService:Service(){
     private val snoozeJobs=java.util.concurrent.ConcurrentHashMap<String,Job>()
     private val localActions by lazy{LocalActions(this)}
     private val ackInFlight=java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val deliveryInFlight=java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val manager get()=getSystemService(NotificationManager::class.java)
     private val prefListener=android.content.SharedPreferences.OnSharedPreferenceChangeListener{_,key->
         if(key=="mute"&&vault.prefs.getBoolean("mute",false)){audio.clear()}
@@ -54,7 +55,11 @@ class DirectService:Service(){
         manager.createNotificationChannel(NotificationChannel("connection","Direct connection",NotificationManager.IMPORTANCE_LOW))
         manager.createNotificationChannel(NotificationChannel("alerts","Notifications",NotificationManager.IMPORTANCE_HIGH))
         manager.createNotificationChannel(NotificationChannel("silent","Silent notifications",NotificationManager.IMPORTANCE_LOW).apply{setSound(null,null);enableVibration(false)})
-        scope.launch{while(isActive){delay(5000);if(RuntimeState.status.value=="Connected")RuntimeState.events.value.filter{it.active(System.currentTimeMillis())&&localActions.get(it.id)?.until==-1L&&it.receipt!="acknowledged"&&it.receipt!="suppressed"}.forEach{reconcileAck(it)}}}
+        scope.launch{while(isActive){delay(5000);if(RuntimeState.status.value=="Connected"){
+            val events=RuntimeState.events.value;val seen=vault.prefs.getStringSet("seen",emptySet())!!.toSet()
+            events.filter{it.active(System.currentTimeMillis())&&localActions.get(it.id)?.until==-1L&&it.receipt!="acknowledged"&&it.receipt!="suppressed"}.take(8).forEach{reconcileAck(it)}
+            events.filter{localActions.get(it.id)?.until!=-1L&&ReceiptRecovery.next(it.active(System.currentTimeMillis()),it.receipt,it.id in seen,it.id+":presented" in seen)!=null}.take(8).forEach{reconcileDelivery(it,seen)}
+        }}}
     }
     private fun launchIntent()=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     private fun actionIntent(kind:String,e:Event):PendingIntent {
@@ -82,6 +87,12 @@ class DirectService:Service(){
         }
     }
     private fun reportLocal(e:Event,state:String){val api=currentApi?:return;scope.launch{runCatching{api.post("receipt",JSONObject().put("event_id",e.id).put("state",state))}}}
+    private fun reconcileDelivery(e:Event,seen:Set<String>){
+        val api=currentApi?:return
+        val state=ReceiptRecovery.next(e.active(System.currentTimeMillis()),e.receipt,e.id in seen,e.id+":presented" in seen)?:return
+        if(!deliveryInFlight.add(e.id))return
+        scope.launch{try{api.post("receipt",JSONObject().put("event_id",e.id).put("state",state))}catch(cancel:CancellationException){throw cancel}catch(_:Exception){}finally{deliveryInFlight.remove(e.id)}}
+    }
     private fun reconcileAck(e:Event){
         val api=currentApi?:return
         if(e.interactive||!e.active(System.currentTimeMillis())||e.receipt=="suppressed"||!ackInFlight.add(e.id))return
@@ -146,7 +157,7 @@ class DirectService:Service(){
                     val liveIds=snapshot.events.map{it.id}.toSet()
                     audio.retain(snapshot.events.filter{it.active(System.currentTimeMillis())&&it.receipt!="acknowledged"&&it.type in snapshot.types&&(!it.interactive||vault.prefs.getBoolean("interactive",false))&&snapshot.pause!=-1L&&snapshot.pause<=System.currentTimeMillis()}.map{it.id}.toSet())
                     displayedRevisions.keys.filter{it !in liveIds}.forEach{manager.cancel(it,2);displayedRevisions.remove(it)}
-                    val seen=vault.prefs.getStringSet("seen",emptySet())!!.toMutableSet()
+                    val seen=vault.prefs.getStringSet("seen",emptySet())!!.filter{it.substringBefore(":") in liveIds}.toMutableSet()
                     val now=System.currentTimeMillis()
                     for(e in snapshot.events){
                         if(!e.active(now)){manager.cancel(e.id,2);displayedRevisions.remove(e.id);continue}
@@ -173,9 +184,9 @@ class DirectService:Service(){
                         val channel=if(update)manager.activeNotifications.firstOrNull{it.tag==e.id&&it.id==2}?.notification?.channelId?:"silent" else if(!playSound&&!presentation.vibration)"silent" else channelFor(preset,playSound,presentation.vibration)
                         val osChannel=manager.getNotificationChannel(channel)
                         if(osChannel.importance==NotificationManager.IMPORTANCE_NONE)continue
-                        if(reminder){seen.add(reminderKey);prefs.edit().putStringSet("seen",seen.takeLastSafe(2048)).apply()}
+                        if(reminder){seen.add(reminderKey);if(!prefs.edit().putStringSet("seen",seen.toSet()).commit())continue}
                         if(!update&&!replay&&!reminder){
-                            seen.add(e.id);prefs.edit().putStringSet("seen",seen.takeLastSafe(2048)).apply()
+                            seen.add(e.id);if(!prefs.edit().putStringSet("seen",seen.toSet()).commit())continue
                             runCatching{api.post("receipt",JSONObject().put("event_id",e.id).put("state","received"))}
                         }
                         val builder=Notification.Builder(this,channel).setContentTitle(if(e.interactive||preset.titleOverride.isBlank())e.title else preset.titleOverride).setSmallIcon(icon(preset.icon)).setColor(android.graphics.Color.parseColor(preset.accent)).setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(launchIntent()).setAutoCancel(true).setOnlyAlertOnce(!reminder).setTimeoutAfter((deadline-now).coerceAtLeast(1))
@@ -186,7 +197,7 @@ class DirectService:Service(){
                         e.progress?.let{builder.setProgress(100,it,false)}
                         manager.notify(e.id,2,builder.build());displayedRevisions[e.id]=e.revision
                         runCatching{RuntimeState.history.value=HistoryStore(this).markPresented(e.id,preset.name)}
-                        if(!update&&!replay&&!reminder)runCatching{api.post("receipt",JSONObject().put("event_id",e.id).put("state","displayed"))}
+                        if(!update){seen.add(e.id);seen.add(e.id+":presented");if(prefs.edit().putStringSet("seen",seen.toSet()).commit())reconcileDelivery(e,seen.toSet())}
                         if(playSound){
                             lastSoundAt=now
                             if(preset.sound=="custom"&&channel!="silent"&&osChannel.importance>=NotificationManager.IMPORTANCE_DEFAULT)audio.submit(AudioJob(e.id,preset,deadline))
