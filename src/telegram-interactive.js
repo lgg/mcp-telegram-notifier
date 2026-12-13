@@ -169,14 +169,18 @@ export async function telegramWebhook(req,res){
     const botId=await bot();
     if(callback){
       const selection=/^s:([0-9a-f-]{36}):([0-9a-f]{12})$/.exec(callback.data??"");
+      const recovery=/^a:([0-9a-f]{32}):([0-9a-f]{12}):([0-9a-f]{12})$/.exec(callback.data??"");
       const m=/^n:([0-9a-f-]{36}):([0-9a-f]{12}):([0-5])$/.exec(callback.data??"");
-      if((!m&&!selection)||String(callback.message?.from?.id)!==botId)throw new DomainError(403,"Invalid callback.");
-      if(selection){
-        input={event_id:selection[1],nonce:selection[2],chat_id:String(callback.message.chat.id),sender_id:String(callback.from.id),bot_id:botId};
-        sanitizeAndAuthorizeChatId(input.chat_id);
-        const selected=await companions.execute({op:"telegram_select_collection",input},actor);
-        try{await telegramInteraction("answerCallbackQuery",{callback_query_id:callback.id,text:telegramCopy(selected).selected});}catch{}
-        try{await telegramInteraction("editMessageText",{chat_id:input.chat_id,message_id:callback.message.message_id,text:telegramCopy(selected).selected,reply_markup:{inline_keyboard:[]}});}catch{}
+      if((!m&&!selection&&!recovery)||String(callback.message?.from?.id)!==botId)throw new DomainError(403,"Invalid callback.");
+      if(selection||recovery){
+        const event_id=selection?selection[1]:recovery[1].replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/,"$1-$2-$3-$4-$5");
+        input={event_id,nonce:(selection??recovery)[2],chat_id:String(callback.message.chat.id),sender_id:String(callback.from.id),bot_id:botId,update_id:update.update_id,message_id:callback.message.message_id,...(recovery?{recovery_token:recovery[3]}:{})};
+        try{sanitizeAndAuthorizeChatId(input.chat_id);}catch{throw new DomainError(403,"Unauthorized response.");}
+        const selected=await companions.execute({op:"telegram_select_collection",input},actor),copy=telegramCopy(selected);
+        const text=recovery?copy.attached:copy.selected;
+        try{await telegramInteraction("answerCallbackQuery",{callback_query_id:callback.id,text});}catch{}
+        try{await telegramInteraction("editMessageText",{chat_id:input.chat_id,message_id:callback.message.message_id,text,reply_markup:{inline_keyboard:[]}});}catch{}
+        if(recovery&&selected.state==="pending")await reconcileNotification(selected);
         return writeJson(res,200,{ok:true});
       }
       // Option selection is resolved inside the repository against the immutable request.
@@ -185,13 +189,13 @@ export async function telegramWebhook(req,res){
       const msg=update?.message,reply=msg?.reply_to_message;
       if(!msg||msg.is_automatic_forward||msg.sender_chat||msg.from?.is_bot||(!reply&&msg.chat?.type!=="private")||(reply&&String(reply.from?.id)!==botId))throw new DomainError(403,"Invalid reply.");
       if(!TELEGRAM_DECISION_MAKER_IDS.includes(String(msg.from?.id)))throw new DomainError(403,"Unauthorized response.");
-      sanitizeAndAuthorizeChatId(String(msg.chat.id));
+      try{sanitizeAndAuthorizeChatId(String(msg.chat.id));}catch{throw new DomainError(403,"Unauthorized response.");}
       const photo=Array.isArray(msg.photo)?msg.photo.at(-1):undefined,doc=msg.document,audio=msg.voice??msg.audio;
       const attachment=photo?{kind:"photo",file_id:photo.file_id,size:photo.file_size}:doc?{kind:"document",file_id:doc.file_id,size:doc.file_size,filename:doc.file_name,mime_type:doc.mime_type}:audio?{kind:msg.voice?"voice":"audio",file_id:audio.file_id,size:audio.file_size,filename:audio.file_name,mime_type:audio.mime_type,duration_seconds:audio.duration}:undefined;
       input={chat_id:String(msg.chat.id),sender_id:String(msg.from?.id),message_id:reply?.message_id,unbound:!reply,bot_id:botId,kind:"text",value:typeof msg.text==="string"?msg.text:attachment?msg.caption:undefined,part_message_id:msg.message_id,forwarded:Boolean(msg.forward_origin),forward_origin:msg.forward_origin,entities:typeof msg.text==="string"?msg.entities:msg.caption_entities,...(attachment?{attachment}:{})};
     }
     const e=await companions.execute({op:"telegram_answer",input:{...input,update_id:update.update_id}},actor);
-    if(callback?.id)try{await telegramInteraction("answerCallbackQuery",{callback_query_id:callback.id,text:isCollected(e)&&e.state==="pending"?telegramCopy(e).continue:e.decision?.kind==="approve"?telegramCopy(e).approve:e.decision?.kind==="reject"?telegramCopy(e).reject:e.decision?.kind==="clarify"?telegramCopy(e).clarify:telegramCopy(e).answered});}catch{}
+    if(callback?.id)try{await telegramInteraction("answerCallbackQuery",{callback_query_id:callback.id,text:e.state==="cancelled"?telegramCopy(e).cancelled:isCollected(e)&&e.state==="pending"?telegramCopy(e).continue:e.decision?.kind==="approve"?telegramCopy(e).approve:e.decision?.kind==="reject"?telegramCopy(e).reject:e.decision?.kind==="clarify"?telegramCopy(e).clarify:telegramCopy(e).answered});}catch{}
     if(isCollected(e)&&e.state==="pending")await reconcileNotification(e);
     else {await terminalTelegram(e);if(e.clarification_request_id){const child=await companions.execute({op:"telegram_get",input:{event_id:e.clarification_request_id}},actor);await dispatchInteractive(child);}}
   }catch(error){
@@ -200,12 +204,13 @@ export async function telegramWebhook(req,res){
     let recovery={locale,options:[]};
     if(input&&TELEGRAM_DECISION_MAKER_IDS.includes(input.sender_id))try{
       sanitizeAndAuthorizeChatId(input.chat_id);
-      recovery=await companions.execute({op:"telegram_collection_options",input:{...input,locale}},actor);
+      const recoverable=!callback&&[403,404,409].includes(error.status);
+      recovery=await companions.execute({op:recoverable?"telegram_prepare_recovery":"telegram_collection_options",input:{...input,locale,update_id:update.update_id}},actor);
     }catch{}
     if(callback?.id)try{await telegramInteraction("answerCallbackQuery",{callback_query_id:callback.id,text:collectionErrorText(recovery.locale,error.status,Boolean(recovery.options.length))});}catch{}
     else if(input?.part_message_id&&[400,403,404,409,429].includes(error.status)&&TELEGRAM_DECISION_MAKER_IDS.includes(input.sender_id))try{
       const chat=sanitizeAndAuthorizeChatId(input.chat_id);
-      if(await incrementWithTtl(stateKey("telegram","reply-error",String(update.update_id)),300)===1)await telegramInteraction("sendMessage",{chat_id:chat,text:"⚠️ "+collectionErrorText(recovery.locale,error.status,Boolean(recovery.options.length)),disable_notification:true,reply_parameters:{message_id:input.part_message_id,allow_sending_without_reply:false},...collectionRecoveryMarkup(recovery)});
+      if(await incrementWithTtl(stateKey("telegram","reply-error",String(update.update_id)),300)===1)await telegramInteraction("sendMessage",{chat_id:chat,text:"⚠️ "+collectionErrorText(recovery.locale,error.status,Boolean(recovery.options.length),Boolean(recovery.token)),disable_notification:true,reply_parameters:{message_id:input.part_message_id,allow_sending_without_reply:false},...collectionRecoveryMarkup(recovery)});
     }catch{}
   }
   return writeJson(res,200,{ok:true});

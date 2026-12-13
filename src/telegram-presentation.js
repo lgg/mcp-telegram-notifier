@@ -4,8 +4,8 @@ import { REPLY_LIMITS, REPLY_MAX_PARTS } from "./reply-limits.js";
 import { formatDeadline } from "./presentation-preferences.js";
 const esc=v=>String(v??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
 const copy={
- en:{approve:"✅ Approve",reject:"❌ Reject",clarify:"🟡 Clarify",finish:"✅ Finish reply",more:"➕ Add more",reply:"Send or forward text, photos, documents or audio directly in this private bot chat. If several requests are open, select Add more on the intended card or use Reply. Select Finish reply only when done.",single:"Reply to this message with your answer.",received:"Received",parts:"parts",deadline:"Until",project:"Project",source:"Source",task:"Task",action:"Action",risk:"Risk",context:"Context",progress:"Progress",link:"Resource",chat:"Chat",answered:"✅ Response recorded",cancelled:"⚪ Request cancelled",expired:"⌛ Request expired",delivery_failed:"❌ Delivery failed",pending:"⏳ Awaiting response",nonsecret:"Nonsecret response",recorded:"Part received.",continue:"Send or forward another message in this chat.",selected:"Collection selected. Resend the material here.",empty:"Send at least one reply before finishing."},
- ru:{approve:"✅ Подтвердить",reject:"❌ Отклонить",clarify:"🟡 Уточнить",finish:"✅ Завершить ответ",more:"➕ Добавить ещё",reply:"Отправляйте или пересылайте текст, фото, документы и аудио прямо в личный чат бота. Если открыто несколько запросов, нажмите «Добавить ещё» на нужной карточке или ответьте на неё. В конце нажмите «Завершить ответ».",single:"Ответьте на это сообщение.",received:"Получено",parts:"частей",deadline:"До",project:"Проект",source:"Источник",task:"Задача",action:"Действие",risk:"Риск",context:"Контекст",progress:"Прогресс",link:"Ресурс",chat:"Чат",answered:"✅ Ответ принят",cancelled:"⚪ Запрос отменён",expired:"⌛ Срок истёк",delivery_failed:"❌ Ошибка доставки",pending:"⏳ Ожидается ответ",nonsecret:"Ответ без секретов",recorded:"Часть получена.",continue:"Отправьте или перешлите ещё сообщение в этот чат.",selected:"Запрос выбран. Перешлите материал сюда ещё раз.",empty:"Сначала отправьте хотя бы один ответ."}
+ en:{approve:"✅ Approve",reject:"❌ Reject",clarify:"🟡 Clarify",finish:"✅ Finish reply",more:"➕ Add more",reply:"Send or forward text, photos, documents or audio directly in this private bot chat. If several requests are open, select Add more on the intended card or use Reply. Select Finish reply only when done.",single:"Reply to this message with your answer.",received:"Received",parts:"parts",deadline:"Until",project:"Project",source:"Source",task:"Task",action:"Action",risk:"Risk",context:"Context",progress:"Progress",link:"Resource",chat:"Chat",answered:"✅ Response recorded",cancelled:"⚪ Request cancelled",expired:"⌛ Request expired",delivery_failed:"❌ Delivery failed",pending:"⏳ Awaiting response",nonsecret:"Nonsecret response",recorded:"Part received.",continue:"Send or forward another message in this chat.",selected:"Collection selected. Resend the material here.",attached:"✅ Material attached to the selected request.",cancel:"✖ Cancel collection",empty:"Send at least one reply before finishing."},
+ ru:{approve:"✅ Подтвердить",reject:"❌ Отклонить",clarify:"🟡 Уточнить",finish:"✅ Завершить ответ",more:"➕ Добавить ещё",reply:"Отправляйте или пересылайте текст, фото, документы и аудио прямо в личный чат бота. Если открыто несколько запросов, нажмите «Добавить ещё» на нужной карточке или ответьте на неё. В конце нажмите «Завершить ответ».",single:"Ответьте на это сообщение.",received:"Получено",parts:"частей",deadline:"До",project:"Проект",source:"Источник",task:"Задача",action:"Действие",risk:"Риск",context:"Контекст",progress:"Прогресс",link:"Ресурс",chat:"Чат",answered:"✅ Ответ принят",cancelled:"⚪ Запрос отменён",expired:"⌛ Срок истёк",delivery_failed:"❌ Ошибка доставки",pending:"⏳ Ожидается ответ",nonsecret:"Ответ без секретов",recorded:"Часть получена.",continue:"Отправьте или перешлите ещё сообщение в этот чат.",selected:"Запрос выбран. Перешлите материал сюда ещё раз.",attached:"✅ Материал добавлен в выбранный запрос.",cancel:"✖ Отменить сбор",empty:"Сначала отправьте хотя бы один ответ."}
 };
 export const telegramCopy=e=>e.locale==="ru"?copy.ru:copy.en;
 export function isCollected(e){return e.type==="text"&&e.reply_mode==="collect";}
@@ -47,7 +47,7 @@ export function telegramMarkup(e){
  const c=telegramCopy(e);
  if(e.type==="text"&&!isCollected(e))return {force_reply:true,selective:false,input_field_placeholder:c.nonsecret};
  const button=(text,index,style)=>({text,callback_data:"n:"+e.id+":"+e.telegram.nonce+":"+index,...(style?{style}:{})});
- if(isCollected(e))return {inline_keyboard:[[button(c.finish,0,"success")],[button(c.more,1,"primary")]]};
+ if(isCollected(e))return {inline_keyboard:[[button(c.finish,0,"success")],[button(c.more,1,"primary")],[button(c.cancel,2,"danger")]]};
  if(e.type==="confirmation")return {inline_keyboard:[[button(c.approve,0,"success")],[button(c.reject,1,"danger")],[button(c.clarify,2)]]};
  return {inline_keyboard:e.choices.map((x,i)=>[button(x.label,i)])};
 }
@@ -63,14 +63,15 @@ export function renderRetiredCollectionAck(e){
   const c=telegramCopy(e);
   return e.state==="pending"?(e.locale==="ru"?"✅ Часть уже получена. Продолжайте в чате или на исходной карточке.":"✅ Part already received. Continue in the chat or original card."):(c[e.state]??c.recorded);
 }
-export function collectionErrorText(locale,status,hasOptions){
+export function collectionErrorText(locale,status,hasOptions,canAttach=false){
   const ru=locale==="ru";
   if(status===429)return ru?"Материал не принят: достигнут лимит. Завершите сбор или отправьте меньший материал.":"Material not collected: a limit was reached. Finish or send a smaller item.";
   if(status===400)return ru?"Материал не принят: проверьте формат, размер и наличие текста; не отправляйте секреты.":"Material not collected: check format, size and text; do not send secrets.";
+  if(canAttach)return ru?"Материал временно сохранён. Выберите активный запрос для прикрепления (в течение 5 минут).":"Material temporarily saved. Choose an active request to attach it (within 5 minutes).";
   return hasOptions?(ru?"Материал не привязан. Выберите активный запрос ниже и перешлите его ещё раз.":"Material not collected. Select an active request below and resend it."):(ru?"Материал не принят: активного подходящего запроса нет. Создайте новый запрос и отправьте материал повторно.":"Material not collected: no matching active request. Create a new request and resend.");
 }
-export function collectionRecoveryMarkup({options,locale}){
+export function collectionRecoveryMarkup({options,locale,token}){
   if(!options.length)return {};
-  const prefix=locale==="ru"?"Выбрать: ":"Select: ";
-  return {reply_markup:{inline_keyboard:options.map(o=>[{text:[...prefix+o.title].slice(0,60).join(""),callback_data:"s:"+o.id+":"+o.nonce}])}};
+  const prefix=locale==="ru"?(token?"Прикрепить: ":"Выбрать: "):(token?"Attach: ":"Select: ");
+  return {reply_markup:{inline_keyboard:options.map(o=>[{text:[...(prefix+o.title)].slice(0,60).join(""),callback_data:token?"a:"+o.id.replaceAll("-","")+":"+o.nonce+":"+token:"s:"+o.id+":"+o.nonce}])}};
 }
