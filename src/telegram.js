@@ -17,6 +17,7 @@ import {
 } from "./config.js";
 
 import { createHash } from "node:crypto";
+import { setTimeout as sleep } from "node:timers/promises";
 import { readReplyFile } from "./telegram-reply-file.js";
 import { REPLY_MAX_FILE_BYTES } from "./reply-limits.js";
 import { detectReplyAudio } from "./reply-audio.js";
@@ -61,21 +62,24 @@ function prepareText(text, maxLength, parseMode, fieldName) {
   return `${input.slice(0, Math.max(0, maxLength - 40))}\n\n…[truncated by MCP: ${input.length} chars]`;
 }
 
-async function waitForTelegramRateLimit() {
+async function waitForTelegramRateLimit(signal) {
+  if(signal?.aborted)throw Error("Telegram API request cancelled.");
   if (TELEGRAM_MIN_INTERVAL_MS <= 0) return;
   const waitMs = spacing.reserve();
   if (waitMs === null) throw new Error("Telegram queue is busy; retry later.");
-  if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
+  if (waitMs > 0) {
+    try{await sleep(waitMs,undefined,{signal});}catch(error){if(signal?.aborted)throw Error("Telegram API request cancelled.");throw error;}
+  }
 }
 
-export async function telegramInteraction(method,payload={}) {
+export async function telegramInteraction(method,payload={},signal) {
   if(!["getMe","getWebhookInfo","setWebhook","sendMessage","answerCallbackQuery","editMessageReplyMarkup","editMessageText","getFile"].includes(method))throw new Error("Unsupported interactive provider operation.");
-  return telegramJson(method,payload);
+  return telegramJson(method,payload,signal);
 }
 
 export async function downloadTelegramReplyFile(attachment,signal){
   if(signal?.aborted)throw Error("Reply attachment retrieval cancelled.");
-  const file=await telegramInteraction("getFile",{file_id:attachment.file_id});
+  const file=await telegramInteraction("getFile",{file_id:attachment.file_id},signal);
   if(file?.file_size!==undefined&&file.file_size!==attachment.size)throw Error("Telegram reply file size changed.");
   if(signal?.aborted)throw Error("Reply attachment retrieval cancelled.");
   const path=file?.file_path;
@@ -92,9 +96,9 @@ export async function downloadTelegramReplyFile(attachment,signal){
     return {bytes,mime_type,sha256:createHash("sha256").update(bytes).digest("hex")};
   }catch{throw Error("Telegram reply file could not be retrieved or verified.");}
 }
-async function telegramJson(method, payload) {
+async function telegramJson(method, payload, signal) {
   ensureTelegramToken();
-  await waitForTelegramRateLimit();
+  await waitForTelegramRateLimit(signal);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), TELEGRAM_TIMEOUT_MS);
   try {
@@ -103,10 +107,11 @@ async function telegramJson(method, payload) {
       headers: { "content-type": "application/json" },
       body: JSON.stringify(payload),
       redirect: "error",
-      signal: controller.signal
+      signal: signal?AbortSignal.any([controller.signal,signal]):controller.signal
     });
     return await parseTelegramResponse(response);
   } catch (error) {
+    if(signal?.aborted)throw Error("Telegram API request cancelled.");
     throw normalizeTelegramTransportError(error);
   } finally {
     clearTimeout(timeout);
