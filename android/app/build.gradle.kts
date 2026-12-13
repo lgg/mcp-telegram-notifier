@@ -11,8 +11,8 @@ android {
         manifestPlaceholders["appLabel"] = "MCP Notifier"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10000
-        versionName = "1.0.0"
+        versionCode = 10001
+        versionName = "1.0.1"
     }
     buildTypes.getByName("debug") {
         applicationIdSuffix = ".preview"

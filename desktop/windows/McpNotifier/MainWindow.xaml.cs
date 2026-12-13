@@ -31,6 +31,8 @@ public partial class MainWindow:Window {
     readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromSeconds(1)};
     readonly DispatcherTimer positionSave=new(){Interval=TimeSpan.FromMilliseconds(350)};
     readonly Dictionary<string,Event> events=new();
+    readonly ResponseDrafts responseDrafts=new();
+    readonly Dictionary<string,TextBox> inboxInputs=new();
     HashSet<string> seen=Vault.Read("seen.json",new HashSet<string>());
     LocalHistory localHistory=Vault.ReadPrivate("history.bin",new LocalHistory());
     readonly HashSet<string> expiredRendered=new();
@@ -42,7 +44,7 @@ public partial class MainWindow:Window {
         prefs=saved.Preferences??new Preferences();presets=(saved.Presets??Preset.Defaults().ToList()).Where(p=>p!=null&&p.Valid()).Take(128).ToList();
         InitializeComponent();ServerUrl.Text=prefs.Server;DeviceName.Text=prefs.Name;Mute.IsChecked=prefs.Mute;Appearance.SelectedIndex=AppearanceIndex();Interactive.IsChecked=prefs.Interactive;OverlayEnabled.IsChecked=prefs.Overlay;ClickThrough.IsChecked=prefs.ClickThrough;Quiet.IsChecked=prefs.Quiet;QuietStart.Text=prefs.QuietStart.ToString();QuietEnd.Text=prefs.QuietEnd.ToString();HistoryDays.Text=prefs.HistoryDays.ToString();Autostart.IsChecked=prefs.Autostart;SuppressFullscreen.IsChecked=prefs.SuppressFullscreen;Hotkeys.IsChecked=prefs.Hotkeys;ApplyTheme();RenderPresets();
         SourceInitialized+=(_,_)=>ApplyHotkeys();SystemEvents.UserPreferenceChanged+=SystemThemeChanged;
-        var menu=new Forms.ContextMenuStrip();menu.Items.Add("Open inbox",null,(_,_)=>Dispatcher.Invoke(()=>{Show();Activate();}));menu.Items.Add("Quit",null,(_,_)=>Dispatcher.Invoke(Quit));tray.ContextMenuStrip=menu;tray.DoubleClick+=(_,_)=>Dispatcher.Invoke(()=>{Show();Activate();});
+        var menu=new Forms.ContextMenuStrip();menu.Items.Add(Strings.Get("ui.open.inbox"),null,(_,_)=>Dispatcher.Invoke(()=>{Show();Activate();}));menu.Items.Add(Strings.Get("ui.quit"),null,(_,_)=>Dispatcher.Invoke(Quit));tray.ContextMenuStrip=menu;tray.DoubleClick+=(_,_)=>Dispatcher.Invoke(()=>{Show();Activate();});
         timer.Tick+=(_,_)=>Tick();timer.Start();positionSave.Tick+=(_,_)=>FlushPosition();initialized=true;
         var token=Vault.Token();if(token!=null&&!string.IsNullOrEmpty(prefs.Server))Start(token);Render();
     }
@@ -58,7 +60,7 @@ public partial class MainWindow:Window {
         connected=false;catalogSynced=false;device=null;StopAudio();overlay?.Close();ManagementTab.Visibility=Visibility.Collapsed;Render();
     }
     void SaveActions(){try{Vault.WritePrivate("local-actions.bin",localActions);}catch{Status.Text=Strings.Get("ui.local.actions.save.failed");}}
-    void ResetActions(){localActions.Clear();acknowledgementsInFlight.Clear();SaveActions();}
+    void ResetActions(){responseDrafts.Clear();localActions.Clear();acknowledgementsInFlight.Clear();SaveActions();}
     bool Eligible(Event e)=>connected&&device is Device target&&Protocol.CanPresent(e,target,now,prefs.Interactive);
     void Tick(){
         if(playingId!=null&&playingDeadline<=now)StopAudio();
@@ -132,12 +134,17 @@ public partial class MainWindow:Window {
         Render();
         if(overlay?.Tag is string oid){
             if(!events.TryGetValue(oid,out var current)||!Eligible(current)||!current.Interactive&&PresetPolicy.Deadline(current,Applied(current))<=now)overlay.Close();
-            else if(current.Revision>overlayRevision){overlay.Content=new ScrollViewer{Content=Card(current,current.Interactive,true),VerticalScrollBarVisibility=ScrollBarVisibility.Auto};overlayRevision=current.Revision;}
+            else if(current.Revision>overlayRevision)RefreshOverlayCard(current);
         }
     }
     async Task Receipt(Event e,string state){try{await connection.Post("receipt",new{event_id=e.Id,state},session?.Token??CancellationToken.None);}catch{}}
     static string GroupMode(int index)=>index switch{1=>"project",2=>"task",3=>"source",_=>"none"};
-    void Render(){if(!initialized)return;Inbox.Children.Clear();History.Children.Clear();
+    void Render(){if(!initialized)return;
+        responseDrafts.Retain(events.Values.Where(e=>e.Interactive&&e.Active(now)).Select(e=>e.Id));
+        var focused=System.Windows.Input.Keyboard.FocusedElement as TextBox;
+        var focusedId=focused!=null&&focused.Tag is string id&&inboxInputs.TryGetValue(id,out var oldInput)&&ReferenceEquals(oldInput,focused)?id:null;
+        var caret=focused?.CaretIndex??0;var selectionStart=focused?.SelectionStart??0;var selectionLength=focused?.SelectionLength??0;
+        inboxInputs.Clear();Inbox.Children.Clear();History.Children.Clear();
         void Fill(StackPanel panel,IEnumerable<Event> records,string mode,bool inbox){
             foreach(var group in records.GroupBy(e=>LocalHistory.Group(e,mode))){
                 if(mode!="none")panel.Children.Add(new TextBlock{Text=group.Key??Strings.Get("history.unassigned"),FontSize=17,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,8,0,8),TextWrapping=TextWrapping.Wrap});
@@ -147,12 +154,22 @@ public partial class MainWindow:Window {
         Fill(Inbox,events.Values.Where(x=>x.Interactive&&x.Active(now)&&x.Receipt.State!="suppressed"&&prefs.Interactive&&(device?.Accepts(x.Type)??!connected)&&LocalHistory.Matches(x,InboxFilter.Text)).OrderBy(x=>x.ExpiresAt),GroupMode(InboxGrouping.SelectedIndex),true);
         Fill(History,localHistory.Items.Values.Where(x=>LocalHistory.Matches(x,Filter.Text)).OrderByDescending(x=>x.ObservedAt??x.CreatedAt),GroupMode(HistoryGrouping.SelectedIndex),false);
         if(Inbox.Children.Count==0)Inbox.Children.Add(new TextBlock{Text=Strings.Get("ui.no.pending.requests")});if(History.Children.Count==0)History.Children.Add(new TextBlock{Text=Strings.Get("ui.no.notifications.yet")});
+        if(focusedId!=null&&inboxInputs.TryGetValue(focusedId,out var input)&&input.Focus()){
+            input.CaretIndex=Math.Min(caret,input.Text.Length);if(selectionLength>0)input.Select(Math.Min(selectionStart,input.Text.Length),Math.Min(selectionLength,Math.Max(0,input.Text.Length-selectionStart)));
+        }
     }
     void GroupingChanged(object sender,SelectionChangedEventArgs e)=>Render();
     Border Card(Event e,bool actions,bool isOverlay=false,bool history=false){
         var p=new StackPanel();p.Children.Add(new TextBlock{Text=e.Title,FontSize=17,FontWeight=FontWeights.SemiBold});
-        foreach(var line in new[]{e.Project,e.Task,e.Source,e.Interactive||!isOverlay||Applied(e).ShowBody?e.Body:null,e.Action,e.Risk,e.Context}.Where(x=>!string.IsNullOrWhiteSpace(x)))p.Children.Add(new TextBlock{Text=line,Margin=new Thickness(0,5,0,0),TextWrapping=TextWrapping.Wrap});
-        p.Children.Add(new TextBlock{Text=e.Active(now)?$"{e.State} · expires {DateTimeOffset.FromUnixTimeMilliseconds(e.ExpiresAt).ToLocalTime():HH:mm:ss}":e.State,Foreground=(Brush)FindResource("Muted"),Margin=new Thickness(0,6,0,0)});
+        void Line(string? value,string? label=null,bool muted=false){
+            if(string.IsNullOrWhiteSpace(value))return;
+            var text=new TextBlock{Text=label==null?value:Strings.Get(label)+": "+value,Margin=new Thickness(0,5,0,0),TextWrapping=TextWrapping.Wrap};
+            if(muted)text.SetResourceReference(TextBlock.ForegroundProperty,"Muted");p.Children.Add(text);
+        }
+        Line(string.Join(" · ",new[]{e.Project,e.Task,e.Source}.Where(x=>!string.IsNullOrWhiteSpace(x))),null,true);
+        Line(e.Interactive||!isOverlay||Applied(e).ShowBody?e.Body:null);
+        Line(e.Action,"event.action");Line(e.Risk,"event.risk");Line(e.Context,"event.context");
+        Line(e.Active(now)?Strings.Format("event.expires",new Dictionary<string,string>{{"time",DateTimeOffset.FromUnixTimeMilliseconds(e.ExpiresAt).ToLocalTime().ToString("HH:mm:ss")}}):Strings.Get("state."+e.State),null,true);
         if(history){
             void Detail(string key,string token,string value)=>p.Children.Add(new TextBlock{Text=Strings.Format(key,new Dictionary<string,string>{{token,value}}),Foreground=(Brush)FindResource("Muted"),TextWrapping=TextWrapping.Wrap});
             if(e.ObservedAt is long observed)Detail("history.observed","time",DateTimeOffset.FromUnixTimeMilliseconds(observed).ToLocalTime().ToString("g"));
@@ -163,14 +180,23 @@ public partial class MainWindow:Window {
         }
         if(e.Progress is int n)p.Children.Add(new ProgressBar{Minimum=0,Maximum=100,Value=n,Height=5,Margin=new Thickness(0,6,0,0)});
         foreach(var u in new[]{Protocol.Link(e.ResourceUrl),Protocol.Link(e.ChatUrl)}.Where(x=>x!=null)){var b=new Button{Content=Strings.Get("ui.open.link"),HorizontalAlignment=HorizontalAlignment.Left};b.Click+=(_,_)=>{if(u!=null)Process.Start(new ProcessStartInfo(u.AbsoluteUri){UseShellExecute=true});};p.Children.Add(b);}
-        if(actions&&connected&&e.Active(now)){
+        if(actions&&connected&&e.Active(now)&&!responseDrafts.IsBusy(e.Id)){
             var row=new WrapPanel();
             void Action(string label,string kind,string? value=null){var b=new Button{Content=label};b.Click+=async(_,_)=>{b.IsEnabled=false;if(!await Answer(e,kind,value))b.IsEnabled=true;};row.Children.Add(b);}
-            if(e.Type=="confirmation"){Action("Approve","approve");Action("Reject","reject");Action("Clarify","clarify");}
+            if(e.Type=="confirmation"){Action(Strings.Get("approve"),"approve");Action(Strings.Get("reject"),"reject");Action(Strings.Get("clarify"),"clarify");}
             else if(e.Type=="choice")foreach(var c in e.Choices??Array.Empty<Choice>())Action(c.Label,"choice",c.Id);
-            else if(e.Type=="text"){var input=new TextBox{MinWidth=220,MaxLength=2000,Margin=new Thickness(0,8,0,0)};p.Children.Add(input);var send=new Button{Content=Strings.Get("submit")};send.Click+=async(_,_)=>{send.IsEnabled=false;if(!await Answer(e,"text",input.Text))send.IsEnabled=true;};row.Children.Add(send);}
+            else if(e.Type=="text"){
+                var input=new TextBox{MinWidth=120,MaxLength=2000,AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,MinHeight=44,MaxHeight=160,VerticalScrollBarVisibility=ScrollBarVisibility.Auto,Text=responseDrafts.Get(e.Id),Tag=e.Id,Margin=new Thickness(0,8,0,0)};
+                System.Windows.Automation.AutomationProperties.SetName(input,Strings.Get("ui.nonsecret.response"));p.Children.Add(input);
+                if(!isOverlay)inboxInputs[e.Id]=input;
+                var send=new Button{Content=Strings.Get("submit"),IsEnabled=!string.IsNullOrWhiteSpace(input.Text)};
+                input.GotKeyboardFocus+=(_,_)=>{var draft=responseDrafts.Get(e.Id);if(input.Text!=draft){input.Text=draft;input.CaretIndex=draft.Length;}};
+                input.TextChanged+=(_,_)=>{responseDrafts.Set(e.Id,input.Text);send.IsEnabled=!responseDrafts.IsBusy(e.Id)&&!string.IsNullOrWhiteSpace(input.Text);};
+                send.Click+=async(_,_)=>{send.IsEnabled=false;if(!await Answer(e,"text",input.Text))send.IsEnabled=!string.IsNullOrWhiteSpace(input.Text);};row.Children.Add(send);
+            }
             p.Children.Add(row);
         }
+        if(actions&&e.Active(now)&&responseDrafts.IsBusy(e.Id))Line(Strings.Get("ui.response.syncing"),null,true);
         if(isOverlay&&e.Active(now)&&e.Id!="local"){
             var local=new WrapPanel();
             var stop=new Button{Content=Strings.Get("stop")};stop.Click+=(_,_)=>{if(playingId==e.Id){StopAudio();_=Receipt(e,"playback_stopped");}};local.Children.Add(stop);
@@ -178,12 +204,23 @@ public partial class MainWindow:Window {
             if(!e.Interactive){var ack=new Button{Content=Strings.Get("ui.acknowledge")};ack.Click+=(_,_)=>{if(!localActions.Acknowledge(e,now))return;SaveActions();if(playingId==e.Id)StopAudio();_=ReconcileAcknowledgement(e);overlay?.Close();};local.Children.Add(ack);}
             p.Children.Add(local);
         }
-        return new Border{Child=p,Background=(Brush)FindResource("Surface"),Padding=new Thickness(14),CornerRadius=new CornerRadius(10),Margin=new Thickness(0,0,0,10)};
+        var card=new Border{Child=p,Padding=new Thickness(14),CornerRadius=new CornerRadius(10),Margin=new Thickness(0,0,0,10)};card.SetResourceReference(Border.BackgroundProperty,"Surface");return card;
     }
-    async Task<bool> Answer(Event e,string kind,string? value){if(!connected||device==null||!events.TryGetValue(e.Id,out var current)||!Protocol.CanAnswer(current,device,now,prefs.Interactive))return false;try{await connection.Post("answer",value is null?new Dictionary<string,object>{{"event_id",e.Id},{"kind",kind}}:new Dictionary<string,object>{{"event_id",e.Id},{"kind",kind},{"value",value}},session?.Token??CancellationToken.None);Status.Text=Strings.Get("ui.response.recorded");return true;}catch{Status.Text=Strings.Get("ui.response.not.confirmed.synchronize.before.retrying");return false;}}
+    async Task<bool> Answer(Event e,string kind,string? value){if(!connected||device==null||!events.TryGetValue(e.Id,out var current)||!Protocol.CanAnswer(current,device,now,prefs.Interactive)||(kind=="text"&&string.IsNullOrWhiteSpace(value))||!responseDrafts.TryBegin(e.Id))return false;bool accepted=false;try{await connection.Post("answer",value is null?new Dictionary<string,object>{{"event_id",e.Id},{"kind",kind}}:new Dictionary<string,object>{{"event_id",e.Id},{"kind",kind},{"value",value}},session?.Token??CancellationToken.None);accepted=true;Status.Text=Strings.Get("ui.response.recorded");return true;}catch{Status.Text=Strings.Get("ui.response.not.confirmed.synchronize.before.retrying");return false;}finally{responseDrafts.Finish(e.Id,accepted);Render();if(overlay?.Tag is string overlayId&&overlayId==e.Id&&events.TryGetValue(e.Id,out var displayed)&&Eligible(displayed))RefreshOverlayCard(displayed);}}
     void FlushPosition(){if(!positionSave.IsEnabled)return;positionSave.Stop();try{Save();}catch{Status.Text=Strings.Get("ui.local.actions.save.failed");}}
+    void RefreshOverlayCard(Event current){
+        if(overlay==null)return;
+        var focus=System.Windows.Input.Keyboard.FocusedElement as TextBox;
+        var restore=focus?.Tag is string tag&&tag==current.Id&&overlay.IsActive;
+        var caret=focus?.CaretIndex??0;
+        var card=Card(current,current.Interactive,true);
+        overlay.Content=new ScrollViewer{Content=card,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+        overlayRevision=current.Revision;
+        if(restore&&card.Child is StackPanel panel&&panel.Children.OfType<TextBox>().FirstOrDefault() is TextBox next&&next.Focus())next.CaretIndex=Math.Min(caret,next.Text.Length);
+    }
     void ShowOverlay(Event e){
         overlay?.Close();var w=new Window{Title=Strings.Get("app"),Width=360,SizeToContent=SizeToContent.Height,Topmost=true,ShowInTaskbar=false,ShowActivated=false,WindowStyle=WindowStyle.ToolWindow,ResizeMode=ResizeMode.NoResize,Background=(Brush)FindResource("Panel"),Foreground=(Brush)FindResource("Ink"),Tag=e.Id};
+        w.SetResourceReference(Window.BackgroundProperty,"Panel");w.SetResourceReference(Window.ForegroundProperty,"Ink");
         bool placed=false;
         void Capture(){var next=OverlayPlacement.Capture(w,prefs);if(next==prefs)return;prefs=next;positionSave.Stop();positionSave.Start();}
         w.Content=new ScrollViewer{Content=Card(e,e.Interactive,true),VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
@@ -276,10 +313,10 @@ public partial class MainWindow:Window {
             var names=cfg.GetProperty("devices").EnumerateArray().ToDictionary(d=>d.GetProperty("id").GetString()!,d=>d.GetProperty("name").GetString()!);
             foreach(var p in cfg.GetProperty("profiles").EnumerateArray()){
                 var id=p.GetProperty("id").GetString();var name=p.GetProperty("name").GetString();
-                var row=new WrapPanel();var button=new Button{Content=name+(id==active?" · active":""),IsEnabled=id!=active};
-                button.Click+=async(_,_)=>await ManageChange("activate",new{profile_id=id,revision=configRevision},"Activate "+name+"?");row.Children.Add(button);
+                var row=new WrapPanel();var button=new Button{Content=name+(id==active?" · "+Strings.Get("admin.active"):""),IsEnabled=id!=active};
+                button.Click+=async(_,_)=>await ManageChange("activate",new{profile_id=id,revision=configRevision},Strings.Format("admin.activate.confirm",new Dictionary<string,string>{{"name",name!}}));row.Children.Add(button);
                 var edit=new Button{Content=Strings.Get("ui.edit")};edit.Click+=async(_,_)=>await EditRouting("profile",cfg,p);row.Children.Add(edit);
-                var del=new Button{Content=Strings.Get("ui.delete"),IsEnabled=id!=active};del.Click+=async(_,_)=>await ManageChange("profile",new{id,delete=true,revision=configRevision},"Delete "+name+"?");row.Children.Add(del);Management.Children.Add(row);
+                var del=new Button{Content=Strings.Get("ui.delete"),IsEnabled=id!=active};del.Click+=async(_,_)=>await ManageChange("profile",new{id,delete=true,revision=configRevision},Strings.Format("admin.delete.confirm",new Dictionary<string,string>{{"name",name!}}));row.Children.Add(del);Management.Children.Add(row);
                 if(p.TryGetProperty("eligible_by_type",out var routes)){Management.Children.Add(new TextBlock{Text=Strings.Get("admin.routing.preview"),FontWeight=FontWeights.SemiBold});foreach(var route in routes.EnumerateObject()){var labels=route.Value.EnumerateArray().Select(x=>x.GetString()!).Where(names.ContainsKey).Select(key=>names[key]);var label=string.Join(", ",labels);Management.Children.Add(new TextBlock{Text=Strings.Get("event."+route.Name)+": "+(label.Length==0?Strings.Get("admin.none"):label),TextWrapping=TextWrapping.Wrap});}}
             }
             var addProfile=new Button{Content=Strings.Get("ui.new.profile")};addProfile.Click+=async(_,_)=>await EditRouting("profile",cfg,null);Management.Children.Add(addProfile);
@@ -287,9 +324,9 @@ public partial class MainWindow:Window {
             foreach(var g in cfg.GetProperty("groups").EnumerateArray()){
                 var id=g.GetProperty("id").GetString();var name=g.GetProperty("name").GetString();var row=new WrapPanel();var groupHeading=new StackPanel{Width=150};groupHeading.Children.Add(new TextBlock{Text=name,TextWrapping=TextWrapping.Wrap});if(g.TryGetProperty("paused_until",out var groupPause)){var groupUntil=groupPause.GetInt64();if(groupUntil==-1||groupUntil>now)groupHeading.Children.Add(new TextBlock{Text=Strings.Format("admin.paused",new Dictionary<string,string>{{"until",groupUntil==-1?Strings.Get("admin.indefinite"):DateTimeOffset.FromUnixTimeMilliseconds(groupUntil).ToLocalTime().ToString("g")}}),TextWrapping=TextWrapping.Wrap});}row.Children.Add(groupHeading);
                 var edit=new Button{Content=Strings.Get("ui.edit")};edit.Click+=async(_,_)=>await EditRouting("group",cfg,g);row.Children.Add(edit);
-                var del=new Button{Content=Strings.Get("ui.delete")};del.Click+=async(_,_)=>await ManageChange("group",new{id,delete=true,revision=configRevision},"Delete "+name+"?");row.Children.Add(del);
+                var del=new Button{Content=Strings.Get("ui.delete")};del.Click+=async(_,_)=>await ManageChange("group",new{id,delete=true,revision=configRevision},Strings.Format("admin.delete.confirm",new Dictionary<string,string>{{"name",name!}}));row.Children.Add(del);
                 var pause=new Button{Content=Strings.Get("admin.pause")};pause.Click+=async(_,_)=>await PauseTarget("group_id",id!,name!);row.Children.Add(pause);
-                var resume=new Button{Content=Strings.Get("ui.restore")};resume.Click+=async(_,_)=>await ManageChange("pause",new{group_id=id,seconds=0,revision=configRevision},"Restore "+name+"?");row.Children.Add(resume);Management.Children.Add(row);
+                var resume=new Button{Content=Strings.Get("ui.restore")};resume.Click+=async(_,_)=>await ManageChange("pause",new{group_id=id,seconds=0,revision=configRevision},Strings.Format("admin.restore.confirm",new Dictionary<string,string>{{"name",name!}}));row.Children.Add(resume);Management.Children.Add(row);
             }
             var addGroup=new Button{Content=Strings.Get("ui.new.group")};addGroup.Click+=async(_,_)=>await EditRouting("group",cfg,null);Management.Children.Add(addGroup);
             Management.Children.Add(new TextBlock{Text=Strings.Get("devices"),FontSize=17,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,12,0,0)});
@@ -306,7 +343,7 @@ public partial class MainWindow:Window {
                 var pause=new Button{Content=Strings.Get("admin.pause")};pause.Click+=async(_,_)=>await PauseTarget("device_id",id!,name!);row.Children.Add(pause);
                 var rename=new Button{Content=Strings.Get("admin.rename")};rename.Click+=async(_,_)=>await RenameTarget(id!,name!);row.Children.Add(rename);
                 var revoke=new Button{Content=Strings.Get("admin.revoke")};revoke.Click+=async(_,_)=>await ManageChange("revoke",new{device_id=id,revision=configRevision},Strings.Format("admin.revoke.confirm",new Dictionary<string,string>{{"name",name!}}));row.Children.Add(revoke);
-                var resume=new Button{Content=Strings.Get("ui.restore")};resume.Click+=async(_,_)=>await ManageChange("pause",new{device_id=id,seconds=0,revision=configRevision},"Restore reception on "+name+"?");row.Children.Add(resume);
+                var resume=new Button{Content=Strings.Get("ui.restore")};resume.Click+=async(_,_)=>await ManageChange("pause",new{device_id=id,seconds=0,revision=configRevision},Strings.Format("admin.restore.confirm",new Dictionary<string,string>{{"name",name!}}));row.Children.Add(resume);
                 Management.Children.Add(row);
             }
         }catch{Status.Text=Strings.Get("ui.could.not.load.central.configuration");}
@@ -323,7 +360,7 @@ public partial class MainWindow:Window {
         if(dialog.ShowDialog()!=true)return;
         await ManageChange("rename",new{device_id=id,name=dialog.Value,revision=configRevision},Strings.Format("admin.rename.confirm",new Dictionary<string,string>{{"name",name},{"new",dialog.Value}}));
     }
-    async Task EditRouting(string kind,JsonElement cfg,JsonElement? item){if(device?.Admin!=true)return;var editor=new RoutingEditor(this,kind,cfg,item);if(editor.ShowDialog()==true&&editor.Result!=null)await ManageChange(kind,editor.Result,"Save "+kind+"?");}
+    async Task EditRouting(string kind,JsonElement cfg,JsonElement? item){if(device?.Admin!=true)return;var editor=new RoutingEditor(this,kind,cfg,item);if(editor.ShowDialog()==true&&editor.Result!=null)await ManageChange(kind,editor.Result,Strings.Get(kind=="profile"?"admin.save.profile":"admin.save.group"));}
     async Task ManageChange(string op,object args,string prompt){
         if(MessageBox.Show(prompt,"MCP Notifier",MessageBoxButton.OKCancel,MessageBoxImage.Question)!=MessageBoxResult.OK)return;
         try{await connection.Manage(op,args,true,Token);await RefreshManagement();}catch{Status.Text=Strings.Get("ui.configuration.changed.or.operation.denied.refresh.and.retry");}

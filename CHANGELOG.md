@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased — v1.0.0 candidate
+## Unreleased — native baseline for next release
+
+- Preserve unsent Windows text responses across incoming snapshots and guard in-flight submissions; discard transient drafts at terminal state or account reset.
+- Use theme-aware native dialogs, accessible input labels, clear metadata hierarchy and localized status/management copy. Improve Android pairing and management loading feedback.
+
+## 1.0.0 — 2026-12-13
 
 - Build and verify the server image once on GitHub-hosted CI, push the same image to GHCR, and record its immutable digest in the verified release manifest. Coolify consumes a promoted image pointer without rebuilding; client-only and documentation merges do not trigger deployment.
 
@@ -8,7 +13,7 @@
 
 - Harden OAuth and request admission; add optional Telegram-only streamed document delivery.
 - Add versioned companion protocol, pairing, direct SSE, routing groups, presence profiles, receipts and atomic interactive decisions.
-- Add isolated native Android and Windows projects and explicit final-candidate component planning. Builds and complete verification remain pending.
+- Add isolated native Android and Windows projects and explicit final-candidate component planning. Host-side verification, signed APK, Portable ZIP and stable publication completed. Physical native acceptance remains separate.
 - Add offline QR pairing, bounded response readers, local action reconciliation, native preset backup and localization, priority playback and interactive reminders.
 - Automatically sign the stable Android sideload APK in hosted CI without manual secrets; record the certificate and checksum, reuse identical APKs, and document reinstall on certificate changes.
 - Add safe historical request import, provider webhook ownership validation, bounded response parsing and explicit confirmed/uncertain delivery outcomes.

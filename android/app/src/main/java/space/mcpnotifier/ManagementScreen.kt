@@ -19,6 +19,7 @@ import org.json.JSONObject
     val scope=rememberCoroutineScope()
     var config by remember{mutableStateOf<JSONObject?>(null)}
     var error by remember{mutableStateOf("")}
+    var loading by remember{mutableStateOf(false)}
     var confirm by remember{mutableStateOf<Triple<String,String,JSONObject>?>(null)}
     var backup by remember{mutableStateOf<JSONObject?>(null)}
     var pauseTarget by remember{mutableStateOf<Triple<String,String,String>?>(null)}
@@ -26,7 +27,7 @@ import org.json.JSONObject
     var subscriptionTarget by remember{mutableStateOf<JSONObject?>(null)}
     var editor by remember{mutableStateOf<Pair<String,JSONObject>?>(null)}
     var exportData by remember{mutableStateOf<JSONObject?>(null)}
-    suspend fun refresh(){try{config=api.manage("config");error=""}catch(_:Exception){error=L10n.t("ui.could.not.read.configuration.check.your.admin.grant.and.connection")}}
+    suspend fun refresh(){if(loading)return;loading=true;try{config=api.manage("config");error=""}catch(_:Exception){error=L10n.t("ui.could.not.read.configuration.check.your.admin.grant.and.connection")}finally{loading=false}}
     val exportPicker=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->
         if(uri!=null)scope.launch{try{val data=exportData?:return@launch;withContext(Dispatchers.IO){context.contentResolver.openOutputStream(uri)?.use{it.write(data.toString(2).toByteArray())}?:error("No output")};exportData=null}catch(_:Exception){error=L10n.t("ui.backup.export.failed")}}
     }
@@ -49,7 +50,8 @@ import org.json.JSONObject
         Text(L10n.t("ui.central.routing"),style=MaterialTheme.typography.headlineSmall)
         Text(L10n.t("ui.only.explicitly.granted.administrators.can.edit.shared.configuration.local.settings.still.take.prece"))
         if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
-        OutlinedButton(onClick={scope.launch{refresh()}}){Text(L10n.t("ui.refresh"))}
+        OutlinedButton(enabled=!loading,onClick={scope.launch{refresh()}}){Text(L10n.t("ui.refresh"))}
+        if(loading)LinearProgressIndicator(Modifier.fillMaxWidth())
         val current=config
         if(current!=null){
             Text(L10n.t("ui.presence.profiles"),style=MaterialTheme.typography.titleLarge)
@@ -60,7 +62,7 @@ import org.json.JSONObject
                 Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
                     Text(name+if(id==active)" · "+L10n.t("admin.active") else "")
                     item.optJSONObject("eligible_by_type")?.let{routes->Text(L10n.t("admin.routing.preview"),style=MaterialTheme.typography.labelMedium);listOf("notification","confirmation","choice","text").forEach{kind->val labels=Api.strings(routes.optJSONArray(kind)?:JSONArray()).mapNotNull{names[it]};Text(L10n.t("event."+kind)+": "+labels.joinToString(", ").ifBlank{L10n.t("admin.none")},style=MaterialTheme.typography.bodySmall)}}
-                    Row{TextButton(enabled=id!=active,onClick={ask("Activate "+name+"?","activate",JSONObject().put("profile_id",id))}){Text(L10n.t("ui.activate"))};TextButton(onClick={editor="profile" to JSONObject(item.toString())}){Text(L10n.t("ui.edit"))};TextButton(enabled=id!=active,onClick={ask("Delete "+name+"?","profile",JSONObject().put("id",id).put("delete",true))}){Text(L10n.t("ui.delete"))}}
+                    Row{TextButton(enabled=id!=active,onClick={ask(L10n.t("admin.activate.confirm","name" to name),"activate",JSONObject().put("profile_id",id))}){Text(L10n.t("ui.activate"))};TextButton(onClick={editor="profile" to JSONObject(item.toString())}){Text(L10n.t("ui.edit"))};TextButton(enabled=id!=active,onClick={ask(L10n.t("admin.delete.confirm","name" to name),"profile",JSONObject().put("id",id).put("delete",true))}){Text(L10n.t("ui.delete"))}}
                 }}
             }
             OutlinedButton(onClick={editor="profile" to JSONObject().put("name","").put("device_ids",JSONArray()).put("group_ids",JSONArray()).put("types",JSONArray(listOf("notification","confirmation","choice","text")))}){Text(L10n.t("ui.new.profile"))}
@@ -71,7 +73,7 @@ import org.json.JSONObject
                 Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
                     Text(name)
                     val groupUntil=g.optLong("paused_until",0);if(groupUntil==-1L||groupUntil>System.currentTimeMillis())Text(L10n.t("admin.paused","until" to if(groupUntil==-1L)L10n.t("admin.indefinite") else java.text.DateFormat.getDateTimeInstance().format(java.util.Date(groupUntil))))
-                    Row{TextButton(onClick={editor="group" to JSONObject(g.toString())}){Text(L10n.t("ui.edit"))};TextButton(onClick={ask("Delete "+name+"?","group",JSONObject().put("id",id).put("delete",true))}){Text(L10n.t("ui.delete"))}}
+                    Row{TextButton(onClick={editor="group" to JSONObject(g.toString())}){Text(L10n.t("ui.edit"))};TextButton(onClick={ask(L10n.t("admin.delete.confirm","name" to name),"group",JSONObject().put("id",id).put("delete",true))}){Text(L10n.t("ui.delete"))}}
                     Row{TextButton(onClick={pauseTarget=Triple("group_id",id,name)}){Text(L10n.t("admin.pause"))};TextButton(onClick={ask(L10n.t("admin.restore.confirm","name" to name),"pause",JSONObject().put("group_id",id).put("seconds",0))}){Text(L10n.t("ui.restore"))}}
                 }}
             }
@@ -94,7 +96,7 @@ import org.json.JSONObject
                 var ids by remember(item){mutableStateOf(Api.strings(item.optJSONArray("device_ids")?:JSONArray()).toSet())}
                 var groupIds by remember(item){mutableStateOf(Api.strings(item.optJSONArray("group_ids")?:JSONArray()).toSet())}
                 var types by remember(item){mutableStateOf(Api.strings(item.optJSONArray("types")?:JSONArray()).toSet())}
-                Text(L10n.t("ui.edit.1")+op,style=MaterialTheme.typography.titleLarge)
+                Text(L10n.t(if(op=="profile")"admin.edit.profile" else "admin.edit.group"),style=MaterialTheme.typography.titleLarge)
                 OutlinedTextField(name,{name=it.take(100)},label={Text(L10n.t("ui.name"))})
                 for(i in 0 until devices.length()){
                     val d=devices.getJSONObject(i);val id=d.getString("id")
@@ -105,9 +107,9 @@ import org.json.JSONObject
                         val g=groups.getJSONObject(i);val id=g.getString("id")
                         Row{Checkbox(id in groupIds,{groupIds=if(it)groupIds+id else groupIds-id});Text(g.getString("name"),Modifier.padding(top=12.dp))}
                     }
-                    listOf("notification","confirmation","choice","text").forEach{t->Row{Checkbox(t in types,{types=if(it)types+t else types-t});Text(t,Modifier.padding(top=12.dp))}}
+                    listOf("notification","confirmation","choice","text").forEach{t->Row{Checkbox(t in types,{types=if(it)types+t else types-t});Text(L10n.t("event."+t),Modifier.padding(top=12.dp))}}
                 }
-                Row{Button(enabled=name.isNotBlank(),onClick={val args=JSONObject().put("name",name).put("device_ids",JSONArray(ids.toList()));if(item.has("id"))args.put("id",item.getString("id"));if(op=="profile")args.put("group_ids",JSONArray(groupIds.toList())).put("types",JSONArray(types.toList()));ask("Save "+op+"? ",op,args);editor=null}){Text(L10n.t("ui.save"))};TextButton(onClick={editor=null}){Text(L10n.t("ui.cancel"))}}
+                Row{Button(enabled=name.isNotBlank(),onClick={val args=JSONObject().put("name",name).put("device_ids",JSONArray(ids.toList()));if(item.has("id"))args.put("id",item.getString("id"));if(op=="profile")args.put("group_ids",JSONArray(groupIds.toList())).put("types",JSONArray(types.toList()));ask(L10n.t(if(op=="profile")"admin.save.profile" else "admin.save.group"),op,args);editor=null}){Text(L10n.t("ui.save"))};TextButton(onClick={editor=null}){Text(L10n.t("ui.cancel"))}}
             }
             Text(L10n.t("ui.configuration.backup"),style=MaterialTheme.typography.titleLarge)
             OutlinedButton(onClick={scope.launch{try{exportData=api.manage("export");exportPicker.launch("notifier-config.json")}catch(_:Exception){error=L10n.t("ui.backup.export.failed")}}}){Text(L10n.t("ui.export"))}

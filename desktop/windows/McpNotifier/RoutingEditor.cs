@@ -9,7 +9,7 @@ namespace McpNotifier;
 internal sealed class RoutingEditor:Window {
     public Dictionary<string,object>? Result{get;private set;}
     public RoutingEditor(Window owner,string kind,JsonElement cfg,JsonElement? item){
-        Owner=owner;Title=Strings.Get("ui.edit.1")+kind;Width=480;Height=600;WindowStartupLocation=WindowStartupLocation.CenterOwner;
+        Owner=owner;SetResourceReference(Window.BackgroundProperty,"Surface");SetResourceReference(Window.ForegroundProperty,"Ink");Title=Strings.Get(kind=="profile"?"admin.edit.profile":"admin.edit.group");Width=480;Height=600;WindowStartupLocation=WindowStartupLocation.CenterOwner;
         var panel=new StackPanel{Margin=new Thickness(20)};Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
         var profile=kind=="profile";
         string[] Existing(string key)=>item is JsonElement value&&value.TryGetProperty(key,out var arr)?arr.EnumerateArray().Select(x=>x.GetString()??"").ToArray():Array.Empty<string>();
@@ -21,9 +21,9 @@ internal sealed class RoutingEditor:Window {
             foreach(var (id,name) in options){var box=new CheckBox{Content=name,IsChecked=selected.Contains(id),Margin=new Thickness(0,4,0,4)};panel.Children.Add(box);list.Add((id,box));}
             return list;
         }
-        var devices=Options("Devices","device_ids",cfg.GetProperty("devices").EnumerateArray().Select(x=>(x.GetProperty("id").GetString()!,x.GetProperty("name").GetString()!)));
-        var groups=profile?Options("Groups","group_ids",cfg.GetProperty("groups").EnumerateArray().Select(x=>(x.GetProperty("id").GetString()!,x.GetProperty("name").GetString()!))):new();
-        var types=profile?Options("Event types","types",new[]{"notification","confirmation","choice","text"}.Select(x=>(x,x))):new();
+        var devices=Options(Strings.Get("devices"),"device_ids",cfg.GetProperty("devices").EnumerateArray().Select(x=>(x.GetProperty("id").GetString()!,x.GetProperty("name").GetString()!)));
+        var groups=profile?Options(Strings.Get("ui.groups"),"group_ids",cfg.GetProperty("groups").EnumerateArray().Select(x=>(x.GetProperty("id").GetString()!,x.GetProperty("name").GetString()!))):new();
+        var types=profile?Options(Strings.Get("admin.event.types"),"types",new[]{"notification","confirmation","choice","text"}.Select(x=>(x,Strings.Get("event."+x)))):new();
         if(profile&&item==null)foreach(var (_,box) in types)box.IsChecked=true;
         var save=new Button{Content=Strings.Get("ui.save"),IsDefault=true,Margin=new Thickness(0,16,0,0)};panel.Children.Add(save);
         var error=new TextBlock();panel.Children.Add(error);

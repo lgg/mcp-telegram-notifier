@@ -8,7 +8,7 @@ namespace McpNotifier;
 internal sealed class CentralSubscriptionDialog:Window{
     public string[] Types{get;private set;}=Array.Empty<string>();
     public CentralSubscriptionDialog(Window owner,string device,IEnumerable<string> types){
-        Owner=owner;Title=Strings.Get("admin.subscriptions");Width=420;SizeToContent=SizeToContent.Height;WindowStartupLocation=WindowStartupLocation.CenterOwner;ResizeMode=ResizeMode.NoResize;
+        Owner=owner;SetResourceReference(Window.BackgroundProperty,"Surface");SetResourceReference(Window.ForegroundProperty,"Ink");Title=Strings.Get("admin.subscriptions");Width=420;SizeToContent=SizeToContent.Height;WindowStartupLocation=WindowStartupLocation.CenterOwner;ResizeMode=ResizeMode.NoResize;
         var panel=new StackPanel{Margin=new Thickness(20)};Content=panel;
         panel.Children.Add(new TextBlock{Text=device,FontWeight=FontWeights.SemiBold});
         panel.Children.Add(new TextBlock{Text=Strings.Get("admin.subscriptions.help"),TextWrapping=TextWrapping.Wrap,Margin=new Thickness(0,8,0,8)});
