@@ -7,6 +7,8 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.net.ConnectivityManager
+import android.net.Network
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONObject
@@ -14,38 +16,53 @@ import kotlin.random.Random
 
 object RuntimeState {
     val events=MutableStateFlow<List<Event>>(emptyList())
+    val history=MutableStateFlow<List<Event>>(emptyList())
+    val admin=MutableStateFlow(false)
     val status=MutableStateFlow("Disconnected")
 }
 class DirectService:Service(){
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
     private lateinit var vault:Vault
     private var connection:Job?=null
+    @Volatile private var currentApi:Api?=null
+    private val connectivity get()=getSystemService(ConnectivityManager::class.java)
+    private val networkCallback=object:ConnectivityManager.NetworkCallback(){
+        override fun onAvailable(network:Network){currentApi?.disconnectStream()}
+        override fun onLost(network:Network){currentApi?.disconnectStream();RuntimeState.status.value="Network unavailable"}
+    }
     private val displayedRevisions=mutableMapOf<String,Int>()
     private var lastSoundAt=0L
     private val manager get()=getSystemService(NotificationManager::class.java)
     override fun onBind(intent:Intent?):IBinder?=null
     override fun onCreate(){super.onCreate();vault=Vault(this)
+        RuntimeState.history.value=HistoryStore(this).list()
+        runCatching{connectivity.registerDefaultNetworkCallback(networkCallback)}
         manager.createNotificationChannel(NotificationChannel("connection","Direct connection",NotificationManager.IMPORTANCE_LOW))
         manager.createNotificationChannel(NotificationChannel("alerts","Notifications",NotificationManager.IMPORTANCE_HIGH))
         manager.createNotificationChannel(NotificationChannel("silent","Silent notifications",NotificationManager.IMPORTANCE_LOW).apply{setSound(null,null);enableVibration(false)})
     }
     private fun launchIntent()=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
+        if(intent?.action=="start")vault.prefs.edit().putBoolean("directEnabled",true).apply()
+        if(!vault.prefs.getBoolean("directEnabled",false)){stopSelf();return START_NOT_STICKY}
         val foreground=Notification.Builder(this,"connection").setContentTitle("MCP Notifier").setContentText("Direct connection enabled").setSmallIcon(android.R.drawable.ic_dialog_info).setContentIntent(launchIntent()).setOngoing(true).build()
         if(Build.VERSION.SDK_INT>=34)startForeground(1,foreground,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)else startForeground(1,foreground)
         if(connection?.isActive!=true)connection=scope.launch{runConnection()}
-        return START_NOT_STICKY
+        return START_STICKY
     }
     private suspend fun runConnection(){
         var delaySeconds=1L
         while(currentCoroutineContext().isActive){
             val token=vault.token();val origin=vault.prefs.getString("server",null)
             if(token==null||origin==null){RuntimeState.status.value="Not paired";stopSelf();return}
-            val api=Api(origin,token)
+            val api=Api(origin,token);currentApi=api
             try{
                 api.post("presets",JSONObject().put("presets",PresetStore(this).catalog()))
                 api.stream({snapshot->
-                    RuntimeState.events.value=snapshot.events
+                    RuntimeState.events.value=snapshot.events;RuntimeState.admin.value=snapshot.admin
+                    runCatching{RuntimeState.history.value=HistoryStore(this).merge(snapshot.events,vault.prefs.getInt("historyDays",2))}
+                    val liveIds=snapshot.events.map{it.id}.toSet()
+                    displayedRevisions.keys.filter{it !in liveIds}.forEach{manager.cancel(it,2);displayedRevisions.remove(it)}
                     val seen=vault.prefs.getStringSet("seen",emptySet())!!.toMutableSet()
                     val now=System.currentTimeMillis()
                     for(e in snapshot.events){
@@ -81,7 +98,9 @@ class DirectService:Service(){
                     }
                 },{RuntimeState.status.value="Connected";delaySeconds=1})
             }catch(e:CancellationException){throw e}
+            catch(e:HttpFailure){if(e.status==401){RuntimeState.admin.value=false;RuntimeState.events.value=emptyList();RuntimeState.status.value="Pairing revoked";vault.prefs.edit().putBoolean("directEnabled",false).apply();stopSelf();return}else RuntimeState.status.value="Disconnected · reconnecting"}
             catch(_:Exception){RuntimeState.status.value="Disconnected · reconnecting"}
+            finally{currentApi=null}
             delay(delaySeconds*1000+Random.nextLong(250));delaySeconds=(delaySeconds*2).coerceAtMost(30)
         }
     }
@@ -99,6 +118,6 @@ class DirectService:Service(){
         }
         return id
     }
-    override fun onDestroy(){AlertPlayer.stop();connection?.cancel();scope.cancel();RuntimeState.status.value="Disconnected";super.onDestroy()}
+    override fun onDestroy(){AlertPlayer.stop();currentApi?.disconnectStream();runCatching{connectivity.unregisterNetworkCallback(networkCallback)};connection?.cancel();scope.cancel();RuntimeState.admin.value=false;if(RuntimeState.status.value!="Pairing revoked")RuntimeState.status.value="Disconnected";super.onDestroy()}
     private fun Set<String>.takeLastSafe(n:Int)=toList().takeLast(n).toSet()
 }

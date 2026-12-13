@@ -37,15 +37,21 @@ class MainActivity:ComponentActivity(){
         var quietEnd by remember{mutableIntStateOf(prefs.getInt("quietEnd",7))}
         var remote by remember{mutableStateOf(prefs.getBoolean("remotePreset",true))}
         var fixed by remember{mutableStateOf(prefs.getString("fixedPreset","")?:"")}
+        var historyDays by remember{mutableIntStateOf(prefs.getInt("historyDays",2))}
         var dark by remember{mutableStateOf(prefs.getBoolean("dark",true))}
         var busy by remember{mutableStateOf(false)}
         var message by remember{mutableStateOf("")}
         var tab by remember{mutableIntStateOf(if(paired)0 else 2)}
         var filter by remember{mutableStateOf("")}
         val events by RuntimeState.events.collectAsState();val status by RuntimeState.status.collectAsState()
+        val history by RuntimeState.history.collectAsState();val admin by RuntimeState.admin.collectAsState()
+        val historyStore=remember{HistoryStore(this)}
+        LaunchedEffect(Unit){RuntimeState.history.value=historyStore.merge(emptyList(),historyDays)}
+        LaunchedEffect(admin){if(!admin&&tab==5)tab=2}
         var now by remember{mutableLongStateOf(System.currentTimeMillis())}
         LaunchedEffect(Unit){while(true){delay(1000);now=System.currentTimeMillis()}}
-        fun start(){if(Build.VERSION.SDK_INT>=33)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),10);startForegroundService(Intent(this,DirectService::class.java))}
+        fun start(){if(Build.VERSION.SDK_INT>=33)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),10);startForegroundService(Intent(this,DirectService::class.java).setAction("start"))}
+        fun stop(){prefs.edit().putBoolean("directEnabled",false).apply();stopService(Intent(this,DirectService::class.java))}
         fun api()=Api(server,vault.token())
         fun changeSubscription(enabled:Boolean){
             interactive=enabled;prefs.edit().putBoolean("interactive",enabled).apply()
@@ -53,16 +59,16 @@ class MainActivity:ComponentActivity(){
         }
         MaterialTheme(colorScheme=if(dark)darkColorScheme()else lightColorScheme()){
             Scaffold(topBar={TopAppBar(title={Column{Text("MCP Notifier");Text(status,style=MaterialTheme.typography.labelMedium)}})},
-                bottomBar={NavigationBar{listOf("Inbox","History","Connection","Presets","Settings").forEachIndexed{i,label->NavigationBarItem(selected=tab==i,onClick={tab=i},icon={Text(listOf("▤","◷","↔","♫","⚙")[i])},label={Text(label)})}}}){padding->
+                bottomBar={NavigationBar{(listOf("Inbox","History","Connection","Presets","Settings")+if(admin)listOf("Devices")else emptyList()).forEachIndexed{i,label->NavigationBarItem(selected=tab==i,onClick={tab=i},icon={Text(listOf("▤","◷","↔","♫","⚙","▦")[i])},label={Text(label)})}}}){padding->
                 LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(vertical=12.dp)){
                     if(message.isNotEmpty())item{Text(message,color=MaterialTheme.colorScheme.secondary)}
                     when(tab){
                         0,1->{
                             if(tab==1)item{OutlinedTextField(filter,{filter=it},label={Text("Search history")},modifier=Modifier.fillMaxWidth())}
-                            val selected=events.filter{if(tab==0)it.interactive&&it.active(now)&&interactive else listOf(it.title,it.body,it.source,it.project,it.task).any{s->s?.contains(filter,true)==true}}.sortedByDescending{it.createdAt}
+                            val selected=(if(tab==0)events else history).filter{if(tab==0)it.interactive&&it.active(now)&&interactive else listOf(it.title,it.body,it.source,it.project,it.task).any{s->s?.contains(filter,true)==true}}.sortedByDescending{it.createdAt}
                             if(selected.isEmpty())item{Text(if(tab==0)"No pending requests."else"No notifications yet.")}
-                            items(selected,key={it.id}){e->EventCard(e,now,tab==0){kind,value->
-                                scope.launch{runCatching{api().post("answer",JSONObject().put("event_id",e.id).put("kind",kind).apply{value?.let{put("value",it)}})}.onSuccess{message="Response sent"} .onFailure{message="Response not confirmed. Wait for synchronization."}}
+                            items(selected,key={it.id}){e->EventCard(e,now,tab==0&&status=="Connected"){kind,value->
+                                try{api().post("answer",JSONObject().put("event_id",e.id).put("kind",kind).apply{value?.let{put("value",it)}});message="Response recorded";true}catch(_:Exception){message="Response not confirmed. Wait for synchronization.";false}
                             }}
                         }
                         2->item{
@@ -74,13 +80,13 @@ class MainActivity:ComponentActivity(){
                                     OutlinedTextField(code,{code=it.filter(Char::isDigit).take(8)},label={Text("8-digit invitation")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword),visualTransformation=PasswordVisualTransformation(),singleLine=true)
                                     Button(enabled=code.length==8&&!busy,onClick={busy=true;scope.launch{
                                         try{val origin=Policy.origin(server);val result=Api(origin).post("pair",JSONObject().put("code",code).put("name",name).put("platform","android").put("protocol_version",1).put("types",Api.subscriptions(interactive)))
-                                            vault.save(origin,result.getString("token"));prefs.edit().putString("name",name).apply();server=origin;code="";paired=true;start();tab=0
+                                            historyStore.reset();RuntimeState.history.value=emptyList();vault.save(origin,result.getString("token"));prefs.edit().putString("name",name).apply();server=origin;code="";paired=true;start();tab=0
                                         }catch(_:Exception){message="Pairing failed. Verify URL and invitation."}finally{busy=false}
                                     }}){Text("Pair device")}
                                 }else{
                                     Button(onClick={start()}){Text("Start direct connection")}
-                                    OutlinedButton(onClick={stopService(Intent(this@MainActivity,DirectService::class.java))}){Text("Stop direct connection")}
-                                    OutlinedButton(onClick={scope.launch{runCatching{api().post("unpair",JSONObject())}.onSuccess{stopService(Intent(this@MainActivity,DirectService::class.java));vault.clear();paired=false;RuntimeState.events.value=emptyList();message="Device disconnected."}.onFailure{message="Could not revoke device. Retry or revoke via MCP."}}}){Text("Disconnect device")}
+                                    OutlinedButton(onClick={stop()}){Text("Stop direct connection")}
+                                    OutlinedButton(onClick={scope.launch{runCatching{api().post("unpair",JSONObject())}.onSuccess{stop();vault.clear();historyStore.reset();RuntimeState.history.value=emptyList();paired=false;RuntimeState.events.value=emptyList();message="Device disconnected."}.onFailure{message="Could not revoke device. Retry or revoke via MCP."}}}){Text("Disconnect device")}
                                 }
                                 Text("Direct mode uses an ongoing foreground notification. Android or device battery restrictions may interrupt delivery.",style=MaterialTheme.typography.bodySmall)
                             }
@@ -98,18 +104,24 @@ class MainActivity:ComponentActivity(){
                                 if(quiet){Text("From "+quietStart+":00");Slider(quietStart.toFloat(),{quietStart=it.toInt();prefs.edit().putInt("quietStart",quietStart).apply()},valueRange=0f..23f,steps=22);Text("Until "+quietEnd+":00");Slider(quietEnd.toFloat(),{quietEnd=it.toInt();prefs.edit().putInt("quietEnd",quietEnd).apply()},valueRange=0f..23f,steps=22)}
                                 OutlinedButton(onClick={AlertPlayer.stop()}){Text("Stop active sound")}
                                 Setting("Dark appearance",dark){dark=it;prefs.edit().putBoolean("dark",it).apply()}
+                                Text("History retention: "+historyDays+" days (0 disables storage)")
+                                Slider(historyDays.toFloat(),{historyDays=it.toInt();prefs.edit().putInt("historyDays",historyDays).apply();scope.launch{RuntimeState.history.value=historyStore.merge(emptyList(),historyDays)}},valueRange=0f..30f,steps=29)
+                                OutlinedButton(onClick={historyStore.clear();RuntimeState.history.value=emptyList()}){Text("Clear local history")}
                                 Text("Notification permission and channel settings are controlled by Android.")
                                 OutlinedButton(onClick={startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,packageName))}){Text("Notification settings")}
                             }
                         }
+                        5->item{if(admin)ManagementScreen(this@MainActivity,api())}
                     }
                 }
             }
         }
     }
     @Composable fun Setting(label:String,checked:Boolean,change:(Boolean)->Unit){Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(label,Modifier.weight(1f));Switch(checked,change)}}
-    @Composable fun EventCard(e:Event,now:Long,actions:Boolean,answer:(String,String?)->Unit){
+    @Composable fun EventCard(e:Event,now:Long,actions:Boolean,answer:suspend (String,String?)->Boolean){
         var input by remember(e.id){mutableStateOf("")};var sent by remember(e.id){mutableStateOf(false)}
+        val scope=rememberCoroutineScope()
+        fun submit(kind:String,value:String?){if(sent)return;sent=true;scope.launch{if(!answer(kind,value))sent=false}}
         Card(Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text(e.title,style=MaterialTheme.typography.titleLarge)
             listOf(e.project,e.source,e.body,e.action,e.risk,e.context).filterNotNull().filter{it.isNotBlank()}.forEach{Text(it)}
@@ -118,9 +130,9 @@ class MainActivity:ComponentActivity(){
             listOf(e.resourceUrl,e.chatUrl).mapNotNull{Policy.link(it)}.forEach{url->TextButton(onClick={runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}}){Text("Open link")}}
             if(actions&&e.active(now)&&!sent){
                 when(e.type){
-                    "confirmation"->{Button(onClick={sent=true;answer("approve",null)}){Text("Approve")};OutlinedButton(onClick={sent=true;answer("reject",null)}){Text("Reject")};TextButton(onClick={sent=true;answer("clarify",null)}){Text("Clarify")}}
-                    "choice"->e.choices.forEach{(id,label)->OutlinedButton(onClick={sent=true;answer("choice",id)}){Text(label)}}
-                    "text"->{OutlinedTextField(input,{input=it.take(2000)},label={Text("Nonsecret response")});Button(enabled=input.isNotBlank(),onClick={sent=true;answer("text",input)}){Text("Submit")}}
+                    "confirmation"->{Button(onClick={submit("approve",null)}){Text("Approve")};OutlinedButton(onClick={submit("reject",null)}){Text("Reject")};TextButton(onClick={submit("clarify",null)}){Text("Clarify")}}
+                    "choice"->e.choices.forEach{(id,label)->OutlinedButton(onClick={submit("choice",id)}){Text(label)}}
+                    "text"->{OutlinedTextField(input,{input=it.take(2000)},label={Text("Nonsecret response")});Button(enabled=input.isNotBlank(),onClick={submit("text",input)}){Text("Submit")}}
                 }
             }
         }}

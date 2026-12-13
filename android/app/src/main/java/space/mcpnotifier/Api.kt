@@ -10,8 +10,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.isActive
 
-data class Snapshot(val events:List<Event>,val types:Set<String>,val pause:Long)
+data class Snapshot(val events:List<Event>,val types:Set<String>,val pause:Long,val admin:Boolean=false)
+class HttpFailure(val status:Int):Exception("HTTP "+status)
 class Api(private val origin:String,private val token:String?=null){
+    @Volatile private var activeStream:HttpsURLConnection?=null
+    fun disconnectStream(){activeStream?.disconnect()}
     private fun connection(route:String,method:String):HttpsURLConnection =
         (URL(Policy.origin(origin)+"/companion/v1/"+route).openConnection() as HttpsURLConnection).apply {
             requestMethod=method;instanceFollowRedirects=false;connectTimeout=10000;readTimeout=15000
@@ -22,14 +25,14 @@ class Api(private val origin:String,private val token:String?=null){
         try{
             c.doOutput=true;c.setRequestProperty("Content-Type","application/json")
             c.outputStream.use{it.write(body.toString().toByteArray(Charsets.UTF_8))}
-            check(c.responseCode in 200..299){"HTTP "+c.responseCode}
+            if(c.responseCode !in 200..299)throw HttpFailure(c.responseCode)
             JSONObject(c.inputStream.bufferedReader().use{it.readText()})
         }finally{c.disconnect()}
     }
     suspend fun stream(onSnapshot:suspend(Snapshot)->Unit,onConnected:()->Unit)=withContext(Dispatchers.IO){
-        val c=connection("events","GET")
+        val c=connection("events","GET");activeStream=c
         try{
-            check(c.responseCode==200){"HTTP "+c.responseCode};onConnected()
+            if(c.responseCode!=200)throw HttpFailure(c.responseCode);onConnected()
             BufferedReader(InputStreamReader(c.inputStream,Charsets.UTF_8)).use{r->
                 while(kotlinx.coroutines.currentCoroutineContext().isActive){
                     val line=r.readLine()?:break
@@ -37,15 +40,21 @@ class Api(private val origin:String,private val token:String?=null){
                         check(line.length<=8*1024*1024)
                         val json=JSONObject(line.substring(6));if(json.optInt("protocol_version")!=1)continue
                         val d=json.getJSONObject("device");val events=json.getJSONArray("events")
-                        onSnapshot(Snapshot((0 until events.length()).map{event(events.getJSONObject(it))},strings(d.getJSONArray("types")).toSet(),d.getLong("paused_until")))
+                        onSnapshot(Snapshot((0 until events.length()).map{event(events.getJSONObject(it))},strings(d.getJSONArray("types")).toSet(),d.getLong("paused_until"),d.optBoolean("admin")))
                     }
                 }
             }
-        }finally{c.disconnect()}
+        }finally{activeStream=null;c.disconnect()}
     }
+    suspend fun manage(operation:String,args:JSONObject=JSONObject(),confirmed:Boolean=false)=post("manage",JSONObject().put("operation",operation).put("arguments",args).put("confirmed",confirmed))
     companion object{
         fun strings(a:JSONArray)=(0 until a.length()).map{a.getString(it)}
         fun subscriptions(interactive:Boolean)=JSONArray(if(interactive)listOf("notification","confirmation","choice","text")else listOf("notification"))
+        fun encodeEvent(e:Event)=JSONObject().put("id",e.id).put("type",e.type).put("title",e.title).put("body",e.body).put("revision",e.revision)
+            .put("created_at",e.createdAt).put("expires_at",e.expiresAt).put("state",e.state).put("receipt",JSONObject().put("state",e.receipt))
+            .put("project",e.project).put("source",e.source).put("context",e.context).put("action",e.action).put("risk",e.risk)
+            .put("resource_url",e.resourceUrl).put("chat_url",e.chatUrl).put("progress",e.progress).put("status",e.status).put("preset_id",e.presetId).put("task",e.task)
+            .put("choices",JSONArray(e.choices.map{JSONObject().put("id",it.first).put("label",it.second)}))
         fun event(j:JSONObject):Event {
             fun optional(k:String)=if(j.has(k)&&!j.isNull(k))j.getString(k) else null
             val choices=j.optJSONArray("choices")

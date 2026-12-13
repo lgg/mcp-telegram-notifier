@@ -33,5 +33,11 @@ class Vault(context:Context) {
             c.doFinal(b.copyOfRange(12,b.size)).toString(Charsets.UTF_8)
         }
     }catch(_:Exception){null}
+    fun sealHistory(bytes:ByteArray):ByteArray{
+        val c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.ENCRYPT_MODE,key());c.updateAAD("history-v1".toByteArray());return c.iv+c.doFinal(bytes)
+    }
+    fun openHistory(bytes:ByteArray):ByteArray{
+        require(bytes.size>=28);val c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,bytes.copyOfRange(0,12)));c.updateAAD("history-v1".toByteArray());return c.doFinal(bytes.copyOfRange(12,bytes.size))
+    }
     fun clear(){prefs.edit().remove("credential").remove("server").remove("seen").apply()}
 }

@@ -23,7 +23,7 @@ public static class Protocol {
         if(!Uri.TryCreate(s,UriKind.Absolute,out var u)||u.Scheme!="https"||!string.IsNullOrEmpty(u.UserInfo)||u.AbsolutePath!="/"||!string.IsNullOrEmpty(u.Query)||!string.IsNullOrEmpty(u.Fragment))throw new ArgumentException("Enter an HTTPS origin without a path.");
         return u;
     }
-    public static Uri? Link(string? s)=>Uri.TryCreate(s,UriKind.Absolute,out var u)&&u.Scheme is "http" or "https"&&string.IsNullOrEmpty(u.UserInfo)?u:null;
+    public static Uri? Link(string? s)=>Uri.TryCreate(s,UriKind.Absolute,out var u)&&(u.Scheme is "http" or "https")&&string.IsNullOrEmpty(u.UserInfo)?u:null;
     public static bool QuietAt(int hour,int start,int end)=>start!=end&&(start<end?hour>=start&&hour<end:hour>=start||hour<end);
     public static bool CanAlert(Event e,Device d,long now,bool seen)=>!seen&&e.Active(now)&&d.Types.Contains(e.Type)&&d.PausedUntil!=-1&&d.PausedUntil<=now&&e.Receipt.State=="queued";
 }
