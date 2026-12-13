@@ -410,7 +410,15 @@ export function transition(previous,command,actor,now=Date.now()) {
       const token="ndv_"+randomBytes(32).toString("hex");d.token_hash=hash(token);result={token,device:deviceView(d,s,now)};
     } else if(command.op==="snapshot") {
       if(now-d.last_seen>=30000){d.last_seen=now;changed=true;}
-      result={protocol_version:PROTOCOL_VERSION,server_time:now,device:deviceView(d,s,now),events:Object.values(s.events).filter(e=>e.recipients.includes(d.id)).map(e=>visibleEvent(e,d))};
+      // Internal SSE cursor is calculated only after authorization and expiry.
+      // Receipt changes do not always increment event.revision, so use the
+      // persisted state revision and the time-dependent effective pause.
+      const cursor=input.delta===true?{revision:s.revision+(changed?1:0),paused_until:effectivePause(s,d,now)}:null;
+      if(cursor&&!changed&&input.cursor?.revision===cursor.revision&&input.cursor?.paused_until===cursor.paused_until){
+        return {state:s,result:{unchanged:true,cursor},readOnly:true};
+      }
+      const snapshot={protocol_version:PROTOCOL_VERSION,server_time:now,device:deviceView(d,s,now),events:Object.values(s.events).filter(e=>e.recipients.includes(d.id)).map(e=>visibleEvent(e,d))};
+      result=cursor?{snapshot,cursor}:snapshot;
     } else if(command.op==="subscriptions") {
       // Legacy client endpoint is a local opt-out, not central administration.
       const types=subset(input.types,TYPES,"local subscriptions");

@@ -454,3 +454,45 @@ test("repeated native receipts and configuration commands avoid CAS without bypa
   assert.equal(writes,afterReceipt+1);
   await assert.rejects(run("receipt",{...input,state:"invalid"},device),/Invalid receipt/);
 });
+
+test("internal SSE cursor preserves receipt, expiry, pause and credential boundaries",async()=>{
+  let state=null,clock=100000,writes=0;
+  const store={read:async()=>structuredClone(state),compareAndSet:async(expected,next)=>{
+    if((state?.revision??null)!==expected)return false;
+    state=structuredClone(next);writes++;return true;
+  }};
+  const repo=new CompanionRepository(store,()=>clock),run=(op,input={},actor=admin)=>repo.execute({op,input},actor);
+  const invite=await run("invite");
+  const pair=await run("pair",{code:invite.code,protocol_version:1,platform:"android",name:"fixture"},{kind:"anonymous"});
+  const device={kind:"device",token:pair.token};
+  const snapshot=(cursor)=>run("snapshot",{delta:true,cursor},device);
+  const first=await snapshot(),baseline=writes;
+  assert.equal(first.snapshot.device.id,pair.device.id);
+  assert.equal(first.snapshot.cursor,undefined);
+  assert.equal((await snapshot(first.cursor)).unchanged,true);
+  assert.equal(writes,baseline);
+  const e=(await run("create",{type:"notification",title:"Fixture",body:"Body",request_key:"delta-sse-test",all:true,ttl_seconds:15})).event;
+  const queued=await snapshot(first.cursor);
+  assert.equal(queued.snapshot.events[0].receipt.state,"queued");
+  await run("receipt",{event_id:e.id,state:"received"},device);
+  const received=await snapshot(queued.cursor);
+  assert.equal(received.snapshot.events[0].receipt.state,"received");
+  assert.equal(received.snapshot.events[0].revision,queued.snapshot.events[0].revision);
+  await run("pause",{device_id:pair.device.id,seconds:1,revision:state.config_revision});
+  const paused=await snapshot(received.cursor);
+  assert.equal(paused.snapshot.device.paused_until,clock+1000);
+  clock+=1001;
+  const unpaused=await snapshot(paused.cursor);
+  assert.equal(unpaused.snapshot.device.paused_until,0);
+  assert.equal(unpaused.cursor.revision,paused.cursor.revision);
+  clock+=14000;
+  const expired=await snapshot(unpaused.cursor);
+  assert.equal(expired.snapshot.events[0].state,"expired");
+  assert.equal(expired.cursor.revision,state.revision);
+  assert.equal((await snapshot(expired.cursor)).unchanged,true);
+  clock+=15000;
+  const seen=await snapshot(expired.cursor);
+  assert.equal(seen.snapshot.device.last_seen,clock);
+  await run("revoke",{device_id:pair.device.id,revision:state.config_revision});
+  await assert.rejects(snapshot(seen.cursor),/Unauthorized/);
+});
