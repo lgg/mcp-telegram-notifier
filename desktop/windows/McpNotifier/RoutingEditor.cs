@@ -9,7 +9,7 @@ namespace McpNotifier;
 internal sealed class RoutingEditor:Window {
     public Dictionary<string,object>? Result{get;private set;}
     public RoutingEditor(Window owner,string kind,JsonElement cfg,JsonElement? item){
-        Owner=owner;Title=Strings.Get("ui.edit.1")+kind;Width=480;Height=600;WindowStartupLocation=WindowStartupLocation.CenterOwner;
+        Owner=owner;SetResourceReference(Window.BackgroundProperty,"Surface");SetResourceReference(Window.ForegroundProperty,"Ink");Title=Strings.Get("ui.edit.1")+kind;Width=480;Height=600;WindowStartupLocation=WindowStartupLocation.CenterOwner;
         var panel=new StackPanel{Margin=new Thickness(20)};Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
         var profile=kind=="profile";
         string[] Existing(string key)=>item is JsonElement value&&value.TryGetProperty(key,out var arr)?arr.EnumerateArray().Select(x=>x.GetString()??"").ToArray():Array.Empty<string>();

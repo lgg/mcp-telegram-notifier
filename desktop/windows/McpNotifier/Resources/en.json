@@ -157,5 +157,15 @@
   "event.choice": "Choice",
   "event.text": "Text response",
   "reception.starting": "Connecting to server",
-  "admin.routing.preview": "Routing policy recipients (last refresh; feature flags apply)"
+  "admin.routing.preview": "Routing policy recipients (last refresh; feature flags apply)",
+  "ui.nonsecret.response": "Nonsecret response",
+  "event.action": "Action",
+  "event.risk": "Risk",
+  "event.context": "Context",
+  "event.expires": "Pending · expires {time}",
+  "state.pending": "Pending",
+  "state.answered": "Answered",
+  "state.cancelled": "Cancelled",
+  "state.expired": "Expired",
+  "state.delivery_failed": "Delivery failed"
 }

@@ -8,7 +8,7 @@ namespace McpNotifier;
 internal sealed class PresetEditor:Window {
     public Preset? Result{get;private set;}
     public PresetEditor(Preset p,Window owner){
-        Owner=owner;Title=Strings.Get("ui.edit.preset");Width=480;Height=620;WindowStartupLocation=WindowStartupLocation.CenterOwner;
+        Owner=owner;SetResourceReference(Window.BackgroundProperty,"Surface");SetResourceReference(Window.ForegroundProperty,"Ink");Title=Strings.Get("ui.edit.preset");Width=480;Height=620;WindowStartupLocation=WindowStartupLocation.CenterOwner;
         var panel=new StackPanel{Margin=new Thickness(20)};Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
         TextBox Field(string label,string value){panel.Children.Add(new TextBlock{Text=label,Margin=new Thickness(0,8,0,3)});var t=new TextBox{Text=value};panel.Children.Add(t);return t;}
         var name=Field("Name",p.Name);var desc=Field("AI description",p.Description);var tags=Field("Semantic tags (comma separated)",string.Join(",",p.Tags));

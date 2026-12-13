@@ -7,7 +7,7 @@ internal sealed class AdminValueDialog:Window{
     public string Value{get;private set;}="";
     public bool Indefinite{get;private set;}
     public AdminValueDialog(Window owner,string title,string label,string initial,int maxLength,bool allowIndefinite,Func<string,bool> valid,string invalid){
-        Owner=owner;Title=title;Width=420;SizeToContent=SizeToContent.Height;WindowStartupLocation=WindowStartupLocation.CenterOwner;ResizeMode=ResizeMode.NoResize;
+        Owner=owner;SetResourceReference(Window.BackgroundProperty,"Surface");SetResourceReference(Window.ForegroundProperty,"Ink");Title=title;Width=420;SizeToContent=SizeToContent.Height;WindowStartupLocation=WindowStartupLocation.CenterOwner;ResizeMode=ResizeMode.NoResize;
         var panel=new StackPanel{Margin=new Thickness(20)};Content=panel;
         panel.Children.Add(new TextBlock{Text=label});
         var input=new TextBox{Text=initial,MaxLength=maxLength,Margin=new Thickness(0,8,0,12)};panel.Children.Add(input);
