@@ -44,6 +44,8 @@ test("independent component inputs and workflow job digests",t=>{
   const plan=()=>{git("add","-A");git("commit","-qm","fixture");return JSON.parse(execFileSync(process.execPath,["scripts/component-digests.mjs"],{cwd:root,env,encoding:"utf8"})).digests;};
   let before=plan();
   const change=(path,value,expected)=>{put(path,value);const after=plan();assert.deepEqual(Object.keys(after).filter(k=>before[k]!==after[k]),expected);before=after;};
+  change("README.md","docs",[]);
+  change(".github/final-candidate-request.json","request",[]);
   change("protocol/README.md","docs",[]);
   change("android/README.md","docs",[]);
   change("desktop/windows/README.md","docs",[]);
@@ -51,6 +53,7 @@ test("independent component inputs and workflow job digests",t=>{
   change("scripts/release/signing-bootstrap.sh","android-only",["android"]);
   change("desktop/windows/app.cs","changed",["windows"]);
   change("protocol/v1.schema.json",'{"version":1}',["server","android","windows"]);
+  change(".github/workflows/smoke.yml",workflow.replace("workflow_dispatch:","workflow_dispatch:\n  push:"),[]);
   change(".github/workflows/smoke.yml",workflow.replace("server:\n    runs-on: ubuntu-latest","server:\n    runs-on: ubuntu-24.04"),["server"]);
   change(".github/workflows/smoke.yml",workflow.replace("server:\n    runs-on: ubuntu-latest","server:\n    runs-on: ubuntu-24.04").replace("seal:\n    runs-on: ubuntu-latest","seal:\n    runs-on: ubuntu-24.04"),[]);
   change(".github/workflows/smoke.yml",workflow.replace("server:\n    runs-on: ubuntu-latest","server:\n    runs-on: ubuntu-24.04").replace("seal:\n    runs-on: ubuntu-latest","seal:\n    runs-on: ubuntu-24.04").replace("prepare_lockfile:\n    runs-on: ubuntu-latest","prepare_lockfile:\n    runs-on: ubuntu-24.04"),[]);

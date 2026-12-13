@@ -16,3 +16,5 @@ test("rejects signing identity change and mixed component changes",()=>{
  const m=update("android");m.components.android.certificate_sha256="0".repeat(64);assert.throws(()=>publicationPolicy(m,manifest,"android-v1.0.1"),/certificate changed/);
  const n=update("windows");n.components.server=update("server").components.server;assert.throws(()=>publicationPolicy(n,manifest,"windows-v1.0.1"),/exactly/);
 });
+
+test("release accepts original verified component provenance after a metadata-only commit",()=>{const m=update("android");m.components.android.source_sha=sha;assert.deepEqual(publicationPolicy(m,manifest,"android-v1.0.1").changed,["android"]);});

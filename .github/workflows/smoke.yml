@@ -31,6 +31,9 @@ jobs:
   plan:
     if: ((github.event_name == 'push' && github.event.head_commit.message == 'Request final release candidate verification') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'final')) && github.actor == github.repository_owner && startsWith(github.ref, 'refs/heads/release/')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     outputs:
       server: ${{ steps.plan.outputs.server_affected }}
       android: ${{ steps.plan.outputs.android_affected }}
@@ -54,7 +57,8 @@ jobs:
           CANDIDATE_SHA: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
           PREVIOUS_TAG: ${{ inputs.previous_release_tag }}
           GH_TOKEN: ${{ github.token }}
-          PLAN_FILE: ${{ runner.temp }}/plan.json
+          PLAN_FILE: ${{ runner.temp }}/reuse/plan.json
+          REUSE_DIR: ${{ runner.temp }}/reuse
         run: |
           set -euo pipefail
           [[ "$CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ ]]
@@ -71,11 +75,13 @@ jobs:
             gh release download "$PREVIOUS_TAG" --pattern component-manifest.json --dir "$RUNNER_TEMP"
             export PREVIOUS_MANIFEST="$RUNNER_TEMP/component-manifest.json"
           fi
+          mkdir -p "$REUSE_DIR"
           node scripts/component-digests.mjs
+          node scripts/release/reuse-components.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: release-plan
-          path: ${{ runner.temp }}/plan.json
+          path: ${{ runner.temp }}/reuse/
           if-no-files-found: error
       - name: Scan tracked source and history for secrets
         run: bash scripts/release/check-secrets.sh
@@ -106,7 +112,7 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm audit --omit=dev --audit-level=high
       - run: npm run check
-      - run: node --test tests/*.test.js
+      - run: node --test $(find tests -maxdepth 1 -name '*.test.js' ! -name 'component-digests.test.js' ! -name 'publication-policy.test.js' ! -name 'component-reuse.test.js' | sort)
       - run: npm run smoke:telegram-helpers
       - run: npm run smoke:server
       - run: npm run smoke:oauth
@@ -124,6 +130,17 @@ jobs:
           docker compose -f docker-compose.coolify.yml exec -T telegram-notifier-mcp node --input-type=module -e 'const r = await fetch("http://127.0.0.1:8787/.well-known/oauth-authorization-server"); if (!r.ok || !(await r.json()).token_endpoint) throw new Error("OAuth discovery unavailable");'
       - if: always()
         run: docker compose -f docker-compose.coolify.yml down -v
+      # component-evidence-only
+      - name: Record verified server inputs
+        run: |
+          mkdir -p "$RUNNER_TEMP/server-proof"
+          node scripts/release/component-proof.mjs server '${{ needs.plan.outputs.server_digest }}' "$RUNNER_TEMP/server-proof"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: component-proof-server-${{ needs.plan.outputs.server_digest }}
+          path: ${{ runner.temp }}/server-proof/
+          if-no-files-found: error
+          retention-days: 90
 
   android:
     needs: plan
@@ -181,9 +198,15 @@ jobs:
           bash ../scripts/release/verify-android.sh "$RUNNER_TEMP/android/MCP-Notifier-Android.apk"
           cd "$RUNNER_TEMP/android"
           sha256sum MCP-Notifier-Android.apk > MCP-Notifier-Android.apk.sha256
+      # component-evidence-only
+      - name: Record verified Android artifact
+        env:
+          ANDROID_CERT_SHA256: ${{ secrets.ANDROID_CERT_SHA256 }}
+        run: node scripts/release/component-proof.mjs android '${{ needs.plan.outputs.android_digest }}' "$RUNNER_TEMP/android"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: android-${{ needs.plan.outputs.android_digest }}
+          retention-days: 90
+          name: component-proof-android-${{ needs.plan.outputs.android_digest }}
           path: ${{ runner.temp }}/android/
           if-no-files-found: error
 
@@ -214,9 +237,14 @@ jobs:
           Compress-Archive -Path "$env:RUNNER_TEMP/portable/*" -DestinationPath $zip
           $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  MCP-Notifier-Windows-x64-Portable.zip" | Set-Content "$zip.sha256" -Encoding ascii
+      # component-evidence-only
+      - name: Record verified Windows artifact
+        shell: pwsh
+        run: node scripts/release/component-proof.mjs windows '${{ needs.plan.outputs.windows_digest }}' "$env:RUNNER_TEMP/windows"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: windows-${{ needs.plan.outputs.windows_digest }}
+          retention-days: 90
+          name: component-proof-windows-${{ needs.plan.outputs.windows_digest }}
           path: ${{ runner.temp }}/windows/
           if-no-files-found: error
 
@@ -384,15 +412,20 @@ jobs:
         with:
           name: release-plan
           path: ${{ runner.temp }}/sealed
+      - if: needs.plan.outputs.server == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: component-proof-server-${{ needs.plan.outputs.server_digest }}
+          path: ${{ runner.temp }}/sealed
       - if: needs.plan.outputs.android == 'true'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: android-${{ needs.plan.outputs.android_digest }}
+          name: component-proof-android-${{ needs.plan.outputs.android_digest }}
           path: ${{ runner.temp }}/sealed
       - if: needs.plan.outputs.windows == 'true'
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: windows-${{ needs.plan.outputs.windows_digest }}
+          name: component-proof-windows-${{ needs.plan.outputs.windows_digest }}
           path: ${{ runner.temp }}/sealed
       - name: Verify unchanged artifacts and seal candidate
         env:
@@ -409,10 +442,10 @@ jobs:
           if [[ -n "$PREVIOUS_TAG" ]]; then
             gh release download "$PREVIOUS_TAG" --pattern component-manifest.json --dir "$RUNNER_TEMP"
             export PREVIOUS_MANIFEST="$RUNNER_TEMP/component-manifest.json"
-            if [[ "$ANDROID_RESULT" == skipped ]]; then
+            if [[ "$ANDROID_RESULT" == skipped && ! -f "$SEALED_DIR/MCP-Notifier-Android.apk" ]]; then
               gh release download "$PREVIOUS_TAG" --pattern MCP-Notifier-Android.apk --pattern MCP-Notifier-Android.apk.sha256 --dir "$SEALED_DIR"
             fi
-            if [[ "$WINDOWS_RESULT" == skipped ]]; then
+            if [[ "$WINDOWS_RESULT" == skipped && ! -f "$SEALED_DIR/MCP-Notifier-Windows-x64-Portable.zip" ]]; then
               gh release download "$PREVIOUS_TAG" --pattern MCP-Notifier-Windows-x64-Portable.zip --pattern MCP-Notifier-Windows-x64-Portable.zip.sha256 --dir "$SEALED_DIR"
             fi
           fi

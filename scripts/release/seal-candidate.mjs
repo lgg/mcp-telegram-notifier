@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync, createReadStream } from "node:fs";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
+import {verifyProof} from "./component-proof.mjs";
 const root=process.env.SEALED_DIR;
 const plan=JSON.parse(readFileSync(join(root,"plan.json"),"utf8"));
 const sha=execFileSync("git",["rev-parse","HEAD"],{encoding:"utf8"}).trim();
@@ -17,9 +18,11 @@ const components={};
 for(const name of ["server","android","windows"]){
   const affected=plan.affected[name],result=process.env[name.toUpperCase()+"_RESULT"];
   if(result!==(affected?"success":"skipped"))throw Error("Component result mismatch: "+name);
-  const old=previous?.components?.[name];
+  const old=plan.reused?.[name]??previous?.components?.[name];
   if(!affected&&(!old||old.digest!==plan.digests[name]||old.version!==versions[name]||old.verified!==true||!/^([a-f0-9]{40})$/.test(old.source_sha)))throw Error("Missing verified provenance for "+name);
-  const data={digest:plan.digests[name],version:versions[name],source_sha:affected?sha:old.source_sha,verified:true};
+  const data=affected?JSON.parse(readFileSync(join(root,name+"-proof.json"),"utf8")):{...old};
+  if(affected&&(data.source_sha!==sha||String(data.verified_run_id)!==String(process.env.GITHUB_RUN_ID)))throw Error("New proof provenance mismatch: "+name);
+  await verifyProof(data,name,plan.digests[name],versions[name],root,name==="android"?process.env.ANDROID_CERT_SHA256:undefined);
   if(name!=="server"){
     const asset=names[name],h=createHash("sha256");
     for await(const chunk of createReadStream(join(root,asset)))h.update(chunk);

@@ -13,7 +13,14 @@ const workflowPath=".github/workflows/smoke.yml";
 const workflow=execFileSync("git",["show","HEAD:"+workflowPath],{encoding:"utf8"}).split("\n");
 const jobsAt=workflow.indexOf("jobs:");
 if(jobsAt<0||workflow.lastIndexOf("jobs:")!==jobsAt)throw Error("Unrecognized release workflow layout.");
-const common=workflow.slice(0,jobsAt+1).join("\n");
+// Triggers, concurrency, plan and publication are orchestration, not build inputs.
+// Include global environment/defaults, when present, as they can alter every build.
+const header=workflow.slice(0,jobsAt);
+const common=[];let globalBlock=false;
+for(const line of header){
+  if(/^\S/.test(line))globalBlock=/^(env|defaults):$/.test(line);
+  if(globalBlock)common.push(line);
+}
 const blocks={};let current=null;
 for(const line of workflow.slice(jobsAt+1)){
   if(line.trim()&&!line.trimStart().startsWith("#")&&(/^[^ ]/.test(line)||/^ +\t/.test(line)))throw Error("Unexpected top-level workflow content after jobs.");
@@ -25,18 +32,25 @@ for(const line of workflow.slice(jobsAt+1)){
   else if(line.trim()&&!line.trimStart().startsWith("#"))throw Error("Unexpected content before release jobs.");
 }
 for(const name of ["plan","server","android","windows","seal"])if(!blocks[name])throw Error("Missing release job: "+name);
-const shared=p=>(p.startsWith("protocol/")&&!p.endsWith(".md"))||p==="scripts/component-digests.mjs";
+const documentation=p=>/\.(md|rst|adoc)$/i.test(p);
+const shared=p=>p.startsWith("protocol/")&&!documentation(p);
+const orchestrationTests=new Set(["tests/component-digests.test.js","tests/publication-policy.test.js","tests/component-reuse.test.js"]);
 const selects={
-  server:p=>shared(p)||p.startsWith("src/")||p.startsWith("tests/")||(p.startsWith("scripts/")&&!p.startsWith("scripts/release/"))||["scripts/release/prepare-lockfile.sh","scripts/release/validate-lockfile.mjs","scripts/release/publication-policy.mjs","package.json","package-lock.json","app.js","main.js","Dockerfile",".dockerignore",".env.example","docker-compose.yml","docker-compose.coolify.yml","docker-compose.local.yml"].includes(p),
-  android:p=>shared(p)||(p.startsWith("android/")&&!p.endsWith(".md"))||["scripts/release/signing-bootstrap.sh","scripts/release/verify-android.sh"].includes(p),
-  windows:p=>shared(p)||(p.startsWith("desktop/windows/")&&!p.endsWith(".md"))
+  server:p=>shared(p)||p.startsWith("src/")||(p.startsWith("tests/")&&!orchestrationTests.has(p))||(p.startsWith("scripts/")&&!p.startsWith("scripts/release/")&&p!=="scripts/component-digests.mjs")||["scripts/release/validate-lockfile.mjs","package.json","package-lock.json","app.js","main.js","Dockerfile",".dockerignore",".env.example","docker-compose.yml","docker-compose.coolify.yml","docker-compose.local.yml"].includes(p),
+  android:p=>shared(p)||(p.startsWith("android/")&&!documentation(p))||["scripts/release/signing-bootstrap.sh","scripts/release/verify-android.sh"].includes(p),
+  windows:p=>shared(p)||(p.startsWith("desktop/windows/")&&!documentation(p))
 };
 const digests=Object.fromEntries(Object.entries(selects).map(([name,include])=>{
   const hash=createHash("sha256");
-  // The plan always runs; the seal always re-verifies final artifacts. Only
-  // common workflow inputs, the plan, and this build job invalidate its build.
-  hash.update("component-input-v2\0"+common+"\0"+blocks.plan.join("\n")+"\0"+blocks[name].join("\n")+"\0");
-  for(const f of files.filter(x=>include(x.path)))hash.update(f.entry+"\t"+f.path+"\0");
+  // Ignore routing conditions, labels, checkout revision and proof upload
+  // steps. The checkout content itself is represented by blob IDs below.
+  const body=blocks[name].slice(1);
+  const marker=body.indexOf("      # component-evidence-only");
+  const build=(marker<0?body:body.slice(0,marker)).filter(line=>
+    !/^    (needs|if|name|timeout-minutes):/.test(line)&&
+    !/^          ref: \$\{\{ (github\.event_name == 'push' && github\.sha \|\| )?inputs\.candidate_sha \}\}$/.test(line));
+  hash.update("component-input-v3\0"+common.join("\n")+"\0"+build.join("\n")+"\0");
+  for(const f of files.filter(x=>include(x.path)&&!documentation(x.path)))hash.update(f.entry+"\t"+f.path+"\0");
   return [name,hash.digest("hex")];
 }));
 const previous=process.env.PREVIOUS_MANIFEST?JSON.parse(readFileSync(process.env.PREVIOUS_MANIFEST,"utf8")):null;
