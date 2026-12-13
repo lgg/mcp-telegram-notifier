@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased — v1.0.0 candidate
+
+- Harden OAuth and request admission; add optional Telegram-only streamed document delivery.
+- Add versioned companion protocol, pairing, direct SSE, routing groups, presence profiles, receipts and atomic interactive decisions.
+- Add isolated native Android and Windows projects and explicit final-candidate component planning. Builds and complete verification remain pending.
+
 ## 0.6.1 — 2026-12-10
 
 - Run Smoke on pull requests, not again on merge to master; verify production Compose startup and readiness.

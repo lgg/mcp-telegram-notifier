@@ -1,0 +1,24 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readFileSync, appendFileSync, writeFileSync } from "node:fs";
+const git=(...args)=>execFileSync("git",args,{encoding:"utf8",maxBuffer:32*1024*1024}).trim();
+const sha=git("rev-parse","HEAD");
+const candidate=process.env.CANDIDATE_SHA;
+if(candidate&&candidate!==sha)throw Error("Candidate checkout does not match requested SHA.");
+if(git("status","--porcelain","--untracked-files=no"))throw Error("Candidate tracked tree is dirty.");
+const files=execFileSync("git",["ls-tree","-r","-z","HEAD"],{encoding:"utf8",maxBuffer:32*1024*1024}).split("\0").filter(Boolean).map(line=>{const [entry,path]=line.split("\t");return {entry,path};});
+const shared=p=>p.startsWith("protocol/")||p===".github/workflows/smoke.yml"||p.startsWith("scripts/release/")||p==="scripts/component-digests.mjs";
+const selects={
+  server:p=>shared(p)||p.startsWith("src/")||p.startsWith("tests/")||p.startsWith("scripts/")||["package.json","package-lock.json","app.js","main.js","Dockerfile",".dockerignore",".env.example","docker-compose.yml","docker-compose.coolify.yml","docker-compose.local.yml"].includes(p),
+  android:p=>shared(p)||p.startsWith("android/"),
+  windows:p=>shared(p)||p.startsWith("desktop/windows/")
+};
+const digests=Object.fromEntries(Object.entries(selects).map(([name,include])=>{
+  const hash=createHash("sha256");for(const f of files.filter(x=>include(x.path)))hash.update(f.entry+"\t"+f.path+"\0");return [name,hash.digest("hex")];
+}));
+const previous=process.env.PREVIOUS_MANIFEST?JSON.parse(readFileSync(process.env.PREVIOUS_MANIFEST,"utf8")):null;
+if(previous&&previous.schema!==1)throw Error("Unknown previous manifest schema.");
+const affected=Object.fromEntries(Object.keys(digests).map(k=>[k,!previous||previous.components?.[k]?.digest!==digests[k]]));
+const plan={schema:1,source_sha:sha,digests,affected};console.log(JSON.stringify(plan,null,2));
+if(process.env.GITHUB_OUTPUT)appendFileSync(process.env.GITHUB_OUTPUT,Object.entries(digests).map(([k,v])=>k+"_digest="+v+"\n"+k+"_affected="+affected[k]+"\n").join(""));
+if(process.env.PLAN_FILE)writeFileSync(process.env.PLAN_FILE,JSON.stringify(plan,null,2)+"\n");

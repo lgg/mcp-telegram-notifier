@@ -47,3 +47,7 @@ Node 22.16.0: 17 dependency-free tests passed (security 5, login session 3, admi
 ## Telegram interaction checkpoint
 - Added explicit Telegram decision-maker configuration, webhook ownership checks, secret-authenticated bounded callbacks, inline confirmation/choice and ForceReply text, atomic shared decision path and send claim/outcome state, Telegram-only or combined interactive routing, health and webhook tools, best-effort terminal message updates. Existing ordinary Telegram tools unchanged. Still need mock provider integration, stale expiry reconciliation, optional escalation, combined create-and-wait, exact legacy parity and migration. No live webhook was registered.
 - Fixed Windows preference serialization of default position (nullable instead of NaN). No Windows build run.
+
+## Release engineering checkpoint
+- Added explicit candidate SHA dispatch, component digest planner, independent hosted server/Android/Windows jobs, signed APK verification, portable ZIP/checksum, source/history secret scan script, authorized maintainer-side signing bootstrap and deployment path manifest. Added Windows pure policy test project. The publication/provenance reuse gate, lockfile, dependency audit and signing provisioning remain open. No workflow dispatched.
+- Locally compiled exact Android Policy.kt blob 01d724e2d92f825816c1ee763fa4e60265c54530 with installed Kotlin compiler and ran a standalone harness: eight policy assertions passed. This is not a Gradle/JUnit or APK build.

@@ -2,9 +2,9 @@
 
 <img src="docs/assets/readme-mark.svg" width="88" alt="Telegram Notifier MCP">
 
-# Telegram Notifier MCP
+# MCP Notifier
 
-**Send messages, task results and files directly to Telegram.**
+**Send task results to Telegram and optional native companions; request explicit human decisions.**
 
 A self-hosted, open-source MCP server for ChatGPT and compatible MCP clients.
 
@@ -24,10 +24,18 @@ A self-hosted, open-source MCP server for ChatGPT and compatible MCP clients.
 - OAuth authentication with persistent Redis-backed state and refresh-token rotation.
 - Restrict Telegram delivery to an explicit chat allowlist.
 - Run with Docker Compose, Coolify or Node.js.
+- The v1.0.0 release branch adds opt-in Android and Windows native companions, direct event delivery, presence profiles and interactive decisions. These features are not yet a verified stable release.
 
 ```text
 MCP client → Telegram Notifier MCP → Telegram Bot API → Telegram chat
 ```
+
+<details>
+<summary><strong>Optional native companions and interactive requests (v1.0.0 candidate)</strong></summary>
+
+Existing Telegram-only installations require no companion configuration. Set `COMPANION_ENABLED=true` to expose device pairing and routing tools; create a five-minute invitation through `create_pairing_invitation`, then enter the canonical HTTPS origin and code in the native client. Configure device/group routing explicitly. Enable `INTERACTIVE_ENABLED=true` independently; Telegram interactions additionally require a dedicated `TELEGRAM_WEBHOOK_SECRET` and explicit numeric `TELEGRAM_DECISION_MAKER_IDS`. Call `set_webhook` only after confirming the configured bot is not used by an unrelated webhook. Ordinary Telegram notifications remain independent. Decisions are bound to an exact request and expiry; receiving a message, timeout or closing a native overlay is never approval. See [protocol](protocol/README.md), [Android](android/README.md), [Windows](desktop/windows/README.md), and [release engineering](docs/RELEASE.md).
+
+</details>
 
 ## Quick start
 

@@ -1,66 +1,193 @@
-name: Smoke
+name: Final candidate
 
 on:
   workflow_dispatch:
+    inputs:
+      candidate_sha:
+        description: Exact immutable release candidate SHA
+        required: true
+        type: string
+      previous_release_tag:
+        description: Optional trusted stable tag with verified component manifest
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: smoke-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: final-candidate-${{ github.repository }}
+  cancel-in-progress: false
 
 jobs:
-  node-check:
+  plan:
+    if: github.actor == github.repository_owner && startsWith(github.ref, 'refs/heads/release/')
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    outputs:
+      server: ${{ steps.plan.outputs.server_affected }}
+      android: ${{ steps.plan.outputs.android_affected }}
+      windows: ${{ steps.plan.outputs.windows_affected }}
+      server_digest: ${{ steps.plan.outputs.server_digest }}
+      android_digest: ${{ steps.plan.outputs.android_digest }}
+      windows_digest: ${{ steps.plan.outputs.windows_digest }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - name: Verify candidate and plan component work
+        id: plan
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          PREVIOUS_TAG: ${{ inputs.previous_release_tag }}
+          GH_TOKEN: ${{ github.token }}
+          PLAN_FILE: ${{ runner.temp }}/plan.json
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$CANDIDATE_SHA" == "$GITHUB_SHA" ]]
+          if [[ -n "$PREVIOUS_TAG" ]]; then
+            [[ "$PREVIOUS_TAG" =~ ^[A-Za-z0-9._-]+$ ]]
+            gh release view "$PREVIOUS_TAG" --json isDraft,isPrerelease --jq 'select(.isDraft==false and .isPrerelease==false)' | grep -q .
+            gh release download "$PREVIOUS_TAG" --pattern component-manifest.json --dir "$RUNNER_TEMP"
+            export PREVIOUS_MANIFEST="$RUNNER_TEMP/component-manifest.json"
+          fi
+          node scripts/component-digests.mjs
+      - name: Scan tracked source and history for secrets
+        run: bash scripts/release/check-secrets.sh
+
+  server:
+    needs: plan
+    if: needs.plan.outputs.server == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
     services:
       redis:
         image: redis:7-alpine
-        ports:
-          - 6379:6379
+        ports: [6379:6379]
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 10s
           --health-timeout 3s
           --health-retries 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          node-version: 22
-      - run: npm install --no-audit --no-fund
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - run: npm ci --no-audit --no-fund
+      - run: npm audit --omit=dev --audit-level=high
       - run: npm run check
       - run: node --test tests/*.test.js
-      - if: ${{ !cancelled() }}
-        run: npm run smoke:telegram-helpers
-      - if: ${{ !cancelled() }}
-        run: npm run smoke:server
-      - if: ${{ !cancelled() }}
-        run: npm run smoke:oauth
-      - if: ${{ !cancelled() }}
-        run: STATE_STORE=redis REDIS_URL=redis://127.0.0.1:6379/0 OAUTH_SMOKE_PORT=18789 npm run smoke:oauth
-
-  docker-build:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    env:
-      TELEGRAM_BOT_TOKEN: ci-placeholder
-      DEFAULT_CHAT_ID: '123'
-      OAUTH_LOGIN_PASSWORD: ci-placeholder-password
-    steps:
-      - uses: actions/checkout@v4
-      - run: docker compose -f docker-compose.coolify.yml config --quiet
-      - run: docker compose -f docker-compose.coolify.yml up --build --wait --wait-timeout 90
-      - name: Verify OAuth discovery in the built image
-        run: >-
-          docker compose -f docker-compose.coolify.yml exec -T telegram-notifier-mcp
-          node --input-type=module -e 'const r = await fetch("http://127.0.0.1:8787/.well-known/oauth-authorization-server"); if (!r.ok || !(await r.json()).token_endpoint) throw new Error("OAuth discovery unavailable");'
-      - if: failure()
-        run: docker compose -f docker-compose.coolify.yml logs --no-color --tail 100
-      - if: failure()
+      - run: npm run smoke:telegram-helpers
+      - run: npm run smoke:server
+      - run: npm run smoke:oauth
+      - run: STATE_STORE=redis REDIS_URL=redis://127.0.0.1:6379/0 OAUTH_SMOKE_PORT=18789 npm run smoke:oauth
+      - name: Container runtime check
+        env:
+          TELEGRAM_BOT_TOKEN: ci-placeholder
+          DEFAULT_CHAT_ID: '123'
+          OAUTH_LOGIN_PASSWORD: ci-placeholder-password
+          PUBLIC_BASE_URL: https://notifier.example.test
         run: |
-          id=$(docker compose -f docker-compose.coolify.yml ps -a -q telegram-notifier-mcp)
-          if [ -n "$id" ]; then docker inspect --format '{{json .State.Health}}' "$id"; fi
+          docker compose -f docker-compose.coolify.yml config --quiet
+          docker compose -f docker-compose.coolify.yml up --build --wait --wait-timeout 90
+          docker compose -f docker-compose.coolify.yml exec -T telegram-notifier-mcp node --input-type=module -e 'const r = await fetch("http://127.0.0.1:8787/.well-known/oauth-authorization-server"); if (!r.ok || !(await r.json()).token_endpoint) throw new Error("OAuth discovery unavailable");'
       - if: always()
         run: docker compose -f docker-compose.coolify.yml down -v
+
+  android:
+    needs: plan
+    if: needs.plan.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    environment: android-release
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@7a445ee88d4e23b52c33ae0cfc24a629a951f23e
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Signing prerequisite
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_CERT_SHA256: ${{ secrets.ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          : "${ANDROID_KEYSTORE_B64:?Missing protected signing key}"
+          : "${ANDROID_KEYSTORE_PASSWORD:?Missing signing password}"
+          : "${ANDROID_KEY_ALIAS:?Missing signing alias}"
+          : "${ANDROID_KEY_PASSWORD:?Missing key password}"
+          [[ "$ANDROID_CERT_SHA256" =~ ^[a-f0-9]{64}$ ]]
+      - name: Build and verify signed APK
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_CERT_SHA256: ${{ secrets.ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/notifier-release.p12"
+          trap 'rm -f "$ANDROID_KEYSTORE_PATH"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d > "$ANDROID_KEYSTORE_PATH"
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+          ./gradlew --no-daemon testReleaseUnitTest lintRelease assembleRelease
+          mkdir -p "$RUNNER_TEMP/android"
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/android/MCP-Notifier-Android.apk"
+          bash ../scripts/release/verify-android.sh "$RUNNER_TEMP/android/MCP-Notifier-Android.apk"
+          cd "$RUNNER_TEMP/android"
+          sha256sum MCP-Notifier-Android.apk > MCP-Notifier-Android.apk.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-${{ needs.plan.outputs.android_digest }}
+          path: ${{ runner.temp }}/android/
+          if-no-files-found: error
+
+  windows:
+    needs: plan
+    if: needs.plan.outputs.windows == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@3e891b0cb619bf60e42b7bc4c1df188292b5c3a9
+        with:
+          dotnet-version: '8.0.x'
+      - name: Verify and package Windows Portable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet test desktop/windows/McpNotifier.Tests/McpNotifier.Tests.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet publish desktop/windows/McpNotifier/McpNotifier.csproj -c Release -r win-x64 --self-contained true -o "$env:RUNNER_TEMP/portable"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path "$env:RUNNER_TEMP/portable/McpNotifier.exe")) { throw "Portable executable missing" }
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/windows" | Out-Null
+          $zip = "$env:RUNNER_TEMP/windows/MCP-Notifier-Windows-x64-Portable.zip"
+          Compress-Archive -Path "$env:RUNNER_TEMP/portable/*" -DestinationPath $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  MCP-Notifier-Windows-x64-Portable.zip" | Set-Content "$zip.sha256" -Encoding ascii
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: windows-${{ needs.plan.outputs.windows_digest }}
+          path: ${{ runner.temp }}/windows/
+          if-no-files-found: error
