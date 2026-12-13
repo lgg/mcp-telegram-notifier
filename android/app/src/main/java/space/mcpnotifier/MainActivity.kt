@@ -37,6 +37,7 @@ class MainActivity:ComponentActivity(){
         var quietEnd by remember{mutableIntStateOf(prefs.getInt("quietEnd",7))}
         var remote by remember{mutableStateOf(prefs.getBoolean("remotePreset",true))}
         var fixed by remember{mutableStateOf(prefs.getString("fixedPreset","")?:"")}
+        var startAfterBoot by remember{mutableStateOf(prefs.getBoolean("startAfterBoot",false))}
         var notifications by remember{mutableStateOf(prefs.getBoolean("notifications",true))}
         var snoozeSeconds by remember{mutableIntStateOf(prefs.getInt("snoozeSeconds",60))}
         var fallback by remember{mutableStateOf(prefs.getString("fallbackPreset","info")?:"info")}
@@ -89,7 +90,7 @@ class MainActivity:ComponentActivity(){
                                 }else{
                                     Button(onClick={start()}){Text("Start direct connection")}
                                     OutlinedButton(onClick={stop()}){Text("Stop direct connection")}
-                                    OutlinedButton(onClick={scope.launch{runCatching{api().post("unpair",JSONObject())}.onSuccess{stop();vault.clear();historyStore.reset();RuntimeState.history.value=emptyList();paired=false;RuntimeState.events.value=emptyList();message="Device disconnected."}.onFailure{message="Could not revoke device. Retry or revoke via MCP."}}}){Text("Disconnect device")}
+                                    OutlinedButton(onClick={scope.launch{runCatching{api().post("unpair",JSONObject())}.onSuccess{stop();vault.clear();LocalActions(this@MainActivity).clear();historyStore.reset();RuntimeState.history.value=emptyList();paired=false;RuntimeState.events.value=emptyList();message="Device disconnected."}.onFailure{message="Could not revoke device. Retry or revoke via MCP."}}}){Text("Disconnect device")}
                                 }
                                 Text("Direct mode uses an ongoing foreground notification. Android or device battery restrictions may interrupt delivery.",style=MaterialTheme.typography.bodySmall)
                                 val manager=getSystemService(android.app.NotificationManager::class.java)
@@ -104,6 +105,7 @@ class MainActivity:ComponentActivity(){
                             Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
                                 Text("Local preferences",style=MaterialTheme.typography.headlineSmall)
                                 Setting("Receive interactive requests",interactive,::changeSubscription)
+                                Setting("Reconnect after reboot (when Android permits)",startAfterBoot){startAfterBoot=it;prefs.edit().putBoolean("startAfterBoot",it).apply()}
                                 Setting("Show notifications",notifications){notifications=it;prefs.edit().putBoolean("notifications",it).apply();if(!it)AlertPlayer.stop()}
                                 Setting("Mute sound",mute){mute=it;prefs.edit().putBoolean("mute",it).apply();if(it)AlertPlayer.stop()}
                                 Text("Snooze: "+snoozeSeconds+" seconds");Slider(snoozeSeconds.toFloat(),{snoozeSeconds=it.toInt();prefs.edit().putInt("snoozeSeconds",snoozeSeconds).apply()},valueRange=15f..600f)

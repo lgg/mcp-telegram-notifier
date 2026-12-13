@@ -33,7 +33,7 @@ class DirectService:Service(){
     private val displayedRevisions=mutableMapOf<String,Int>()
     private var lastSoundAt=0L
     @Volatile private var playingId:String?=null
-    private val snoozeJobs=mutableMapOf<String,Job>()
+    private val snoozeJobs=java.util.concurrent.ConcurrentHashMap<String,Job>()
     private val localActions by lazy{LocalActions(this)}
     private val manager get()=getSystemService(NotificationManager::class.java)
     override fun onBind(intent:Intent?):IBinder?=null
@@ -61,25 +61,29 @@ class DirectService:Service(){
         if(!e.active(now)||deadline<=now){manager.cancel(id,2);return}
         if(kind=="ack"&&!e.interactive){localActions.set(id,-1,deadline);manager.cancel(id,2);snoozeJobs.remove(id)?.cancel()}
         if(kind=="snooze"){
+            snoozeJobs.remove(id)?.cancel()
             val until=PresetPolicy.snooze(now,deadline,vault.prefs.getInt("snoozeSeconds",60))?:return
             localActions.set(id,until,deadline);manager.cancel(id,2);scheduleSnooze(id,until)
         }
     }
     private fun scheduleSnooze(id:String,until:Long){
-        if(snoozeJobs[id]?.isActive==true)return
+        synchronized(snoozeJobs){if(snoozeJobs[id]?.isActive==true)return
         snoozeJobs[id]=scope.launch{
             delay((until-System.currentTimeMillis()).coerceAtLeast(1))
             val e=RuntimeState.events.value.firstOrNull{it.id==id}
             if(e!=null&&e.active(System.currentTimeMillis())&&vault.prefs.getBoolean("directEnabled",false))currentApi?.disconnectStream()
-        }
+            snoozeJobs.remove(id)
+        }}
     }
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
-        if(intent?.action in setOf("ack","stop","snooze")){intent?.getStringExtra("event_id")?.let{localAction(intent.action!!,it)};return START_STICKY}
+        val kind=intent?.action
+        if(kind in setOf("ack","stop","snooze")){if(connection?.isActive!=true){stopSelf();return START_NOT_STICKY};intent?.getStringExtra("event_id")?.let{localAction(kind!!,it)};return START_STICKY}
         if(intent?.action=="start")vault.prefs.edit().putBoolean("directEnabled",true).apply()
         if(!vault.prefs.getBoolean("directEnabled",false)){stopSelf();return START_NOT_STICKY}
         val foreground=Notification.Builder(this,"connection").setContentTitle("MCP Notifier").setContentText("Direct connection enabled").setSmallIcon(android.R.drawable.ic_dialog_info).setContentIntent(launchIntent()).setOngoing(true).build()
         if(Build.VERSION.SDK_INT>=34)startForeground(1,foreground,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)else startForeground(1,foreground)
         if(connection?.isActive!=true)connection=scope.launch{runConnection()}
+        QuickControls.refresh(this)
         return START_STICKY
     }
     private suspend fun runConnection(){
@@ -104,7 +108,7 @@ class DirectService:Service(){
                         val action=localActions.get(e.id)
                         if(action?.until==-1L){manager.cancel(e.id,2);continue}
                         if(action!=null&&action.until>now){scheduleSnooze(e.id,action.until);continue}
-                        val replay=action!=null&&action.until in 1..now
+                        val replay=action!=null&&action.until in 1L..now
                         val update=!replay&&displayedRevisions[e.id]?.let{e.revision>it}==true
                         if(e.type !in snapshot.types || (e.interactive&&!interactive) || snapshot.pause==-1L || snapshot.pause>now){manager.cancel(e.id,2);continue}
                         if(!replay&&!update&&!Policy.alert(e,now,e.id in seen,snapshot.types,snapshot.pause,interactive))continue
@@ -128,7 +132,7 @@ class DirectService:Service(){
                         builder.addAction(Notification.Action.Builder(null,"Stop sound",actionIntent("stop",e)).build())
                         builder.addAction(Notification.Action.Builder(null,"Snooze",actionIntent("snooze",e)).build())
                         if(!e.interactive)builder.addAction(Notification.Action.Builder(null,"Acknowledge",actionIntent("ack",e)).build())
-                        if(preset.showBody)builder.setContentText(e.body).setStyle(Notification.BigTextStyle().bigText(e.body))
+                        if(e.interactive||preset.showBody)builder.setContentText(e.body).setStyle(Notification.BigTextStyle().bigText(e.body))
                         e.progress?.let{builder.setProgress(100,it,false)}
                         manager.notify(e.id,2,builder.build());displayedRevisions[e.id]=e.revision
                         if(!update&&!replay)runCatching{api.post("receipt",JSONObject().put("event_id",e.id).put("state","displayed"))}
@@ -139,11 +143,11 @@ class DirectService:Service(){
                             }}
                         }
                     }
-                },{RuntimeState.status.value="Connected";delaySeconds=1})
+                },{RuntimeState.status.value="Connected";delaySeconds=1;QuickControls.refresh(this)})
             }catch(e:CancellationException){throw e}
             catch(e:HttpFailure){if(e.status==401){RuntimeState.admin.value=false;RuntimeState.events.value=emptyList();RuntimeState.status.value="Pairing revoked";vault.prefs.edit().putBoolean("directEnabled",false).apply();stopSelf();return}else RuntimeState.status.value="Disconnected · reconnecting"}
             catch(_:Exception){RuntimeState.status.value="Disconnected · reconnecting"}
-            finally{currentApi=null}
+            finally{currentApi=null;AlertPlayer.stop();playingId=null}
             delay(delaySeconds*1000+Random.nextLong(250));delaySeconds=(delaySeconds*2).coerceAtMost(30)
         }
     }
@@ -161,6 +165,6 @@ class DirectService:Service(){
         }
         return id
     }
-    override fun onDestroy(){AlertPlayer.stop();currentApi?.disconnectStream();runCatching{connectivity.unregisterNetworkCallback(networkCallback)};connection?.cancel();scope.cancel();RuntimeState.admin.value=false;if(RuntimeState.status.value!="Pairing revoked")RuntimeState.status.value="Disconnected";super.onDestroy()}
+    override fun onDestroy(){AlertPlayer.stop();currentApi?.disconnectStream();runCatching{connectivity.unregisterNetworkCallback(networkCallback)};connection?.cancel();scope.cancel();RuntimeState.admin.value=false;RuntimeState.events.value=emptyList();manager.activeNotifications.filter{it.id==2}.forEach{manager.cancel(it.tag,it.id)};if(RuntimeState.status.value!="Pairing revoked")RuntimeState.status.value="Disconnected";QuickControls.refresh(this);super.onDestroy()}
     private fun Set<String>.takeLastSafe(n:Int)=toList().takeLast(n).toSet()
 }

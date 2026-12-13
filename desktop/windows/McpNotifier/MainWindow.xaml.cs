@@ -36,7 +36,7 @@ public partial class MainWindow:Window {
         InitializeComponent();ServerUrl.Text=prefs.Server;DeviceName.Text=prefs.Name;Mute.IsChecked=prefs.Mute;Dark.IsChecked=prefs.Dark;Interactive.IsChecked=prefs.Interactive;OverlayEnabled.IsChecked=prefs.Overlay;ClickThrough.IsChecked=prefs.ClickThrough;Quiet.IsChecked=prefs.Quiet;QuietStart.Text=prefs.QuietStart.ToString();QuietEnd.Text=prefs.QuietEnd.ToString();HistoryDays.Text=prefs.HistoryDays.ToString();Autostart.IsChecked=prefs.Autostart;SuppressFullscreen.IsChecked=prefs.SuppressFullscreen;Hotkeys.IsChecked=prefs.Hotkeys;ApplyTheme();RenderPresets();
         SourceInitialized+=(_,_)=>ApplyHotkeys();
         var menu=new Forms.ContextMenuStrip();menu.Items.Add("Open inbox",null,(_,_)=>Dispatcher.Invoke(()=>{Show();Activate();}));menu.Items.Add("Quit",null,(_,_)=>Dispatcher.Invoke(Quit));tray.ContextMenuStrip=menu;tray.DoubleClick+=(_,_)=>Dispatcher.Invoke(()=>{Show();Activate();});
-        timer.Tick+=(_,_)=>{if(playingId!=null&&playingDeadline<=now)StopAudio();if(events.Values.Any(e=>e.State=="pending"&&e.ExpiresAt<=now&&expiredRendered.Add(e.Id)))Render();if(overlay?.Tag is string oid&&events.TryGetValue(oid,out var e)&&!e.Active(now))overlay.Close();};timer.Start();initialized=true;
+        timer.Tick+=(_,_)=>{if(playingId!=null&&playingDeadline<=now)StopAudio();if(events.Values.Any(e=>e.State=="pending"&&e.ExpiresAt<=now&&expiredRendered.Add(e.Id)))Render();if(overlay?.Tag is string oid&&events.TryGetValue(oid,out var e)&&(!e.Active(now)||!e.Interactive&&PresetPolicy.Deadline(e,Applied(e))<=now))overlay.Close();};timer.Start();initialized=true;
         var token=Vault.Token();if(token!=null&&!string.IsNullOrEmpty(prefs.Server))Start(token);Render();
     }
     void Start(string token){catalogSynced=false;session?.Cancel();session?.Dispose();session=new();connection.Configure(prefs.Server,token);var ct=session.Token;_=connection.Run(s=>Dispatcher.InvokeAsync(()=>Accept(s)),s=>Dispatcher.InvokeAsync(()=>Status.Text=s),ct);}
@@ -68,7 +68,7 @@ public partial class MainWindow:Window {
         localHistory.Merge(s.Events,now,prefs.HistoryDays);Vault.WritePrivate("history.bin",localHistory);
         Render();
         if(overlay?.Tag is string oid){
-            if(!events.TryGetValue(oid,out var current)||!current.Active(now)||current.Interactive&&!prefs.Interactive)overlay.Close();
+            if(!events.TryGetValue(oid,out var current)||!current.Active(now)||current.Interactive&&!prefs.Interactive||!current.Interactive&&PresetPolicy.Deadline(current,Applied(current))<=now)overlay.Close();
             else if(current.Revision>overlayRevision){overlay.Content=new ScrollViewer{Content=Card(current,current.Interactive,true),VerticalScrollBarVisibility=ScrollBarVisibility.Auto};overlayRevision=current.Revision;}
         }
     }
@@ -147,9 +147,21 @@ public partial class MainWindow:Window {
             var active=cfg.GetProperty("active_profile").GetString();
             foreach(var p in cfg.GetProperty("profiles").EnumerateArray()){
                 var id=p.GetProperty("id").GetString();var name=p.GetProperty("name").GetString();
-                var button=new Button{Content=name+(id==active?" · active":""),IsEnabled=id!=active};
-                button.Click+=async(_,_)=>await ManageChange("activate",new{profile_id=id,revision=configRevision},"Activate "+name+"?");Management.Children.Add(button);
+                var row=new WrapPanel();var button=new Button{Content=name+(id==active?" · active":""),IsEnabled=id!=active};
+                button.Click+=async(_,_)=>await ManageChange("activate",new{profile_id=id,revision=configRevision},"Activate "+name+"?");row.Children.Add(button);
+                var edit=new Button{Content="Edit"};edit.Click+=async(_,_)=>await EditRouting("profile",cfg,p);row.Children.Add(edit);
+                var del=new Button{Content="Delete",IsEnabled=id!=active};del.Click+=async(_,_)=>await ManageChange("profile",new{id,delete=true,revision=configRevision},"Delete "+name+"?");row.Children.Add(del);Management.Children.Add(row);
             }
+            var addProfile=new Button{Content="New profile"};addProfile.Click+=async(_,_)=>await EditRouting("profile",cfg,null);Management.Children.Add(addProfile);
+            Management.Children.Add(new TextBlock{Text="Groups",FontSize=17,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,12,0,0)});
+            foreach(var g in cfg.GetProperty("groups").EnumerateArray()){
+                var id=g.GetProperty("id").GetString();var name=g.GetProperty("name").GetString();var row=new WrapPanel();row.Children.Add(new TextBlock{Text=name,Width=150,VerticalAlignment=VerticalAlignment.Center});
+                var edit=new Button{Content="Edit"};edit.Click+=async(_,_)=>await EditRouting("group",cfg,g);row.Children.Add(edit);
+                var del=new Button{Content="Delete"};del.Click+=async(_,_)=>await ManageChange("group",new{id,delete=true,revision=configRevision},"Delete "+name+"?");row.Children.Add(del);
+                var pause=new Button{Content="Pause 30 min"};pause.Click+=async(_,_)=>await ManageChange("pause",new{group_id=id,seconds=1800,revision=configRevision},"Pause "+name+"?");row.Children.Add(pause);
+                var resume=new Button{Content="Restore"};resume.Click+=async(_,_)=>await ManageChange("pause",new{group_id=id,seconds=0,revision=configRevision},"Restore "+name+"?");row.Children.Add(resume);Management.Children.Add(row);
+            }
+            var addGroup=new Button{Content="New group"};addGroup.Click+=async(_,_)=>await EditRouting("group",cfg,null);Management.Children.Add(addGroup);
             Management.Children.Add(new TextBlock{Text="Devices",FontSize=17,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,12,0,0)});
             foreach(var d in cfg.GetProperty("devices").EnumerateArray()){
                 var id=d.GetProperty("id").GetString();var name=d.GetProperty("name").GetString();var until=d.GetProperty("paused_until").GetInt64();
@@ -160,6 +172,7 @@ public partial class MainWindow:Window {
             }
         }catch{Status.Text="Could not load central configuration.";}
     }
+    async Task EditRouting(string kind,JsonElement cfg,JsonElement? item){if(device?.Admin!=true)return;var editor=new RoutingEditor(this,kind,cfg,item);if(editor.ShowDialog()==true&&editor.Result!=null)await ManageChange(kind,editor.Result,"Save "+kind+"?");}
     async Task ManageChange(string op,object args,string prompt){
         if(MessageBox.Show(prompt,"MCP Notifier",MessageBoxButton.OKCancel,MessageBoxImage.Question)!=MessageBoxResult.OK)return;
         try{await connection.Manage(op,args,true,Token);await RefreshManagement();}catch{Status.Text="Configuration changed or operation denied. Refresh and retry.";}
