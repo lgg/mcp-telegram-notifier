@@ -88,3 +88,72 @@ Earlier static parse of changed JS/MJS at bb41aae00ee0ce27315d77a8edf20238dab052
 ## Formatter and attachment cancellation follow-up
 - EFF-017 / S07: bounded 64-entry LRU caches for IANA normalization and Intl.DateTimeFormat instances (timezone + hour cycle). Invalid zones never cached, date order assembled per request. Local Node 22.16.0 exact blob tests f0d809d61d0cbc2eee45320a0611f7a1fa645e0c and ab0356a321e6109ef35f1589d23d7eee89f6b8b6: 2/2 pass. In a 1000-format synthetic run across three zones, date orders and hour cycles, identical output, formatter constructions 3000→9, one-run elapsed 226.344602→27.743475 ms; not production latency or p95.
 - EFF-018 / T38 S08: propagate caller AbortSignal through getFile metadata lookup, provider rate-limit wait and JSON fetch, not only file bytes fetch. Generic cancellation error, unchanged behavior for other callers. Source fix; full provider regression pending.
+
+## Per-row source trace / remaining verification at 12d912d55b6603365451401640024793921c47d4
+Static registration inventory: 44 unique names, mapped to the original issue IDs (T44 added last, even though registered earlier). This is a working evidence index, **not** per-tool PASS. Every row below is PARTIAL: common end-to-end/SDK evidence, actual before/after provider/Redis operations and bytes, latency/resource evidence as applicable remain required. Reuse earlier measurements, do not repeat unchanged isolated tests. No claim that all tracked source files or all S13/S14 checks are reviewed.
+
+| ID | Tool | Source path/operation | Current source evidence | Remaining proof |
+|---|---|---|---|---|
+| T01 | `get_config_status` | config.js / mcp.js | Effective limits, ASR flag and booleans; provider probing belongs to health_check. | SDK serialized size; feature-disabled discovery. |
+| T02 | `send_message` | telegram.js sendTelegramMessage | One intended JSON send, bounded preview, numeric chat receipt validation. | Provider failures and uncertain outcome. |
+| T03 | `send_result_summary` | telegram.js formatResultSummary/sendTelegramMessage | Summary rendered then shared send path; no separate send. | Escaping/formatting and exact output. |
+| T04 | `send_document` | telegram.js prepareMedia/sendPreparedMedia | Pre-decode size/canonical validation, single decode, bounded receipt. | Provider and RSS fixture. |
+| T05 | `send_documents` | telegram-batch.js sendBatch | EFF-009: all-item preflight, stop/continue, no replay; local tests pass. | SDK partial error and provider bytes. |
+| T06 | `send_photo` | telegram.js prepareMedia | Image signature checked once before send. | Actual provider and malformed input fixtures. |
+| T07 | `send_photos` | telegram-batch.js / telegram.js | Shared preflight and aggregate cap; local helper evidence. | Mixed URL/base64 and provider limit. |
+| T08 | `get_file_transport_capabilities` | mcp.js / telegram-transport.js | Effective provider/streaming/reply capability flags. | Feature variants and serialized sizes. |
+| T09 | `send_telegram_file_id` | telegram.js sendTelegramFileId | Direct bot-scoped file reference, allowed destination, numeric receipt; no transfer via server. | Bot-wide ID trust boundary and legacy provider integration. |
+| T10 | `create_document_upload` | upload-store.js create | Owner-scoped reservation/expiry, declared size and SHA-256. | HTTP admission, concurrent quota and size. |
+| T11 | `get_document_upload` | upload-store.js status | Metadata only; cleanup_pending distinguishes residue. | SDK status schema and unchanged response costs. |
+| T12 | `cancel_document_upload` | upload-store.js cancel | Terminal/active upload distinction; local cleanup tests pass. | Concurrent cancel/PUT and expiry. |
+| T13 | `send_uploaded_document` | upload-store.js / telegram-transport.js | Verified spool delivery, EFF-016 preserve receipt on cleanup error. | Real multipart streaming/peak RSS. |
+| T14 | `create_pairing_invitation` | mcp.js invite / companion-domain.js | EFF-008 lazy QR reuse, explicit admin confirmation. | Provider delivery, sensitive response/log audit. |
+| T15 | `revoke_pairing_invitation` | companion-domain.js revoke_invitation | Owner and exact unused invitation ID. | Repeat/revocation fixtures, write count. |
+| T16 | `set_companion_device_subscriptions` | companion-domain.js device_subscriptions | Revision/authorization and exact no-op suppression; synthetic evidence. | Native/Redis and compact config delta decision. |
+| T17 | `rename_companion_device` | companion-domain.js rename | Same-name no-op after authorization and revision checks. | Native and real CAS. |
+| T18 | `grant_companion_admin` | companion-domain.js grant_admin | Explicit confirmation, same-role no-op. | Denied/cross-owner real integration. |
+| T19 | `list_companion_configuration` | companion-domain.js config / repository | Read-only projection and coalesced reads; preserve time-sensitive pause expiry. | Field scoping and actual client/Redis measurement. |
+| T20 | `revoke_companion_device` | companion-domain.js revoke | Credential revocation path; retain SSE freshness fallback. | Disconnect/revocation race and receipts. |
+| T21 | `pause_companion_reception` | companion-domain.js pause / expire | Expiry projection and target selection; idle writes removed. | Exact pause no-op and timed native fixtures. |
+| T22 | `set_companion_group` | companion-domain.js group | Bounded membership input, revision validation. | Equivalent-group no-op/delta decision, actual CAS. |
+| T23 | `set_routing_profile` | companion-domain.js profile | Bounded group/device memberships, type filtering. | Equivalent-profile no-op, eligibility cost. |
+| T24 | `activate_presence_profile` | companion-domain.js activate | Same profile no-op after checks; synthetic evidence. | Native refresh and real CAS. |
+| T25 | `export_companion_configuration` | companion-domain.js export | Portable config, read-only path including nested native manage. | Secret exclusion and bytes in actual SDK. |
+| T26 | `import_companion_configuration` | companion-domain.js import | EFF-010: preview no CAS; committed change atomic. | Merge/replace/ambiguous names, real Redis. |
+| T27 | `preview_companion_route` | companion-domain.js targets / preview | Pure route evaluation; read-only synthetic scenario. | Large membership and negative routing. |
+| T28 | `send_companion_notification` | companion-domain.js createEvent / request-view.js | Canonical event; opt-in compact view, no new tool. | Native queued/displayed and provider count. |
+| T29 | `send_routed_notification` | telegram-interactive.js / companion-domain.js | Identity singleflight, preserve webhook freshness and channel receipts. | Both/partial delivery and retries in actual SDK. |
+| T30 | `update_companion_notification` | companion-domain.js / telegram-interactive.js | Notification no-op and edit claim/revision guards. | Concurrent updates, actual edit count. |
+| T31 | `get_notification_correlation` | companion-domain.js correlation | Owner-scoped bounded read; synthetic scenario. | Large state lookup and cursor contract. |
+| T32 | `get_companion_event` | companion-domain.js get / request-view.js | Owned event projection, no inline attachment bytes; compact negotiation. | Receipt change semantics and SDK size. |
+| T33 | `health_check` | telegram-interactive.js health | EFF-013: current webhook probe required for reachability; mock evidence. | Actual provider cold/warm timing. |
+| T34 | `set_webhook` | telegram-interactive.js setInteractiveWebhook | Preserve conflict and secret setup; identical URL does not prove secret equality. | Provider registration/negative cases. |
+| T35 | `create_confirmation_request` | companion-domain.js createEvent / request-view.js | Idempotency and clarify link; EFF-014 terminal claims, compact. | First-decision race and legacy vs modern clients. |
+| T36 | `create_choice_request` | companion-domain.js createEvent/applyDecision | Choice bound and IDs; same creation/reconciliation path. | Exact choice/replay/terminal integration. |
+| T37 | `create_text_request` | companion-domain.js collectedPart / request-view.js | Explicit Finish/Continue, linked collection, compact counts. | Complete ACK/reply/expiry lifecycle. |
+| T38 | `get_reply_attachment` | reply-file-cache.js / telegram.js | One mock download for 306 chunks; EFF-018 metadata abort propagation; transcript annotation. | Actual raw SDK media/audio, abort, private ASR enabled/disabled. |
+| T39 | `import_legacy_control_records` | companion-domain.js import_legacy / legacy-compat.js | Bounded migration, preview/confirmation; no live authorization imported. | Full legacy fixture and dedup/preview persistence. |
+| T40 | `get_request_status` | request-view.js / companion-domain.js get | Compact opt-in, expiry and normalized decision; synthetic comparison. | Legacy/SDK status and response measurements. |
+| T41 | `wait_for_response` | mcp.js wait / repository | Local commit wake + 5s fallback, wait leases, EFF-015 truthful side effects. | Actual disconnect/timeout/approval behavior. |
+| T42 | `cancel_request` | companion-domain.js cancel / telegram-reconciliation.js | Terminal state guard, separate text/keyboard/notice outcomes; local helpers pass. | Terminal race/provider retry/no duplicate notice. |
+| T43 | `list_pending_requests` | companion-domain.js pending / mcp.js | Bounded metadata, compact avoids duplicate legacy array. | Actual cursor pagination/empty read cost. |
+| T44 | `get_reply_parts` | reply-collection-view.js / mcp.js | Cursor validation and owner-scoped parts, no file fetch; EFF-015 wait semantics. | Actual SDK cursor/abort and terminal/expiry. |
+
+| Section (PARTIAL) | Current trace / remaining proof |
+|---|---|
+| S01 | 44 unique registrations, conservative wait/transcript metadata; discovery size and exact approval UX open. |
+| S02 | Explicit compact negotiation and 7 identical full projections; actual SDK/content transformation and token accounting open. |
+| S03 | Owner/authorization boundaries retained; actual HTTP/OAuth/Redis grants, revocation and connection cancellation integration open. |
+| S04 | EFF-003/004/010 no-op writes, read coalescing, idle serialization fixture; real Redis ops and latency/RSS open. |
+| S05 | Commit wake with 5s fallback, bounded leases; actual lost wakeup, abort and disconnect race open. |
+| S06 | Preserve 2.5s native auth/expiry fallback; native callers inspected; actual idle/burst traffic and resource measurements open. |
+| S07 | EFF-006/007/013/014 provider singleflight, truthful reachability and bounded reconciliation; formatter EFF-017 local proof; live provider integration open. |
+| S08 | EFF-001/009/016/018 cache, preflight, spool cleanup and metadata abort; local helper tests; real multipart/media/RSS/disk evidence open. |
+| S09 | Default native audio, private ASR opt-in, no paid SDK/dependencies; real raw media and mock enabled/disabled network evidence open. |
+| S10 | Idle dirty tracking, bounded reconciliation retries and cleanup; actual scheduler concurrency/retention open. |
+| S11 | Canonical event, existing routing checks and channel-specific state; both/partial/duplicate delivery integration open. |
+| S12 | Redacted views, numeric provider receipt identity, truthful health/cleanup; complete security/log/negative review open. |
+| S13 | Feature commits do not trigger final candidate workflow; server input covers src/**; full tracked inventory, component digests, release proof open. |
+| S14 | Added targeted regression and exact-blob runs; complete source/test integrity and final cross-audit open. |
+
+Cross-check checkpoint: related fixes EFF-003/004/010 share the repository no-op path; EFF-007/014/015 share wait/ACK and terminal synchronization; EFF-001/009/016/018 share file/resource handling but distinct ingress/egress lifecycles; EFF-005 preserves opt-in compact semantics and legacy full shape. Reconcile all in actual integration before closing. No final cross-audit sign-off. Local checkout/dependency access still blocked; final CI gate remains untouched.
