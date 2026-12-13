@@ -57,12 +57,14 @@ test("independent component inputs and workflow job digests",t=>{
   change("android/README.md","docs",[]);
   change("desktop/windows/README.md","docs",[]);
   change("scripts/release/validate-lockfile.mjs","server-only",["server"]);
+  change("scripts/release/verify-legacy-tools.mjs","legacy-fixture",["server"]);
   change("scripts/release/prepare-sideload-signing.sh","android-only",["android"]);
   change("desktop/windows/app.cs","changed",["windows"]);
   change("protocol/v1.schema.json",'{"version":1}',["server","android","windows"]);
   change(".github/workflows/smoke.yml",workflow.replace("workflow_dispatch:","workflow_dispatch:\n  push:"),[]);
   change("scripts/release/publish-candidate.sh","publish-only",[]);
   change("tests/publication-policy.test.js","orchestration-only",[]);
+  change("tests/legacy-proof.test.js","orchestration-only",[]);
   change(".github/workflows/smoke.yml",workflow.replace("server_publish:\n    runs-on: ubuntu-latest","server_publish:\n    runs-on: ubuntu-24.04").replace("workflow_dispatch:","workflow_dispatch:\n  push:"),[]);
   change(".github/workflows/smoke.yml",workflow.replace("  plan:\n    runs-on: ubuntu-latest","  plan:\n    runs-on: ubuntu-24.04").replace("workflow_dispatch:","workflow_dispatch:\n  push:"),[]);
   change(".github/workflows/smoke.yml",workflow.replace("server:\n    runs-on: ubuntu-latest","server:\n    runs-on: ubuntu-24.04"),["server"]);

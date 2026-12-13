@@ -92,7 +92,7 @@ jobs:
           path: ${{ runner.temp }}/reuse/
           if-no-files-found: error
       - name: Verify release orchestration policy (no application build)
-        run: node --test tests/component-digests.test.js tests/publication-policy.test.js tests/component-reuse.test.js
+        run: node --test tests/component-digests.test.js tests/publication-policy.test.js tests/component-reuse.test.js tests/legacy-proof.test.js
       - name: Scan tracked source and history for secrets
         run: bash scripts/release/check-secrets.sh
 
@@ -124,7 +124,7 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm audit --omit=dev --audit-level=high
       - run: npm run check
-      - run: node --test $(find tests -maxdepth 1 -name '*.test.js' ! -name 'component-digests.test.js' ! -name 'publication-policy.test.js' ! -name 'component-reuse.test.js' | sort)
+      - run: node --test $(find tests -maxdepth 1 -name '*.test.js' ! -name 'component-digests.test.js' ! -name 'publication-policy.test.js' ! -name 'component-reuse.test.js' ! -name 'legacy-proof.test.js' | sort)
       - run: npm run smoke:telegram-helpers
       - run: npm run smoke:server
       - run: npm run smoke:oauth
