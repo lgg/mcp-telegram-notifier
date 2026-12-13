@@ -77,6 +77,7 @@ checkIntegratedInputs(manifest,JSON.parse(readFileSync("integrated-inputs.json",
 checkDeploymentPointer(manifest,readFileSync("master/docker-compose.coolify.yml","utf8"));
 NODE
 bash "$(dirname "$policy")/check-public-image.sh" "$(node -p 'require("./component-manifest.json").components.server.image')"
+bash "$(dirname "$policy")/verify-legacy-proof.sh" "$repo" "$dir/component-manifest.json"
 if [[ "$server_changed" != true ]]; then
   : "${DEPLOYED_SERVER_DIGEST:?Provide the verified deployed server component digest from the active release manifest}"
   expected="$(node -p 'require("./component-manifest.json").components.server.digest')"

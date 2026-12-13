@@ -1,0 +1,67 @@
+name: Verify legacy MCP contract (no build)
+
+on:
+  push:
+    branches: ['release/v*']
+    paths: [.github/legacy-contract-request.json]
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: legacy-contract-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  legacy_contract:
+    if: github.actor == github.repository_owner && github.event.head_commit.message == 'Request sealed legacy contract verification'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: [6379:6379]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 3s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Verify sealed source and run the missing legacy contract suite on its exact image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          [[ "$(git diff-tree --no-commit-id --name-only -r HEAD)" == .github/legacy-contract-request.json ]]
+          request=.github/legacy-contract-request.json
+          jq -e --arg parent "$(git rev-parse HEAD^)" '.schema==1 and .operation=="legacy-contract" and .sourceSha==$parent and (.runId|test("^[0-9]+$")) and (.verifiedSourceSha|test("^[a-f0-9]{40}$"))' "$request" >/dev/null
+          run="$(jq -r .runId "$request")"
+          sha="$(jq -r .verifiedSourceSha "$request")"
+          workflow="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/smoke.yml" --jq .id)"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" | jq -e --arg sha "$sha" --arg repo "$GITHUB_REPOSITORY" --arg owner "$GITHUB_REPOSITORY_OWNER" --argjson workflow "$workflow" '.status=="completed" and .conclusion=="success" and .workflow_id==$workflow and .path==".github/workflows/smoke.yml" and .head_sha==$sha and .head_repository.full_name==$repo and .actor.login==$owner and ((.triggering_actor.login // .actor.login)==$owner) and (.head_branch|startswith("release/"))' >/dev/null
+          mkdir -p "$RUNNER_TEMP/sealed" "$RUNNER_TEMP/proof"
+          gh run download "$run" --repo "$GITHUB_REPOSITORY" --name "verified-release-$sha" --dir "$RUNNER_TEMP/sealed"
+          manifest="$RUNNER_TEMP/sealed/component-manifest.json"
+          jq -e --arg sha "$sha" --arg run "$run" '.source_sha==$sha and (.run_id|tostring)==$run and .components.server.verified==true' "$manifest" >/dev/null
+          image="$(jq -r .components.server.image "$manifest")"
+          digest="$(jq -r .components.server.digest "$manifest")"
+          [[ "$image" =~ ^ghcr\.io/lgg/mcp-telegram-notifier@sha256:[a-f0-9]{64}$ && "$digest" =~ ^[a-f0-9]{64}$ ]]
+          node scripts/component-digests.mjs > "$RUNNER_TEMP/inputs.json"
+          [[ "$(jq -r .digests.server "$RUNNER_TEMP/inputs.json")" == "$digest" ]]
+          contract="$( (sha256sum < scripts/release/verify-legacy-tools.mjs; sha256sum < .github/workflows/verify-legacy-tools.yml) | sha256sum | cut -d' ' -f1)"
+          docker pull "$image"
+          docker run --rm --network host --mount "type=bind,src=$PWD/scripts/release/verify-legacy-tools.mjs,dst=/app/scripts/verify-legacy-tools.mjs,readonly" --env REDIS_URL=redis://127.0.0.1:6379/0 "$image" node scripts/verify-legacy-tools.mjs
+          jq -n --arg digest "$digest" --arg image "$image" --arg contract "$contract" --arg run "$GITHUB_RUN_ID" --arg sealed "$run" --arg source "$sha" '{schema:1,verified:true,server_digest:$digest,image:$image,contract_digest:$contract,verified_run_id:$run,sealed_run_id:$sealed,verified_source_sha:$source}' > "$RUNNER_TEMP/proof/legacy-contract-proof.json"
+          echo "PROOF_NAME=legacy-contract-$digest-$contract" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ env.PROOF_NAME }}
+          path: ${{ runner.temp }}/proof/
+          if-no-files-found: error
+          retention-days: 90
