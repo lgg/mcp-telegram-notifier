@@ -1,4 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
+import { createTelegramIdentityLookup } from "./telegram-identity.js";
 import { legacyView } from "./legacy-compat.js";
 import { publicReplyPart } from "./reply-collection-view.js";
 import { renderTelegram, telegramMarkup, telegramCopy, isCollected, renderCollectionAck } from "./telegram-presentation.js";
@@ -10,8 +11,7 @@ import { readRequestBody, writeJson } from "./http-utils.js";
 import { incrementWithTtl,stateKey } from "./state-store.js";
 const actor={kind:"telegram"};
 const configured=()=>INTERACTIVE_ENABLED&&TELEGRAM_WEBHOOK_SECRET&&TELEGRAM_DECISION_MAKER_IDS.length>0;
-let cachedBot=null,botAt=0;
-async function bot(){if(cachedBot&&Date.now()-botAt<300000)return cachedBot;const b=await telegramInteraction("getMe");if(!b?.is_bot||!Number.isSafeInteger(b.id))throw new DomainError(503,"Telegram bot identity unavailable.");cachedBot=String(b.id);botAt=Date.now();return cachedBot;}
+const bot = createTelegramIdentityLookup(() => telegramInteraction("getMe"), () => new DomainError(503,"Telegram bot identity unavailable."));
 export async function interactiveHealth(req){
   let reachable=false,webhook="unknown",pending_updates=null,last_webhook_error_at=null;
   if(configured())try{await bot();reachable=true;const info=await telegramInteraction("getWebhookInfo");webhook=info.url===getExternalBaseUrl(req)+"/telegram/interactive/webhook"?"configured":info.url?"unrelated":"missing";pending_updates=Number.isSafeInteger(info.pending_update_count)?info.pending_update_count:null;last_webhook_error_at=Number.isSafeInteger(info.last_error_date)?new Date(info.last_error_date*1000).toISOString():null;}catch{}
