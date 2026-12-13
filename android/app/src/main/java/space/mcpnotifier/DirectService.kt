@@ -61,16 +61,17 @@ class DirectService:Service(){
     private fun localAction(kind:String,id:String){
         val e=RuntimeState.events.value.firstOrNull{it.id==id}?:return
         if(playingId==id){AlertPlayer.stop();playingId=null}
-        if(kind=="stop")return
+        if(kind=="stop"){reportLocal(e,"playback_stopped");return}
         val now=System.currentTimeMillis();val deadline=PresetPolicy.deadline(e,applied(e))
         if(!e.active(now)||deadline<=now){manager.cancel(id,2);return}
-        if(kind=="ack"&&!e.interactive){localActions.set(id,-1,deadline);manager.cancel(id,2);snoozeJobs.remove(id)?.cancel()}
+        if(kind=="ack"&&!e.interactive){localActions.set(id,-1,deadline);manager.cancel(id,2);snoozeJobs.remove(id)?.cancel();reportLocal(e,"acknowledged")}
         if(kind=="snooze"){
             snoozeJobs.remove(id)?.cancel()
             val until=PresetPolicy.snooze(now,deadline,vault.prefs.getInt("snoozeSeconds",60))?:return
             localActions.set(id,until,deadline);manager.cancel(id,2);scheduleSnooze(id,until)
         }
     }
+    private fun reportLocal(e:Event,state:String){scope.launch{val token=vault.token()?:return@launch;val origin=vault.prefs.getString("server",null)?:return@launch;runCatching{Api(origin,token).post("receipt",JSONObject().put("event_id",e.id).put("state",state))}}}
     private fun scheduleSnooze(id:String,until:Long){
         synchronized(snoozeJobs){if(snoozeJobs[id]?.isActive==true)return
         snoozeJobs[id]=scope.launch{
@@ -111,7 +112,7 @@ class DirectService:Service(){
                         if(!e.active(now)){manager.cancel(e.id,2);displayedRevisions.remove(e.id);continue}
                         val interactive=vault.prefs.getBoolean("interactive",false)
                         val action=localActions.get(e.id)
-                        if(action?.until==-1L){manager.cancel(e.id,2);continue}
+                        if(action?.until==-1L||e.receipt=="acknowledged"){manager.cancel(e.id,2);if(action?.until==-1L&&e.receipt!="acknowledged"&&e.receipt!="queued")reportLocal(e,"acknowledged");continue}
                         if(action!=null&&action.until>now){scheduleSnooze(e.id,action.until);continue}
                         val replay=action!=null&&action.until in 1L..now
                         val update=!replay&&displayedRevisions[e.id]?.let{e.revision>it}==true

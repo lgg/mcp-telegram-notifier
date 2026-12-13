@@ -9,3 +9,5 @@ Windows now includes physical-pixel monitor placement, nonactivating information
 Local presets now support editing, duplication, ordering, deletion, preview, local audio clips, volume, fallback and fixed/status/agent routing. Only metadata is synchronized. Optional Ctrl+Alt+N/M hotkeys and fullscreen overlay suppression are implemented. The native build has not yet been executed. System sounds are OS-controlled one-shot sounds; stop applies to app-owned custom audio. Interactive details are never hidden by a presentation preset.
 
 Admin-granted clients now have group/profile creation, editing and deletion and independent group pause controls. All edits use the revision of the displayed configuration and explicit confirmation. Full native compile and platform verification remain pending.
+
+Informational overlays offer explicit acknowledge, stop audio and one-minute snooze. Acknowledge does not approve any interactive request. Snooze retains the original event deadline and is session-local on Windows; server-confirmed acknowledgments are reconciled on snapshots.

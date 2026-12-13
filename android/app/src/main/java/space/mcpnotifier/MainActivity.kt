@@ -22,13 +22,22 @@ import kotlinx.coroutines.delay
 import org.json.JSONObject
 
 class MainActivity:ComponentActivity(){
-    override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);setContent{Notifier()}}
+    private val pendingLink=kotlinx.coroutines.flow.MutableStateFlow<PairingLink?>(null)
+    private fun receiveLink(intent:Intent?){
+        if(intent?.action==Intent.ACTION_VIEW)pendingLink.value=PairingLink.parse(intent.dataString)
+        // Do not retain the invitation in the activity launch intent.
+        intent?.data=null
+    }
+    override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);receiveLink(intent);setContent{Notifier()}}
+    override fun onNewIntent(intent:Intent){super.onNewIntent(intent);receiveLink(intent)}
     @OptIn(ExperimentalMaterial3Api::class)
     @Composable fun Notifier(){
         val vault=remember{Vault(this)};val prefs=vault.prefs;val scope=rememberCoroutineScope()
         var server by remember{mutableStateOf(prefs.getString("server","")?:"")}
         var name by remember{mutableStateOf(prefs.getString("name","Android")?:"Android")}
         var code by remember{mutableStateOf("")}
+        var linkToken by remember{mutableStateOf<String?>(null)}
+        val offeredLink by pendingLink.collectAsState()
         var paired by remember{mutableStateOf(vault.token()!=null)}
         var interactive by remember{mutableStateOf(prefs.getBoolean("interactive",false))}
         var mute by remember{mutableStateOf(prefs.getBoolean("mute",false))}
@@ -57,6 +66,7 @@ class MainActivity:ComponentActivity(){
         fun start(){if(Build.VERSION.SDK_INT>=33)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),10);startForegroundService(Intent(this,DirectService::class.java).setAction("start"))}
         fun stop(){prefs.edit().putBoolean("directEnabled",false).apply();stopService(Intent(this,DirectService::class.java))}
         fun api()=Api(server,vault.token())
+        LaunchedEffect(offeredLink){if(offeredLink!=null)tab=2}
         fun changeSubscription(enabled:Boolean){
             interactive=enabled;prefs.edit().putBoolean("interactive",enabled).apply()
             if(paired)scope.launch{runCatching{api().post("subscriptions",JSONObject().put("types",Api.subscriptions(enabled)))}.onFailure{message="Server subscription not updated. Local preference applied."}}
@@ -78,14 +88,16 @@ class MainActivity:ComponentActivity(){
                         2->item{
                             Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
                                 Text("Connect your server",style=MaterialTheme.typography.headlineSmall)
-                                OutlinedTextField(server,{server=it},label={Text("HTTPS server URL")},singleLine=true,modifier=Modifier.fillMaxWidth(),enabled=!paired)
+                                OutlinedTextField(server,{server=it;linkToken=null},label={Text("HTTPS server URL")},singleLine=true,modifier=Modifier.fillMaxWidth(),enabled=!paired)
                                 OutlinedTextField(name,{name=it},label={Text("Device name")},singleLine=true,modifier=Modifier.fillMaxWidth(),enabled=!paired)
+                                offeredLink?.let{link->AlertDialog(onDismissRequest={pendingLink.value=null},title={Text("Review pairing invitation")},text={Text(if(paired)"Disconnect the current device before using another invitation." else "Only continue if you trust this exact server:\n"+link.origin+"\nThe link is not a verified App Link. No request has been sent.")},confirmButton={TextButton(enabled=!paired,onClick={server=link.origin;code="";linkToken=link.token;pendingLink.value=null}){Text("Use invitation")}},dismissButton={TextButton(onClick={pendingLink.value=null}){Text("Cancel")}})}
                                 if(!paired){
-                                    OutlinedTextField(code,{code=it.filter(Char::isDigit).take(8)},label={Text("8-digit invitation")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword),visualTransformation=PasswordVisualTransformation(),singleLine=true)
-                                    Button(enabled=code.length==8&&!busy,onClick={busy=true;scope.launch{
-                                        try{val origin=Policy.origin(server);val result=Api(origin).post("pair",JSONObject().put("code",code).put("name",name).put("platform","android").put("protocol_version",1).put("types",Api.subscriptions(interactive)))
-                                            historyStore.reset();LocalActions(this@MainActivity).clear();RuntimeState.history.value=emptyList();vault.save(origin,result.getString("token"));prefs.edit().putString("name",name).apply();server=origin;code="";paired=true;start();tab=0
-                                        }catch(_:Exception){message="Pairing failed. Verify URL and invitation."}finally{busy=false}
+                                    if(linkToken!=null){Text("Secure invitation selected. Verify server before pairing.");TextButton(onClick={linkToken=null}){Text("Use manual code instead")}}
+                                    if(linkToken==null)OutlinedTextField(code,{code=it.filter(Char::isDigit).take(8)},label={Text("8-digit invitation")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword),visualTransformation=PasswordVisualTransformation(),singleLine=true)
+                                    Button(enabled=(code.length==8||linkToken!=null)&&!busy,onClick={busy=true;scope.launch{
+                                        try{val origin=Policy.origin(server);val result=Api(origin).post("pair",JSONObject().apply{val token=linkToken;if(token!=null)put("invitation_token",token)else put("code",code)}.put("name",name).put("platform","android").put("protocol_version",1).put("types",Api.subscriptions(interactive)))
+                                            historyStore.reset();LocalActions(this@MainActivity).clear();RuntimeState.history.value=emptyList();vault.save(origin,result.getString("token"));prefs.edit().putString("name",name).apply();server=origin;code="";linkToken=null;paired=true;start();tab=0
+                                        }catch(_:Exception){linkToken=null;message="Pairing failed. Verify URL and invitation."}finally{busy=false}
                                     }}){Text("Pair device")}
                                 }else{
                                     Button(onClick={start()}){Text("Start direct connection")}

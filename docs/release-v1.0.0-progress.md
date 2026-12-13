@@ -136,3 +136,6 @@ Remaining gates (do not repeat completed implementation or unchanged successful 
 
 ## Invitation and receipt checkpoint
 - Added hashed high-entropy single-use invitations sharing the manual code reservation, owner-scoped unused-invitation revocation, explicit informational acknowledgement and separate playback outcome metadata, queued expiry status, and safe byte-length timing comparison. Added two domain regression tests; verification pending at this checkpoint. QR rendering and native deep-link UI still pending.
+
+## Native pairing and acknowledgement checkpoint
+- Added strict pure Kotlin deep-link parsing and explicit server review before pairing; links are unverified custom schemes, QR generation remains open. Android and Windows send separate informational acknowledgement/stop receipts; Windows adds local one-minute snooze. Android retains offline acknowledgement marker; Windows snooze currently session-local. Server invitation/receipt suite 14/14 passed locally on exact blobs 0ef68a5, 2857306 and 9bb93a9. New native source and parser tests still need verification.
