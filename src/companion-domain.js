@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { convertLegacyRecord, legacyView } from "./legacy-compat.js";
 import { normalizePresentation } from "./presentation-preferences.js";
+import { MAX_SYNC_ATTEMPTS, retryDelay, retirementCandidates, terminalWork } from "./telegram-reconciliation.js";
 
 export const PROTOCOL_VERSION = 1;
 export const TYPES = ["notification", "confirmation", "choice", "text"];
@@ -54,7 +55,9 @@ function expire(s,now) {
     if(e.telegram?.state==="sending"&&e.telegram.started_at+30000<=now)e.telegram.state="uncertain";
     if(e.telegram?.edit_claim&&e.telegram.edit_claim.until<=now)delete e.telegram.edit_claim;
     const ack=e.telegram?.ack;if(ack?.claim&&ack.claim.until<=now){ack.handled=ack.claim.version;ack.last_state="uncertain";delete ack.claim;}
-    if(e.telegram?.terminal_notice?.state==="sending"&&e.telegram.terminal_notice.until<=now){e.telegram.terminal_notice.state="uncertain";e.telegram.terminal_updated=true;}
+    if(ack?.retire_claim&&ack.retire_claim.until<=now)delete ack.retire_claim;
+    if(e.telegram?.terminal_claim&&e.telegram.terminal_claim.until<=now)delete e.telegram.terminal_claim;
+    if(e.telegram?.terminal_notice?.state==="sending"&&e.telegram.terminal_notice.until<=now){e.telegram.terminal_notice.state="uncertain";}
     if(e.escalation&&!e.escalation.used&&e.state==="pending"&&e.escalation.at<=now&&e.expires_at>now){
       e.escalation.used=true;
       if(e.escalation.remind_existing){e.reminder_devices=e.recipients.filter(i=>{const d=own(s.devices,i);return d&&!d.revoked&&acceptsType(d,e.type)&&effectivePause(s,d,now)===0&&e.receipts[i]?.state!=="suppressed";});if(e.reminder_devices.length)e.reminder_at=now;}
@@ -211,9 +214,9 @@ function replyTarget(e,messageId,callback){
   const t=e.telegram;if(!t||!Number.isSafeInteger(messageId)||messageId<1)return false;
   return t.message_id===messageId||(e.reply_mode==="collect"&&(callback?t.ack?.latest_id===messageId:t.ack?.bound_ids?.includes(messageId)));
 }
-function ackWork(e){
+function ackWork(e,now){
   const ack=e.telegram?.ack;if(!ack||e.telegram.state!=="accepted")return false;
-  return Boolean(ack.retire_ids.length||(e.state==="pending"?!ack.claim&&ack.handled<ack.version:ack.latest_id));
+  return retirementCandidates(e,now).length>0||(e.state==="pending"&&!ack.claim&&ack.handled<ack.version);
 }
 function collectedPart(e,input){
   const c=e.telegram.collection,parts=c.parts;
@@ -277,7 +280,7 @@ export function transition(previous,command,actor,now=Date.now()) {
         delete t.edit_claim;result=e;
       }
     }
-    else if(["telegram_ack_claim","telegram_ack_outcome","telegram_ack_retired"].includes(command.op)){
+    else if(["telegram_ack_claim","telegram_ack_outcome","telegram_ack_retire_claim","telegram_ack_retired"].includes(command.op)){
       const e=getEvent(s,input.event_id),t=e.telegram,ack=t?.ack;
       if(e.reply_mode!=="collect"||t?.state!=="accepted"||!ack)fail(409,"Collection acknowledgement unavailable.");
       if(command.op==="telegram_ack_claim"){
@@ -293,10 +296,39 @@ export function transition(previous,command,actor,now=Date.now()) {
           ack.bound_ids.push(messageId);ack.latest_id=messageId;
         }
         ack.handled=ack.claim.version;ack.last_state=input.state;delete ack.claim;
-      }else{
+      }else if(command.op==="telegram_ack_retire_claim"){
         const messageId=integer(input.message_id,1,Number.MAX_SAFE_INTEGER,"acknowledgement message ID");
-        if(!ack.retire_ids.includes(messageId)&&!(e.state!=="pending"&&ack.latest_id===messageId))fail(409,"Acknowledgement retirement unavailable.");
-        ack.retire_ids=ack.retire_ids.filter(v=>v!==messageId);if(ack.latest_id===messageId)delete ack.latest_id;
+        if(!retirementCandidates(e,now).includes(messageId))fail(409,"Acknowledgement retirement unavailable.");
+        ack.retire_claim={id:id(),message_id:messageId,until:now+120000};
+      }else{
+        const claim=ack.retire_claim;
+        if(!claim||claim.id!==input.claim_id)fail(409,"Acknowledgement retirement claim unavailable.");
+        if(!["confirmed","missing","pending"].includes(input.state))fail(400,"Invalid retirement outcome.");
+        const messageId=claim.message_id;
+        const attempts=(ack.retire_retry?.[messageId]?.attempts??0)+1;
+        if(input.state==="pending"&&attempts<MAX_SYNC_ATTEMPTS){
+          (ack.retire_retry??={})[messageId]={attempts,at:now+retryDelay(attempts)};
+        }else{
+          if(input.state==="pending")(ack.retire_failed_ids??=[]).push(messageId);
+          ack.retire_ids=ack.retire_ids.filter(v=>v!==messageId);if(ack.latest_id===messageId)delete ack.latest_id;
+          if(ack.retire_retry)delete ack.retire_retry[messageId];
+        }
+        delete ack.retire_claim;
+      }
+      result=e;
+    }
+    else if(command.op==="telegram_terminal_claim"||command.op==="telegram_terminal_outcome"){
+      const e=getEvent(s,input.event_id),t=e.telegram;
+      if(command.op==="telegram_terminal_claim"){
+        if(!terminalWork(e,now))fail(409,"Terminal edit unavailable.");
+        t.terminal_claim={id:id(),until:now+240000};
+      }else{
+        if(!t?.terminal_claim||t.terminal_claim.id!==input.claim_id)fail(409,"Terminal edit claim unavailable.");
+        if(!["confirmed","missing","pending"].includes(input.text)||!["confirmed","missing","pending","not_applicable"].includes(input.keyboard))fail(400,"Invalid terminal edit outcome.");
+        const attempts=(t.terminal_sync?.attempts??0)+1;
+        t.terminal_sync={text:input.text,keyboard:input.keyboard,attempts,...(input.text==="pending"&&attempts<MAX_SYNC_ATTEMPTS?{retry_at:now+retryDelay(attempts)}:{})};
+        if(input.text==="confirmed")t.terminal_updated=true;
+        delete t.terminal_claim;
       }
       result=e;
     }
@@ -310,10 +342,9 @@ export function transition(previous,command,actor,now=Date.now()) {
         const notice=t.terminal_notice;
         if(!notice||notice.id!==input.claim_id||!["sending","uncertain"].includes(notice.state))fail(409,"Terminal notice claim unavailable.");
         if(!["accepted","uncertain","delivery_failed"].includes(input.state))fail(400,"Invalid terminal notice outcome.");
-        notice.state=input.state;t.terminal_updated=true;result=e;
+        notice.state=input.state;result=e;
       }
     }
-    else if(command.op==="telegram_terminal_updated"){const e=getEvent(s,input.event_id);if(e.state==="pending"||!e.telegram)fail(409,"Event not terminal.");e.telegram.terminal_updated=true;result=e;}
     else if(command.op==="telegram_claim"||command.op==="telegram_outcome") {
       const e=getEvent(s,input.event_id);const tg=e.telegram;
       if(!tg)fail(404,"Telegram route unavailable.");
@@ -422,7 +453,7 @@ export function transition(previous,command,actor,now=Date.now()) {
   } else if(actor.kind==="maintenance") {
     if(command.op==="reset_wait_presence"){
       let reset=0;for(const e of Object.values(s.events))if(e.telegram?.waits){delete e.telegram.waits;if(e.state==="pending")e.revision++;reset++;}result={reset};
-    }else if(command.op==="sweep")result=Object.values(s.events).filter(e=>(e.type==="notification"?input.notifications!==false:input.interactive!==false)&&(ackWork(e)||(e.state==="pending"&&e.telegram?.state==="queued")||((e.type==="notification"||e.reply_mode==="collect")&&e.state==="pending"&&e.telegram?.state==="accepted"&&!e.telegram.edit_claim&&(e.telegram.edit_retry_at??0)<=now&&(e.telegram.edited_revision??1)<e.revision)||(e.type!=="notification"&&e.state!=="pending"&&e.telegram?.state==="accepted"&&!e.telegram.terminal_updated&&!e.telegram.terminal_notice))).slice(0,8);
+    }else if(command.op==="sweep")result=Object.values(s.events).filter(e=>(e.type==="notification"?input.notifications!==false:input.interactive!==false)&&(ackWork(e,now)||(e.state==="pending"&&e.telegram?.state==="queued")||((e.type==="notification"||e.reply_mode==="collect")&&e.state==="pending"&&e.telegram?.state==="accepted"&&!e.telegram.edit_claim&&(e.telegram.edit_retry_at??0)<=now&&(e.telegram.edited_revision??1)<e.revision)||terminalWork(e,now))).slice(0,8);
     else fail(403,"Unauthorized maintenance operation.");
   } else if(actor.kind==="admin") {
     if(command.op==="invite") {

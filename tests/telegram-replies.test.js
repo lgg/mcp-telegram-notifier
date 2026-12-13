@@ -165,7 +165,8 @@ test("collection acknowledgement targets are exact; finish command is explicit a
   assert.equal(finish.finish_prompt,true);
   a.run("telegram_ack_outcome",{event_id:a.e.id,claim_id:finish.id,state:"accepted",message_id:32},a.telegram);
   assert.equal(a.action(0,{message_id:32}).state,"answered");
-  const cleared=a.run("telegram_ack_retired",{event_id:a.e.id,message_id:32},a.telegram);
+  const retire=a.run("telegram_ack_retire_claim",{event_id:a.e.id,message_id:32},a.telegram).telegram.ack.retire_claim;
+  const cleared=a.run("telegram_ack_retired",{event_id:a.e.id,claim_id:retire.id,state:"confirmed"},a.telegram);
   assert.equal(cleared.telegram.ack.latest_id,undefined);
 });
 
@@ -238,4 +239,37 @@ test("exact duplicate Telegram update is a read-only projection with no CAS",asy
   const replay=await repo.execute({op:"telegram_answer",input},tg);
   assert.equal(replay.telegram.collection.parts.length,1);assert.equal(writes,before);
   await assert.rejects(repo.execute({op:"telegram_answer",input:{...input,sender_id:"43"}},tg),/Unauthorized/);assert.equal(writes,before);
+});
+
+test("terminal synchronization claims, truthful fallback and retry backoff",()=>{
+  const a=fixture();a.part();a.action(0);
+  const input={event_id:a.e.id},actor=a.telegram;
+  const first=a.run("telegram_terminal_claim",input,actor).telegram.terminal_claim;
+  assert.throws(()=>a.run("telegram_terminal_claim",input,actor),/unavailable/);
+  assert.throws(()=>a.run("telegram_terminal_outcome",{...input,claim_id:"wrong",text:"confirmed",keyboard:"confirmed"},actor),/claim unavailable/);
+  const partial=a.run("telegram_terminal_outcome",{...input,claim_id:first.id,text:"pending",keyboard:"confirmed"},actor);
+  assert.notEqual(partial.telegram.terminal_updated,true);
+  assert.equal(partial.telegram.terminal_sync.keyboard,"confirmed");
+  assert.throws(()=>a.run("telegram_terminal_claim",input,actor),/unavailable/);
+  a.advance(30001);
+  const retry=a.run("telegram_terminal_claim",input,actor).telegram.terminal_claim;
+  const done=a.run("telegram_terminal_outcome",{...input,claim_id:retry.id,text:"confirmed",keyboard:"confirmed"},actor);
+  assert.equal(done.telegram.terminal_updated,true);
+  assert.throws(()=>a.run("telegram_terminal_claim",input,actor),/unavailable/);
+});
+test("retirement claim serializes retries and does not erase reply history",()=>{
+  const a=fixture();a.part();
+  const claim=a.run("telegram_ack_claim",{event_id:a.e.id},a.telegram).telegram.ack.claim;
+  a.run("telegram_ack_outcome",{event_id:a.e.id,claim_id:claim.id,state:"accepted",message_id:30},a.telegram);
+  a.action(0);
+  const args={event_id:a.e.id,message_id:30},actor=a.telegram;
+  const retire=a.run("telegram_ack_retire_claim",args,actor).telegram.ack.retire_claim;
+  assert.throws(()=>a.run("telegram_ack_retire_claim",args,actor),/unavailable/);
+  a.run("telegram_ack_retired",{event_id:a.e.id,claim_id:retire.id,state:"pending"},actor);
+  assert.throws(()=>a.run("telegram_ack_retire_claim",args,actor),/unavailable/);
+  a.advance(30001);
+  const retry=a.run("telegram_ack_retire_claim",args,actor).telegram.ack.retire_claim;
+  const done=a.run("telegram_ack_retired",{event_id:a.e.id,claim_id:retry.id,state:"missing"},actor);
+  assert.equal(done.telegram.ack.latest_id,undefined);
+  assert.ok(done.telegram.ack.bound_ids.includes(30));
 });
