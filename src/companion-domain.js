@@ -9,7 +9,7 @@ export class DomainError extends Error {
 }
 const fail = (status, message) => { throw new DomainError(status, message); };
 const hash = value => createHash("sha256").update(String(value)).digest("hex");
-const equal = (a,b) => typeof a === "string" && typeof b === "string" && a.length === b.length && timingSafeEqual(Buffer.from(a),Buffer.from(b));
+const equal = (a,b) => {if(typeof a!=="string"||typeof b!=="string")return false;const l=Buffer.from(a),r=Buffer.from(b);return l.length===r.length&&timingSafeEqual(l,r);};
 const id = () => randomUUID();
 const own = (o,k) => Object.hasOwn(o,k) ? o[k] : undefined;
 function str(v,max,label,min=1) {
@@ -53,7 +53,7 @@ function expire(s,now) {
       if(e.escalation.telegram&&!e.telegram)e.telegram={...e.escalation.telegram,nonce:randomBytes(6).toString("hex"),state:"queued"};
       e.revision++;
     }
-    if(e.expires_at<=now && e.state==="pending") { e.state="expired"; e.revision++; }
+    if(e.expires_at<=now && e.state==="pending") { e.state="expired"; e.revision++; for(const [device,receipt] of Object.entries(e.receipts))if(receipt.state==="queued")e.receipts[device]={state:"expired",at:e.expires_at}; }
     if(e.expires_at+2*DAY<=now) delete s.events[k];
   }
 }
@@ -168,9 +168,13 @@ export function transition(previous,command,actor,now=Date.now()) {
   if(!input||typeof input!=="object"||Array.isArray(input))fail(400,"Invalid command input.");
   let result;
   if(command.op==="pair") {
-    const code=str(input.code,8,"pairing code",8);
-    if(!/^\d{8}$/.test(code)||input.protocol_version!==PROTOCOL_VERSION) fail(400,"Invalid pairing request.");
-    const invitation=Object.values(s.invites).find(v=>equal(v.code_hash,hash(code)));
+    if(actor.kind!=="anonymous")fail(403,"Unauthorized pairing.");
+    if(input.protocol_version!==PROTOCOL_VERSION||Boolean(input.code)===Boolean(input.invitation_token))fail(400,"Invalid pairing request.");
+    const manual=input.code!==undefined;
+    const secret=manual?input.code:input.invitation_token;
+    if(typeof secret!=="string"||!(manual?/^\d{8}$/:/^npi_[a-f0-9]{64}$/).test(secret))fail(400,"Invalid pairing request.");
+    const digest=hash(secret);
+    const invitation=Object.values(s.invites).find(v=>equal(manual?v.code_hash:v.token_hash,digest));
     if(!invitation) fail(401,"Invalid or expired invitation.");
     if(Object.values(s.devices).filter(d=>!d.revoked).length>=MAX_DEVICES) fail(429,"Device quota exhausted.");
     if(!["android","windows"].includes(input.platform)) fail(400,"Unsupported platform.");
@@ -233,12 +237,27 @@ export function transition(previous,command,actor,now=Date.now()) {
     } else if(command.op==="receipt") {
       const e=getEvent(s,input.event_id);
       if(!e.recipients.includes(d.id)) fail(403,"Event is not assigned to device.");
+      const prior=e.receipts[d.id];
       const states=["queued","received","displayed","playback_completed","playback_failed"];
-      const prior=e.receipts[d.id], next=states.indexOf(input.state);
-      if(next<1) fail(400,"Invalid receipt.");
-      if(e.expires_at<=now||e.state!=="pending") fail(409,"Event no longer active.");
-      if(prior.state!=="suppressed"&&states.indexOf(prior.state)<3&&next>states.indexOf(prior.state)) e.receipts[d.id]={state:input.state,at:now};
-      result=e.receipts[d.id];
+      const playback=["playback_completed","playback_failed","playback_stopped"];
+      if(![...states.slice(1),"acknowledged","playback_stopped"].includes(input.state))fail(400,"Invalid receipt.");
+      if(e.expires_at<=now||e.state!=="pending")fail(409,"Event no longer active.");
+      if(prior.state==="suppressed"||prior.state==="acknowledged"){result=prior;}
+      else if(input.state==="acknowledged"){
+        if(e.type!=="notification"||prior.state==="queued")fail(409,"Only a received informational notification can be acknowledged.");
+        e.receipts[d.id]={...prior,state:"acknowledged",at:now,acknowledged_at:now};
+        result=e.receipts[d.id];
+      }else if(playback.includes(input.state)){
+        if(prior.state==="queued")fail(409,"Notification has not been received.");
+        if(!prior.playback){
+          e.receipts[d.id]={...prior,playback:{state:input.state,at:now},...(input.state==="playback_stopped"?{}:{state:input.state,at:now})};
+        }
+        result=e.receipts[d.id];
+      }else{
+        const next=states.indexOf(input.state);
+        if(next>states.indexOf(prior.state)&&states.indexOf(prior.state)<3)e.receipts[d.id]={...prior,state:input.state,at:now};
+        result=e.receipts[d.id];
+      }
     } else if(command.op==="answer") result=answer(s,d,input,now);
     else if(command.op==="unpair") {d.revoked=true;delete d.token_hash;for(const x of [...Object.values(s.groups),...Object.values(s.profiles)]) x.device_ids=x.device_ids.filter(i=>i!==d.id);s.config_revision++;result={revoked:true};}
     else fail(403,"Device operation not allowed.");
@@ -250,8 +269,13 @@ export function transition(previous,command,actor,now=Date.now()) {
       if(Object.keys(s.invites).length>=MAX_INVITES) fail(429,"Invitation quota exhausted.");
       let code; do {code=String(randomInt(100000000)).padStart(8,"0");} while(Object.values(s.invites).some(x=>x.code_hash===hash(code)));
       if(input.admin===true&&input.confirmed!==true)fail(400,"Explicit admin grant confirmation required.");
-      const invitation={id:id(),code_hash:hash(code),expires_at:now+300000,admin:input.admin===true};s.invites[invitation.id]=invitation;
-      result={code,expires_at:invitation.expires_at,protocol_version:PROTOCOL_VERSION};
+      const invitationToken="npi_"+randomBytes(32).toString("hex");
+      const invitation={id:id(),owner:actor.id,code_hash:hash(code),token_hash:hash(invitationToken),expires_at:now+300000,admin:input.admin===true};s.invites[invitation.id]=invitation;
+      result={invitation_id:invitation.id,code,invitation_token:invitationToken,expires_at:invitation.expires_at,protocol_version:PROTOCOL_VERSION};
+    } else if(command.op==="revoke_invitation"){
+      const invitation=own(s.invites,input.invitation_id);
+      if(!invitation||invitation.owner!==actor.id)fail(404,"Invitation unavailable.");
+      delete s.invites[invitation.id];result={revoked:true};
     } else if(command.op==="config") result=config(s,now);
     else if(command.op==="export") {
       result={version:1,groups:Object.values(s.groups).map(({id,name,device_ids})=>({id,name,device_names:device_ids.map(i=>s.devices[i]?.name).filter(Boolean)})),profiles:Object.values(s.profiles).map(({id,name,device_ids,group_ids,types})=>({id,name,device_names:device_ids.map(i=>s.devices[i]?.name).filter(Boolean),group_ids,types})),active_profile:s.active_profile};

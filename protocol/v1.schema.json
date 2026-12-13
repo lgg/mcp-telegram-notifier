@@ -191,11 +191,35 @@
             "displayed",
             "playback_completed",
             "playback_failed",
-            "suppressed"
+            "suppressed",
+            "acknowledged",
+            "expired"
           ]
         },
         "at": {
           "type": "integer"
+        },
+        "acknowledged_at": {
+          "type": "integer"
+        },
+        "playback": {
+          "type": "object",
+          "required": [
+            "state",
+            "at"
+          ],
+          "properties": {
+            "state": {
+              "enum": [
+                "playback_completed",
+                "playback_failed",
+                "playback_stopped"
+              ]
+            },
+            "at": {
+              "type": "integer"
+            }
+          }
         }
       }
     }

@@ -148,3 +148,34 @@ test("notification edit claims preserve revision ordering and original Telegram 
   assert.equal(run("correlation",{correlation_id:"build-123"}).items[0].revision,3);
   assert.equal(run("correlation",{correlation_id:"build-123"}, {kind:"admin",id:"other"}).items.length,0);
 });
+
+test("high entropy invitation and manual code share one reservation; unused invites are owner-revocable",()=>{
+  const {run,state}=fixture();
+  const inv=run("invite");
+  assert.match(inv.invitation_token,/^npi_[a-f0-9]{64}$/);
+  assert.ok(!JSON.stringify(state()).includes(inv.invitation_token));
+  assert.throws(()=>run("pair",{invitation_token:inv.invitation_token,code:inv.code,protocol_version:1,platform:"android",name:"Dual"},{kind:"anonymous"}),/Invalid pairing/);
+  const p=run("pair",{invitation_token:inv.invitation_token,protocol_version:1,platform:"android",name:"Deep link"},{kind:"anonymous"});
+  assert.equal(p.device.name,"Deep link");
+  assert.throws(()=>run("pair",{code:inv.code,protocol_version:1,platform:"android",name:"Replay"},{kind:"anonymous"}),/Invalid or expired/);
+  const next=run("invite");
+  assert.throws(()=>run("revoke_invitation",{invitation_id:next.invitation_id},{kind:"admin",id:"other"}),/unavailable/);
+  assert.equal(run("revoke_invitation",{invitation_id:next.invitation_id}).revoked,true);
+  assert.throws(()=>run("pair",{invitation_token:next.invitation_token,protocol_version:1,platform:"android",name:"Revoked"},{kind:"anonymous"}),/Invalid or expired/);
+});
+test("explicit informational acknowledgement stays separate from playback and decisions",()=>{
+  const {run,pair}=fixture();const p=pair(),actor={kind:"device",token:p.token};
+  const e=run("create",{type:"notification",title:"Fixture",body:"Notice",request_key:"receipt-fixture-01",device_ids:[p.device.id]}).event;
+  const receipt=state=>run("receipt",{event_id:e.id,state},actor);
+  assert.throws(()=>receipt("acknowledged"),/received/);
+  receipt("received");receipt("displayed");receipt("playback_stopped");
+  const ack=receipt("acknowledged");
+  assert.equal(ack.state,"acknowledged");
+  assert.equal(ack.playback.state,"playback_stopped");
+  assert.deepEqual(receipt("playback_failed"),ack);
+  assert.throws(()=>run("answer",{event_id:e.id,kind:"approve"},actor),/no longer/);
+  const q=run("create",{type:"confirmation",title:"Fixture",body:"Approve?",action:"Fixture",request_key:"receipt-fixture-02",device_ids:[p.device.id]}).event;
+  run("receipt",{event_id:q.id,state:"received"},actor);
+  assert.throws(()=>run("receipt",{event_id:q.id,state:"acknowledged"},actor),/informational/);
+  assert.equal(run("get",{event_id:q.id}).state,"pending");
+});

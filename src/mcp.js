@@ -268,6 +268,10 @@ function createMcpServer(principal, req, disconnectSignal) {
             if(input.escalation?.telegram_chat_id!==undefined){input.escalation={...input.escalation,telegram:await telegramRoute(input.escalation.telegram_chat_id)};delete input.escalation.telegram_chat_id;}
           }
           let result=await companions.execute({op,input},actor);
+          if(op==="invite"){
+            const origin=getExternalBaseUrl(req);
+            if(origin.startsWith("https://")){const link=new URL("mcpnotifier://pair");link.searchParams.set("origin",origin);link.searchParams.set("token",result.invitation_token);result={...result,pairing_link:link.href};}
+          }
           if(op==="create"&&result.event){let event=await dispatchInteractive(result.event);if(input.wait_seconds>0&&input.type!=="notification")event=await wait(event.id,input.wait_seconds,extra?.signal?AbortSignal.any([disconnectSignal,extra.signal]):disconnectSignal);const view=publicRequest(event);result={ok:true,request_id:view.request_id,state:view.state,decision_current:view.decision_current,...result,event:view};}
           if(op==="get"||op==="cancel"||op==="update"){if(op==="cancel")await terminalTelegram(result);if(op==="update")try{result=await reconcileNotification(result);}catch{}result=publicRequest(result);}
           return toolResponse("Companion operation completed.",result); }
@@ -275,7 +279,8 @@ function createMcpServer(principal, req, disconnectSignal) {
       });
     };
     if(COMPANION_ENABLED){
-    register("create_pairing_invitation","Create a single-use 8-digit native device invitation, valid for five minutes. Admin grants require explicit confirmation.",{admin:z.boolean().optional(),confirmed:z.boolean().optional()},"invite");
+    register("create_pairing_invitation","Create a single-use native invitation (8-digit manual code and high-entropy pairing link), valid for five minutes. Treat the invitation as a credential. Admin grants require explicit confirmation.",{admin:z.boolean().optional(),confirmed:z.boolean().optional()},"invite");
+    register("revoke_pairing_invitation","Revoke an unused invitation created by this connection.",{invitation_id:uid},"revoke_invitation");
     register("rename_companion_device","Rename a paired device with a configuration revision.",{device_id:uid,name:z.string().max(100),revision:rev},"rename");
     register("grant_companion_admin","Grant or remove native management permission; requires explicit user confirmation.",{device_id:uid,admin:z.boolean(),confirmed:z.literal(true),revision:rev},"grant_admin");
     register("list_companion_configuration","Read devices, presets, groups, profiles and revision; no credentials.",{},"config",x=>x,true);
