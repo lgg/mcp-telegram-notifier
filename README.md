@@ -115,10 +115,11 @@ Use a trusted local network or restrict access with your firewall. The local ove
 <summary><strong>Coolify</strong></summary>
 
 1. Add the GitHub repository as a Docker Compose resource.
-2. Select `docker-compose.coolify.yml` as the Compose file.
+2. Select `docker-compose.coolify.yml` from a verified stable release on `master`. It pulls the tested public GHCR image by immutable digest, without a Docker build.
 3. Set the three required environment variables in the environment settings.
 4. Attach an HTTPS domain to the `telegram-notifier-mcp` service, using container port `8787`.
-5. Check `/ready` and add the resulting HTTPS `/mcp` URL to your client.
+5. Set Watch Paths to `docker-compose.coolify.yml` so only verified server promotions trigger deployment; native-client and documentation changes do not.
+6. Check `/ready` and add the resulting HTTPS `/mcp` URL to your client.
 
 The Compose file starts Redis with persistent storage. Do not publish a Redis port or add a host port mapping for the app. Coolify URL/FQDN variables are supported for automatic public URL detection. If metadata reports an incorrect URL, explicitly set `PUBLIC_BASE_URL`.
 
@@ -141,7 +142,7 @@ File/photo items accept either a public HTTP(S) `url` (fetched by Telegram) or `
 
 Both single and batch media tools support captions and parse modes; per-item values override top-level values. Batches send sequentially and support `continue_on_error`.
 
-Default limits in v0.6.1:
+Default limits (legacy inline upload path):
 
 | Setting | Default |
 | --- | --- |

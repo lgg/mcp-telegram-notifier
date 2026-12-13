@@ -28,8 +28,20 @@ test("integrated source accepts metadata-only commits but rejects drift in any c
 
 test("Coolify promotion must point to the exact sealed immutable image",()=>{
  const line="    image: "+manifest.components.server.image;
- assert.doesNotThrow(()=>checkDeploymentPointer(manifest,line));
- assert.throws(()=>checkDeploymentPointer(manifest,line.replace(/a{64}$/,"b".repeat(64))),/pointer differs/);
- assert.throws(()=>checkDeploymentPointer(manifest,line+"\n"+line),/pointer differs/);
+ const compose="services:\n  telegram-notifier-mcp:\n"+line;
+ assert.doesNotThrow(()=>checkDeploymentPointer(manifest,compose));
+ assert.throws(()=>checkDeploymentPointer(manifest,compose.replace(/a{64}$/,"b".repeat(64))),/pointer differs/);
+ assert.throws(()=>checkDeploymentPointer(manifest,compose+"\n"+line),/Invalid Coolify image pointer/);
+ assert.throws(()=>checkDeploymentPointer(manifest,compose+"\n    build: ."),/Unexpected Coolify build/);
+ assert.throws(()=>checkDeploymentPointer(manifest,compose.replace("telegram-notifier-mcp:","redis:")),/Invalid Coolify notifier service/);
  const m=structuredClone(manifest);m.components.server.image="ghcr.io/lgg/mcp-telegram-notifier:latest";assert.throws(()=>publicationPolicy(m,null,"v1.0.0"),/Invalid server image/);
+});
+
+test("native-only publication can precede integration but all other components must match",()=>{
+ const m=update("android");
+ const master=Object.fromEntries(Object.entries(manifest.components).map(([name,c])=>[name,c.digest]));
+ assert.doesNotThrow(()=>checkIntegratedInputs(m,master,"android"));
+ assert.throws(()=>checkIntegratedInputs(m,master),/Integrated build inputs differ: android/);
+ assert.throws(()=>checkIntegratedInputs(m,{...master,server:"0".repeat(64)},"android"),/Integrated build inputs differ: server/);
+ assert.throws(()=>checkIntegratedInputs(m,{...master,windows:"0".repeat(64)},"android"),/Integrated build inputs differ: windows/);
 });

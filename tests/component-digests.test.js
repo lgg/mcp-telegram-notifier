@@ -5,6 +5,7 @@ import {tmpdir} from "node:os";
 import {join,dirname,resolve} from "node:path";
 import {execFileSync} from "node:child_process";
 const source=readFileSync(resolve("scripts/component-digests.mjs"));
+const pointer=readFileSync(resolve("scripts/release/deployment-pointer.mjs"));
 const workflow=`name: Final candidate
 on:
   workflow_dispatch:
@@ -43,7 +44,7 @@ test("independent component inputs and workflow job digests",t=>{
   const git=(...args)=>execFileSync("git",args,{cwd:root,env,stdio:["ignore","pipe","pipe"]});
   const put=(path,value)=>{const file=join(root,path);mkdirSync(dirname(file),{recursive:true});writeFileSync(file,value);};
   git("init","-q");git("config","user.email","fixture@example.test");git("config","user.name","Fixture");
-  put("scripts/component-digests.mjs",source);put(".github/workflows/smoke.yml",workflow);put("src/index.js","server");put("android/app/build.gradle.kts","android");put("desktop/windows/app.cs","windows");put("protocol/v1.schema.json","{}");
+  put("scripts/component-digests.mjs",source);put("scripts/release/deployment-pointer.mjs",pointer);put(".github/workflows/smoke.yml",workflow);put("src/index.js","server");put("android/app/build.gradle.kts","android");put("desktop/windows/app.cs","windows");put("protocol/v1.schema.json","{}");
   const plan=()=>{git("add","-A");git("commit","-qm","fixture");return JSON.parse(execFileSync(process.execPath,["scripts/component-digests.mjs"],{cwd:root,env,encoding:"utf8"})).digests;};
   let before=plan();
   const change=(path,value,expected)=>{put(path,value);const after=plan();assert.deepEqual(Object.keys(after).filter(k=>before[k]!==after[k]),expected);before=after;};

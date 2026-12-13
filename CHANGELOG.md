@@ -2,6 +2,8 @@
 
 ## Unreleased — v1.0.0 candidate
 
+- Build and verify the server image once on GitHub-hosted CI, push the same image to GHCR, and record its immutable digest in the verified release manifest. Coolify consumes a promoted image pointer without rebuilding; client-only and documentation merges do not trigger deployment.
+
 - Separate native local reception from central subscriptions, add revision-checked administrator subscription editing, preserve opt-outs across reconnect, and implement independent Android routing modes and quiet-hour exceptions. Native acceptance tests remain pending.
 
 - Harden OAuth and request admission; add optional Telegram-only streamed document delivery.

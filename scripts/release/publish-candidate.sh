@@ -72,7 +72,8 @@ import {readFileSync} from "node:fs";
 import {pathToFileURL} from "node:url";
 const {checkIntegratedInputs,checkDeploymentPointer}=await import(pathToFileURL(process.argv[2]));
 const manifest=JSON.parse(readFileSync("component-manifest.json","utf8"));
-checkIntegratedInputs(manifest,JSON.parse(readFileSync("integrated-inputs.json","utf8")).digests);
+const {component}=JSON.parse(readFileSync("publication.json","utf8"));
+checkIntegratedInputs(manifest,JSON.parse(readFileSync("integrated-inputs.json","utf8")).digests,component);
 checkDeploymentPointer(manifest,readFileSync("master/docker-compose.coolify.yml","utf8"));
 NODE
 bash "$(dirname "$policy")/check-public-image.sh" "$(node -p 'require("./component-manifest.json").components.server.image')"
@@ -84,6 +85,9 @@ fi
 if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then echo "Release already exists; refuse overwrite." >&2; exit 1; fi
 if gh api "repos/$repo/git/ref/tags/$tag" --silent 2>/dev/null; then echo "Tag already exists; refuse overwrite." >&2; exit 1; fi
 # Every stable channel release carries the same verified assets, including unchanged ones.
-gh release create "$tag" --repo "$repo" --target "$integrated_sha" --title "MCP Notifier $tag" --draft --notes "Verified candidate $sha; integrated source $integrated_sha; CI run $run. See component-manifest.json for independent component versions." \
+component="$(node -p 'require("./publication.json").component')"
+target="$integrated_sha"
+if [[ "$component" == android || "$component" == windows ]]; then target="$sha"; fi
+gh release create "$tag" --repo "$repo" --target "$target" --title "MCP Notifier $tag" --draft --notes "Verified candidate $sha; integrated source $integrated_sha; CI run $run. See component-manifest.json for independent component versions." \
   MCP-Notifier-Android.apk MCP-Notifier-Android.apk.sha256 MCP-Notifier-Windows-x64-Portable.zip MCP-Notifier-Windows-x64-Portable.zip.sha256 component-manifest.json
 gh release edit "$tag" --repo "$repo" --draft=false --latest

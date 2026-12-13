@@ -1,4 +1,5 @@
 import {serverImage} from "./component-proof.mjs";
+import {coolifyImage} from "./deployment-pointer.mjs";
 const names=["server","android","windows"];
 const hex=(s,n)=>typeof s==="string"&&s.length===n&&/^[a-f0-9]+$/.test(s);
 const semver=s=>typeof s==="string"&&/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(s);
@@ -38,15 +39,16 @@ export function publicationPolicy(m,prior,tag){
   return {changed,serverChanged:changed.includes("server"),component:component??"coordinated"};
 }
 
-export function checkIntegratedInputs(manifest, digests) {
+export function checkIntegratedInputs(manifest, digests, component="coordinated") {
   checkManifest(manifest);
   for (const name of names) {
+    // Native-only tags may precede their merge; all unchanged components must match master.
+    if (name===component&&(component==="android"||component==="windows")) continue;
     if (digests?.[name] !== manifest.components[name].digest) throw Error("Integrated build inputs differ: " + name);
   }
 }
 
 export function checkDeploymentPointer(manifest,compose){
   checkManifest(manifest);
-  const lines=compose.split(/\r?\n/).filter(line=>/^    image: ghcr\.io\/lgg\/mcp-telegram-notifier@sha256:/.test(line));
-  if(lines.length!==1||lines[0]!=="    image: "+manifest.components.server.image)throw Error("Coolify pointer differs from verified image");
+  if(coolifyImage(compose)!==manifest.components.server.image)throw Error("Coolify pointer differs from verified image");
 }

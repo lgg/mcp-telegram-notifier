@@ -22,3 +22,10 @@ apple/
 **/*.apk
 **/*.jks
 **/*.keystore
+
+# Documentation and test-only sources never enter the runtime build context.
+**/*.md
+**/*.rst
+**/*.adoc
+docs/
+tests/

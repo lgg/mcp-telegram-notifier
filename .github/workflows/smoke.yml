@@ -120,11 +120,6 @@ jobs:
     permissions:
       contents: read
       packages: write
-    env:
-      TELEGRAM_BOT_TOKEN: ci-placeholder
-      DEFAULT_CHAT_ID: '123'
-      OAUTH_LOGIN_PASSWORD: ci-placeholder-password
-      PUBLIC_BASE_URL: https://notifier.example.test
     services:
       redis:
         image: redis:7-alpine
@@ -154,6 +149,10 @@ jobs:
       - run: REDIS_URL=redis://127.0.0.1:6379/0 node scripts/smoke-companions.mjs
       - name: Build once and test the exact local image
         env:
+          TELEGRAM_BOT_TOKEN: ci-placeholder
+          DEFAULT_CHAT_ID: '123'
+          OAUTH_LOGIN_PASSWORD: ci-placeholder-password
+          PUBLIC_BASE_URL: https://notifier.example.test
           INPUT_DIGEST: ${{ needs.plan.outputs.server_digest }}
         run: |
           set -euo pipefail
@@ -165,6 +164,11 @@ jobs:
           docker compose -f docker-compose.coolify.yml -f "$RUNNER_TEMP/compose-ci.yml" up --no-build --wait --wait-timeout 90
           docker compose -f docker-compose.coolify.yml -f "$RUNNER_TEMP/compose-ci.yml" exec -T telegram-notifier-mcp node --input-type=module -e 'const r = await fetch("http://127.0.0.1:8787/.well-known/oauth-authorization-server"); if (!r.ok || !(await r.json()).token_endpoint) throw new Error("OAuth discovery unavailable");'
       - if: always()
+        env:
+          TELEGRAM_BOT_TOKEN: ci-placeholder
+          DEFAULT_CHAT_ID: '123'
+          OAUTH_LOGIN_PASSWORD: ci-placeholder-password
+          PUBLIC_BASE_URL: https://notifier.example.test
         run: |
           if [[ -f "$RUNNER_TEMP/compose-ci.yml" ]]; then
             docker compose -f docker-compose.coolify.yml -f "$RUNNER_TEMP/compose-ci.yml" down -v
