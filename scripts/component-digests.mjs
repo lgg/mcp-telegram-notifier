@@ -18,7 +18,7 @@ if(jobsAt<0||workflow.lastIndexOf("jobs:")!==jobsAt)throw Error("Unrecognized re
 const header=workflow.slice(0,jobsAt);
 const common=[];let globalBlock=false;
 for(const line of header){
-  if(/^\S/.test(line))globalBlock=/^(env|defaults):$/.test(line);
+  if(/^\S/.test(line)){globalBlock=/^(env|defaults):$/.test(line);if(/^(env|defaults):/.test(line)&&!globalBlock)throw Error("Unexpected global workflow input layout.");}
   if(globalBlock)common.push(line);
 }
 const blocks={};let current=null;
@@ -47,7 +47,7 @@ const digests=Object.fromEntries(Object.entries(selects).map(([name,include])=>{
   const body=blocks[name].slice(1);
   const marker=body.indexOf("      # component-evidence-only");
   const build=(marker<0?body:body.slice(0,marker)).filter(line=>
-    !/^    (needs|if|name|timeout-minutes):/.test(line)&&
+    !/^    (needs|name|timeout-minutes):/.test(line)&&line!=="    if: needs.plan.outputs."+name+" == 'true'"&&
     !/^          ref: \$\{\{ (github\.event_name == 'push' && github\.sha \|\| )?inputs\.candidate_sha \}\}$/.test(line));
   hash.update("component-input-v3\0"+common.join("\n")+"\0"+build.join("\n")+"\0");
   for(const f of files.filter(x=>include(x.path)&&!documentation(x.path)))hash.update(f.entry+"\t"+f.path+"\0");

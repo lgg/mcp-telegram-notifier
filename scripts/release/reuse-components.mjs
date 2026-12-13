@@ -23,8 +23,8 @@ for(const name of names){
  for(const artifact of candidates){
   if(artifact.expired||artifact.name!==artifactName||!artifact.workflow_run?.id)continue;
   const id=artifact.workflow_run.id,run=api("repos/"+repo+"/actions/runs/"+id);
-  if(run.status!=="completed"||run.workflow_id!==workflow||run.head_repository?.full_name!==repo||run.actor?.login!==owner||!["push","workflow_dispatch"].includes(run.event)||!sha40(run.head_sha))continue;
-  const jobs=gh("api","repos/"+repo+"/actions/runs/"+id+"/jobs?filter=latest&per_page=100","--paginate","--jq",".jobs[] | @json").trim().split("\n").filter(Boolean).map(x=>JSON.parse(x));
+  if(run.status!=="completed"||run.workflow_id!==workflow||run.path!==".github/workflows/smoke.yml"||run.head_repository?.full_name!==repo||run.actor?.login!==owner||(run.triggering_actor&&run.triggering_actor.login!==owner)||!run.head_branch?.startsWith("release/")||!["push","workflow_dispatch"].includes(run.event)||!sha40(run.head_sha)||artifact.workflow_run.head_sha!==run.head_sha)continue;
+  const jobs=gh("api","repos/"+repo+"/actions/runs/"+id+"/jobs?filter=all&per_page=100","--paginate","--jq",".jobs[] | @json").trim().split("\n").filter(Boolean).map(x=>JSON.parse(x));
   if(!jobs.some(j=>j.name===name&&j.conclusion==="success"))continue;
   const temp=mkdtempSync(join(tmpdir(),"notifier-proof-"));
   try{
@@ -40,5 +40,5 @@ for(const name of names){
  }
 }
 writeFileSync(planFile,JSON.stringify(plan,null,2)+"\n");
-// The planner writes digest outputs; this later step only replaces affected flags.
-if(process.env.GITHUB_OUTPUT)appendFileSync(process.env.GITHUB_OUTPUT,names.map(name=>name+"_affected="+plan.affected[name]+"\n").join(""));
+// Emit each output once, after reuse decisions are final.
+if(process.env.GITHUB_OUTPUT)appendFileSync(process.env.GITHUB_OUTPUT,names.map(name=>name+"_digest="+plan.digests[name]+"\n"+name+"_affected="+plan.affected[name]+"\n").join(""));

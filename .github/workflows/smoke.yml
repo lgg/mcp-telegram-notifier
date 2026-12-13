@@ -68,6 +68,14 @@ jobs:
             PREVIOUS_TAG="$(node --input-type=module -e 'import {readFileSync} from "node:fs";import {execFileSync} from "node:child_process";const x=JSON.parse(readFileSync(".github/final-candidate-request.json","utf8"));const parent=execFileSync("git",["rev-parse","HEAD^"],{encoding:"utf8"}).trim();if(x.schema!==1||x.operation!=="final"||x.sourceSha!==parent||typeof (x.previousReleaseTag??"")!=="string"||!/^([A-Za-z0-9._-]+)?$/.test(x.previousReleaseTag??""))throw Error("Invalid final request");process.stdout.write(x.previousReleaseTag??"")')"
           fi
           [[ "$PREVIOUS_TAG" =~ ^([A-Za-z0-9._-]+)?$ ]]
+          if [[ -z "$PREVIOUS_TAG" ]]; then
+            if latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null)"; then
+              if [[ "$latest" =~ ^((server|android|windows)-)?v[1-9][0-9]*\. ]]; then PREVIOUS_TAG="$latest"; fi
+            else
+              stable="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq '.[] | select(.draft==false and .prerelease==false) | .tag_name')"
+              if grep -Eq '^((server|android|windows)-)?v[1-9][0-9]*\.' <<< "$stable"; then echo "Stable channel lookup failed" >&2; exit 1; fi
+            fi
+          fi
           printf 'previous_tag=%s\n' "$PREVIOUS_TAG" >> "$GITHUB_OUTPUT"
           if [[ -n "$PREVIOUS_TAG" ]]; then
             [[ "$PREVIOUS_TAG" =~ ^[A-Za-z0-9._-]+$ ]]
@@ -76,7 +84,7 @@ jobs:
             export PREVIOUS_MANIFEST="$RUNNER_TEMP/component-manifest.json"
           fi
           mkdir -p "$REUSE_DIR"
-          node scripts/component-digests.mjs
+          GITHUB_OUTPUT= node scripts/component-digests.mjs
           node scripts/release/reuse-components.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

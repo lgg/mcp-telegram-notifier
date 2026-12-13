@@ -54,6 +54,9 @@ test("independent component inputs and workflow job digests",t=>{
   change("desktop/windows/app.cs","changed",["windows"]);
   change("protocol/v1.schema.json",'{"version":1}',["server","android","windows"]);
   change(".github/workflows/smoke.yml",workflow.replace("workflow_dispatch:","workflow_dispatch:\n  push:"),[]);
+  change("scripts/release/publish-candidate.sh","publish-only",[]);
+  change("tests/publication-policy.test.js","orchestration-only",[]);
+  change(".github/workflows/smoke.yml",workflow.replace("  plan:\n    runs-on: ubuntu-latest","  plan:\n    runs-on: ubuntu-24.04").replace("workflow_dispatch:","workflow_dispatch:\n  push:"),[]);
   change(".github/workflows/smoke.yml",workflow.replace("server:\n    runs-on: ubuntu-latest","server:\n    runs-on: ubuntu-24.04"),["server"]);
   change(".github/workflows/smoke.yml",workflow.replace("server:\n    runs-on: ubuntu-latest","server:\n    runs-on: ubuntu-24.04").replace("seal:\n    runs-on: ubuntu-latest","seal:\n    runs-on: ubuntu-24.04"),[]);
   change(".github/workflows/smoke.yml",workflow.replace("server:\n    runs-on: ubuntu-latest","server:\n    runs-on: ubuntu-24.04").replace("seal:\n    runs-on: ubuntu-latest","seal:\n    runs-on: ubuntu-24.04").replace("prepare_lockfile:\n    runs-on: ubuntu-latest","prepare_lockfile:\n    runs-on: ubuntu-24.04"),[]);

@@ -56,11 +56,9 @@ candidate_tree="$(node -p 'require("./component-manifest.json").source_tree')"
 actual_tree="$(gh api "repos/$repo/git/commits/$sha" --jq .tree.sha)"
 [[ "$candidate_tree" == "$actual_tree" ]] || { echo "Candidate tree mismatch." >&2; exit 1; }
 if [[ "$server_changed" == true ]]; then
-  master="$(gh api "repos/$repo/git/ref/heads/master" --jq .object.sha)"
   # Deployment compatibility is based on actual server inputs, not the
   # master commit or entire tree. Documentation and native-only changes are irrelevant.
   git clone --quiet --no-tags --single-branch --branch master "https://github.com/$repo.git" "$dir/master"
-  [[ "$(git -C "$dir/master" rev-parse HEAD)" == "$master" ]] || { echo "Master advanced during publication; recheck inputs, not tests." >&2; exit 1; }
   actual_digest="$(cd "$dir/master" && env -u CANDIDATE_SHA -u PREVIOUS_MANIFEST -u PLAN_FILE -u GITHUB_OUTPUT node "$planner" | node -p 'JSON.parse(require("fs").readFileSync(0,"utf8")).digests.server')"
   expected_digest="$(node -p 'require("./component-manifest.json").components.server.digest')"
   [[ "$actual_digest" == "$expected_digest" ]] || { echo "Server build inputs differ from verified artifact." >&2; exit 1; }

@@ -281,3 +281,5 @@ Remaining gates (do not repeat completed implementation or unchanged successful 
 
 ## CI reuse policy correction
 - Removed full-tree equality gate for server publication; compare actual server inputs instead. Planner reuses successful retained per-component proofs from prior runs even if release was not published or another component failed. Original SHA/run provenance retained, artifacts copied unchanged and checked. Digest v3 excludes orchestration, request markers and docs, while retaining actual build/test/dependency inputs. New pipeline not yet executed on hosted candidate. No intermediate CI triggered. Previous v2 proof format is distinct; no prior successful full candidate in this branch has been identified.
+
+- Tightened prior run/actor/branch/artifact provenance, automatic latest stable reuse, single output emission and removed duplicate byte hashing in sealing. Server master comparison no longer rejects a metadata-only SHA advance. Actual full hosted verification still not run; no new request marker committed.
