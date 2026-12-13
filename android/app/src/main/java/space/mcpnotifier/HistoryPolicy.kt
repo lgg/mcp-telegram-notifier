@@ -9,10 +9,10 @@ object HistoryPolicy {
         for(e in incoming){
             if(e.createdAt<=prior.clearedAt||e.id in deleted)continue
             val old=byId[e.id]
-            if(old==null||old.revision<=e.revision)byId[e.id]=e.copy(observedAt=old?.observedAt?:now,appliedPresetName=old?.appliedPresetName)
+            if(old==null||old.revision<=e.revision)byId[e.id]=e.copy(observedAt=if(old==null)now else old.observedAt,appliedPresetName=old?.appliedPresetName)
         }
         val cutoff=now-days.coerceIn(0,30)*DAY
-        val next=if(days<=0)emptyList()else byId.values.filter{(it.observedAt?:it.createdAt)>=cutoff&&it.createdAt>prior.clearedAt&&it.id !in deleted}.sortedByDescending{it.observedAt?:it.createdAt}.take(512)
+        val next=if(days<=0)emptyList()else byId.values.filter{it.createdAt>=cutoff&&it.createdAt>prior.clearedAt&&it.id !in deleted}.sortedByDescending{it.observedAt?:it.createdAt}.take(512)
         return HistoryData(prior.clearedAt,next,deleted)
     }
     fun markPresented(prior:HistoryData,id:String,preset:String):HistoryData =

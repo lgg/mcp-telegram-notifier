@@ -9,7 +9,7 @@ public sealed record Choice(string Id,string Label);
 public sealed record Receipt(string State,long At);
 public sealed record Event(string Id,string Type,string Title,string Body,int Revision,long CreatedAt,long ExpiresAt,string State,Receipt Receipt,
     string? Source=null,string? Project=null,string? Task=null,string? Context=null,string? Action=null,string? Risk=null,string? ResourceUrl=null,string? ChatUrl=null,
-    string? Status=null,string? PresetId=null,int? Progress=null,Choice[]? Choices=null,long? ReminderAt=null) {
+    string? Status=null,string? PresetId=null,int? Progress=null,Choice[]? Choices=null,long? ReminderAt=null,long? ObservedAt=null,string? AppliedPresetName=null) {
     public bool Active(long now)=>State=="pending"&&ExpiresAt>now;
     public bool Interactive=>Type!="notification";
 }

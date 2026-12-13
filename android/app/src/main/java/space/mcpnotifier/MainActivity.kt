@@ -9,6 +9,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -86,7 +88,7 @@ class MainActivity:ComponentActivity(){
                         0,1->{
                             item{Column{
                                 OutlinedTextField(filter,{filter=it},label={Text(L10n.t("history.search"))},modifier=Modifier.fillMaxWidth())
-                                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){listOf("none","project","task","source").forEach{mode->FilterChip(selected=grouping==mode,onClick={grouping=mode},label={Text(L10n.t("history.group."+mode))})}}
+                                Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){listOf("none","project","task","source").forEach{mode->FilterChip(selected=grouping==mode,onClick={grouping=mode},label={Text(L10n.t("history.group."+mode))})}}
                             }}
                             val selected=(if(tab==0)events else history).filter{(tab!=0||it.interactive&&it.active(now)&&interactive)&&HistoryPolicy.matches(it,filter)}.sortedByDescending{it.observedAt?:it.createdAt}
                             if(selected.isEmpty())item{Text(L10n.t(if(tab==0)"history.empty.inbox" else "history.empty.history"))}

@@ -23,3 +23,5 @@ Local acknowledgement and per-event snooze markers are now stored in a bounded D
 Native SSE reader and buffered HTTP responses have bounded input allocation. Server-controlled snapshots are never accepted as authorization after stream disconnection.
 
 Admin-granted clients have rename/revoke, timed or indefinite device/group reception pause and central backup merge/replace preview. These dialogs make revision-checked explicit changes only and do not control device power or expand the administrator grant.
+
+Local history stores the first local observation and the preset selected for actual local presentation, separately from the requested preset. Inbox/history search and group by project/task/source. Per-record local deletion retains a bounded tombstone so retained server snapshots do not restore the record; deleting history does not cancel a request. Previous records without observation metadata remain unknown. Retention uses original server creation time to prevent expired history from reappearing.

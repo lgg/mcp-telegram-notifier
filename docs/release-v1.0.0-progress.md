@@ -208,3 +208,6 @@ Remaining gates (do not repeat completed implementation or unchanged successful 
 
 ## Android local history checkpoint
 - Added pure HistoryPolicy with local observation time, first actually presented preset attribution, revision preservation, bounded per-record deletion tombstones and search/grouping. Encrypted history remains backward compatible with earlier records; server cannot supply local attribution. UI includes group/filter and individual deletion. Pure Kotlin verification pending; full native build still unavailable.
+
+## Cross-platform history attribution checkpoint
+- Windows now tracks first local observation and actual presentation preset, filters/groups inbox and history, and persists per-record deletion markers in DPAPI history. Android retention uses original creation time to prevent reappearance; migrated unknown observation times remain unknown and grouping chips scroll on narrow screens. Added Windows policy test (not executed). Kotlin policy verification pending. No new protocol fields emitted to server.

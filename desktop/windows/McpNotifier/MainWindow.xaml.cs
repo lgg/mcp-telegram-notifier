@@ -68,6 +68,7 @@ public partial class MainWindow:Window {
                 localActions.Remove(e.Id);SaveActions();
                 if(prefs.Overlay)ShowOverlay(e);
                 else tray.ShowBalloonTip(3000,e.Title,e.Interactive||Applied(e).ShowBody?e.Body:"",Forms.ToolTipIcon.Info);
+                localHistory.MarkPresented(e.Id,Applied(e).Name);Vault.WritePrivate("history.bin",localHistory);
             }
             if(nextReceiptRetry<=now){nextReceiptRetry=now+5000;foreach(var e in events.Values.Where(e=>e.Active(now)&&localActions.IsAcknowledged(e.Id)&&e.Receipt.State!="acknowledged"&&e.Receipt.State!="suppressed"))_=ReconcileAcknowledgement(e);}
         }
@@ -95,6 +96,7 @@ public partial class MainWindow:Window {
     void Accept(Snapshot s){
         device=s.Device;if(!catalogSynced){catalogSynced=true;_=SyncPresets();}ManagementTab.Visibility=device.Admin?Visibility.Visible:Visibility.Collapsed;
         var ids=s.Events.Select(x=>x.Id).ToHashSet();foreach(var id in events.Keys.Where(k=>!ids.Contains(k)).ToArray())events.Remove(id);
+        localHistory.Merge(s.Events,now,prefs.HistoryDays);
         foreach(var e in s.Events){
             events[e.Id]=e;
             if(e.Receipt.State=="acknowledged"){if(localActions.Remove(e.Id))SaveActions();if(overlay?.Tag is string oid&&oid==e.Id)overlay.Close();continue;}
@@ -105,8 +107,8 @@ public partial class MainWindow:Window {
                 seen.Add(e.Id);if(reminder)seen.Add(e.Id+":reminder");Vault.Write("seen.json",seen.TakeLast(2048).ToHashSet());if(!reminder)_=Receipt(e,"received");
                 var preset=Applied(e);var deadline=e.Interactive?e.ExpiresAt:PresetPolicy.Deadline(e,preset);
                 if(prefs.SnoozeUntil<=now&&deadline>now){
-                    if(prefs.Overlay&&!(prefs.SuppressFullscreen&&DesktopIntegration.Fullscreen())){ShowOverlay(e);if(!reminder)_=Receipt(e,"displayed");}
-                    else if(!prefs.SuppressFullscreen||!DesktopIntegration.Fullscreen())tray.ShowBalloonTip(3000,e.Title,preset.ShowBody?e.Body:"",Forms.ToolTipIcon.Info);
+                    if(prefs.Overlay&&!(prefs.SuppressFullscreen&&DesktopIntegration.Fullscreen())){ShowOverlay(e);localHistory.MarkPresented(e.Id,preset.Name);if(!reminder)_=Receipt(e,"displayed");}
+                    else if(!prefs.SuppressFullscreen||!DesktopIntegration.Fullscreen()){tray.ShowBalloonTip(3000,e.Title,e.Interactive||preset.ShowBody?e.Body:"",Forms.ToolTipIcon.Info);localHistory.MarkPresented(e.Id,preset.Name);}
                     if(!prefs.Mute&&!(prefs.Quiet&&Protocol.QuietAt(DateTime.Now.Hour,prefs.QuietStart,prefs.QuietEnd))&&now-lastSoundAt>=1000){
                         StopAudio();if(preset.Sound=="custom"){playingId=e.Id;playingDeadline=deadline;}audio.Play(preset,deadline,ok=>{if(playingId==e.Id){playingId=null;_=Receipt(e,ok?"playback_completed":"playback_failed");}});lastSoundAt=now;
                     }
@@ -115,7 +117,7 @@ public partial class MainWindow:Window {
         }
         if(playingId!=null&&(!events.TryGetValue(playingId,out var playing)||!playing.Active(now)||!s.Device.Types.Contains(playing.Type)||s.Device.PausedUntil==-1||s.Device.PausedUntil>now))StopAudio();
         if(localActions.Prune(now))SaveActions();
-        localHistory.Merge(s.Events,now,prefs.HistoryDays);Vault.WritePrivate("history.bin",localHistory);
+        Vault.WritePrivate("history.bin",localHistory);
         Render();
         if(overlay?.Tag is string oid){
             if(!events.TryGetValue(oid,out var current)||!Eligible(current)||!current.Interactive&&PresetPolicy.Deadline(current,Applied(current))<=now)overlay.Close();
@@ -123,15 +125,31 @@ public partial class MainWindow:Window {
         }
     }
     async Task Receipt(Event e,string state){try{await connection.Post("receipt",new{event_id=e.Id,state},session?.Token??CancellationToken.None);}catch{}}
+    static string GroupMode(int index)=>index switch{1=>"project",2=>"task",3=>"source",_=>"none"};
     void Render(){if(!initialized)return;Inbox.Children.Clear();History.Children.Clear();
-        foreach(var e in events.Values.Where(x=>x.Interactive&&x.Active(now)&&prefs.Interactive).OrderBy(x=>x.ExpiresAt))Inbox.Children.Add(Card(e,connected));
-        var filter=Filter.Text.Trim();foreach(var e in localHistory.Items.Values.Where(x=>filter==""||string.Join(" ",x.Title,x.Body,x.Project,x.Source,x.Task).Contains(filter,StringComparison.OrdinalIgnoreCase)).OrderByDescending(x=>x.CreatedAt))History.Children.Add(Card(e,false));
+        void Fill(StackPanel panel,IEnumerable<Event> records,string mode,bool inbox){
+            foreach(var group in records.GroupBy(e=>LocalHistory.Group(e,mode))){
+                if(mode!="none")panel.Children.Add(new TextBlock{Text=group.Key??Strings.Get("history.unassigned"),FontSize=17,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,8,0,8),TextWrapping=TextWrapping.Wrap});
+                foreach(var e in group)panel.Children.Add(Card(e,inbox&&connected,false,!inbox));
+            }
+        }
+        Fill(Inbox,events.Values.Where(x=>x.Interactive&&x.Active(now)&&prefs.Interactive&&LocalHistory.Matches(x,InboxFilter.Text)).OrderBy(x=>x.ExpiresAt),GroupMode(InboxGrouping.SelectedIndex),true);
+        Fill(History,localHistory.Items.Values.Where(x=>LocalHistory.Matches(x,Filter.Text)).OrderByDescending(x=>x.ObservedAt??x.CreatedAt),GroupMode(HistoryGrouping.SelectedIndex),false);
         if(Inbox.Children.Count==0)Inbox.Children.Add(new TextBlock{Text=Strings.Get("ui.no.pending.requests")});if(History.Children.Count==0)History.Children.Add(new TextBlock{Text=Strings.Get("ui.no.notifications.yet")});
     }
-    Border Card(Event e,bool actions,bool isOverlay=false){
+    void GroupingChanged(object sender,SelectionChangedEventArgs e)=>Render();
+    Border Card(Event e,bool actions,bool isOverlay=false,bool history=false){
         var p=new StackPanel();p.Children.Add(new TextBlock{Text=e.Title,FontSize=17,FontWeight=FontWeights.SemiBold});
-        foreach(var line in new[]{e.Project,e.Source,e.Interactive||!isOverlay||Applied(e).ShowBody?e.Body:null,e.Action,e.Risk,e.Context}.Where(x=>!string.IsNullOrWhiteSpace(x)))p.Children.Add(new TextBlock{Text=line,Margin=new Thickness(0,5,0,0)});
+        foreach(var line in new[]{e.Project,e.Task,e.Source,e.Interactive||!isOverlay||Applied(e).ShowBody?e.Body:null,e.Action,e.Risk,e.Context}.Where(x=>!string.IsNullOrWhiteSpace(x)))p.Children.Add(new TextBlock{Text=line,Margin=new Thickness(0,5,0,0),TextWrapping=TextWrapping.Wrap});
         p.Children.Add(new TextBlock{Text=e.Active(now)?$"{e.State} · expires {DateTimeOffset.FromUnixTimeMilliseconds(e.ExpiresAt).ToLocalTime():HH:mm:ss}":e.State,Foreground=(Brush)FindResource("Muted"),Margin=new Thickness(0,6,0,0)});
+        if(history){
+            void Detail(string key,string token,string value)=>p.Children.Add(new TextBlock{Text=Strings.Format(key,new Dictionary<string,string>{{token,value}}),Foreground=(Brush)FindResource("Muted"),TextWrapping=TextWrapping.Wrap});
+            if(e.ObservedAt is long observed)Detail("history.observed","time",DateTimeOffset.FromUnixTimeMilliseconds(observed).ToLocalTime().ToString("g"));
+            if(e.AppliedPresetName is string applied)Detail("history.applied","preset",applied);
+            Detail("history.receipt","state",e.Receipt.State);
+            var remove=new Button{Content=Strings.Get("history.delete"),HorizontalAlignment=HorizontalAlignment.Left};
+            remove.Click+=(_,_)=>{try{if(!localHistory.Delete(e.Id,now))throw new IOException();Vault.WritePrivate("history.bin",localHistory);Render();}catch{Status.Text=Strings.Get("history.delete.failed");}};p.Children.Add(remove);
+        }
         if(e.Progress is int n)p.Children.Add(new ProgressBar{Minimum=0,Maximum=100,Value=n,Height=5,Margin=new Thickness(0,6,0,0)});
         foreach(var u in new[]{Protocol.Link(e.ResourceUrl),Protocol.Link(e.ChatUrl)}.Where(x=>x!=null)){var b=new Button{Content=Strings.Get("ui.open.link"),HorizontalAlignment=HorizontalAlignment.Left};b.Click+=(_,_)=>{if(u!=null)Process.Start(new ProcessStartInfo(u.AbsoluteUri){UseShellExecute=true});};p.Children.Add(b);}
         if(actions&&connected&&e.Active(now)){
