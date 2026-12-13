@@ -239,6 +239,7 @@ function selectCollection(s,e,input,now){
 }
 function replyMetadata(input,text){
   const result={};
+  if(typeof input.media_group_id==="string"&&/^[A-Za-z0-9_-]{1,64}$/.test(input.media_group_id))result.album_id=input.media_group_id;
   if(input.forwarded===true){
     const origin=input.forward_origin??{}, type=["user","hidden_user","chat","channel"].includes(origin.type)?origin.type:"unknown";
     const raw=type==="channel"?origin.chat?.title:type==="chat"?origin.sender_chat?.title:type==="hidden_user"?origin.sender_user_name:[origin.sender_user?.first_name,origin.sender_user?.last_name].filter(Boolean).join(" ");
@@ -361,6 +362,7 @@ export function transition(previous,command,actor,now=Date.now()) {
       }else{
         if(!t.edit_claim||t.edit_claim.id!==input.claim_id)fail(409,"Notification edit claim expired.");
         if(input.ok===true){t.edited_revision=t.edit_claim.revision;delete t.edit_retry_at;}
+        if(typeof input.keyboard_ok==="boolean")t.keyboard_status=input.keyboard_ok?"confirmed":"unconfirmed";
         else t.edit_retry_at=now+30000;
         delete t.edit_claim;result=e;
       }
@@ -379,6 +381,7 @@ export function transition(previous,command,actor,now=Date.now()) {
           if(messageId===t.message_id||ack.bound_ids.includes(messageId))fail(409,"Acknowledgement ID conflict.");
           if(ack.latest_id)ack.retire_ids.push(ack.latest_id);
           ack.bound_ids.push(messageId);ack.latest_id=messageId;
+          if(typeof input.keyboard_ok==="boolean")ack.keyboard_status=input.keyboard_ok?"confirmed":"unconfirmed";else delete ack.keyboard_status;
         }
         ack.handled=ack.claim.version;ack.last_state=input.state;delete ack.claim;
       }else if(command.op==="telegram_ack_retire_claim"){
@@ -434,7 +437,7 @@ export function transition(previous,command,actor,now=Date.now()) {
       const e=getEvent(s,input.event_id);const tg=e.telegram;
       if(!tg)fail(404,"Telegram route unavailable.");
       if(command.op==="telegram_claim") {if(tg.state!=="queued"||e.state!=="pending")fail(409,"Telegram send already claimed.");tg.state="sending";tg.started_at=now;tg.sent_revision=e.revision;}
-      else {if(!["sending","uncertain"].includes(tg.state))fail(409,"Telegram send not claimed.");if(!["accepted","uncertain","delivery_failed"].includes(input.state))fail(400,"Invalid outcome.");tg.state=input.state;if(input.state==="accepted"){tg.message_id=integer(input.message_id,1,Number.MAX_SAFE_INTEGER,"message ID");tg.edited_revision=tg.sent_revision??1;}}
+      else {if(!["sending","uncertain"].includes(tg.state))fail(409,"Telegram send not claimed.");if(!["accepted","uncertain","delivery_failed"].includes(input.state))fail(400,"Invalid outcome.");tg.state=input.state;if(input.state==="accepted"){tg.message_id=integer(input.message_id,1,Number.MAX_SAFE_INTEGER,"message ID");tg.edited_revision=input.keyboard_ok===false&&e.reply_mode==="collect"?0:tg.sent_revision??1;if(typeof input.keyboard_ok==="boolean")tg.keyboard_status=input.keyboard_ok?"confirmed":"unconfirmed";}}
       result=e;
     } else if(command.op==="telegram_collection_options"){
       return {state:s,result:recoveryOptions(s,input,now),readOnly:true};

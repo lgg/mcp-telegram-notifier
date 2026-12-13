@@ -52,11 +52,11 @@ export function telegramMarkup(e){
  return {inline_keyboard:e.choices.map((x,i)=>[button(x.label,i)])};
 }
 
-export function renderCollectionAck(e){
+export function renderCollectionAck(e,{keyboardUnavailable=false}={}){
   const a=e.telegram.ack.claim,c=telegramCopy(e),ru=e.locale==="ru";
   const title=a.finish_prompt?(ru?"Завершить ответ?":"Finish this reply?"):(ru?"Часть ответа получена":"Reply part accepted");
   const count=ru?`${a.part_count} / ${REPLY_MAX_PARTS} частей · ${a.attachment_count} вложений`:`${a.part_count} / ${REPLY_MAX_PARTS} parts · ${a.attachment_count} attachments`;
-  return "<b>"+esc(title)+"</b>\n"+esc(count)+"\n\n"+(ru?"Отправьте или перешлите ещё сообщение, либо нажмите «Завершить ответ».":"Send or forward another message, or choose Finish reply.");
+  return "<b>"+esc(title)+"</b>\n"+esc(count)+"\n\n"+(keyboardUnavailable?(ru?"Кнопки не подтвердились. Продолжайте сбор или завершите на исходной карточке; /finish доступна как запасной вариант.":"Buttons unavailable. Continue collecting or finish on the original card; /finish is a fallback."):(ru?"Отправьте или перешлите ещё сообщение, либо нажмите «Завершить ответ».":"Send or forward another message, or choose Finish reply."));
 }
 
 export function renderRetiredCollectionAck(e){

@@ -49,18 +49,32 @@ export async function telegramNotificationRoute(chatId){
   if(!/^-?\d{1,20}$/.test(id))throw new DomainError(400,"Routed delivery requires a numeric chat ID.");
   return {chat_id:id,sender_ids:[],bot_id:await bot()};
 }
+function keyboardMatches(result,markup){
+  if(!markup?.inline_keyboard||result===true)return true;
+  const actual=result?.reply_markup?.inline_keyboard;
+  if(!Array.isArray(actual)||actual.some(row=>!Array.isArray(row)))return false;
+  const project=rows=>rows.map(row=>row.map(b=>[b?.text,b?.callback_data]));
+  return JSON.stringify(project(actual))===JSON.stringify(project(markup.inline_keyboard));
+}
+async function ensureKeyboard(chat_id,message_id,result,markup){
+  if(keyboardMatches(result,markup))return true;
+  try{
+    const edited=await telegramInteraction("editMessageReplyMarkup",{chat_id,message_id,reply_markup:markup});
+    return keyboardMatches(edited,markup);
+  }catch(error){return error?.code==="MESSAGE_NOT_MODIFIED";}
+}
 async function reconcileOriginal(e){
   if(!(e.type==="notification"?COMPANION_ENABLED:isCollected(e)&&INTERACTIVE_ENABLED)||e.state!=="pending"||e.telegram?.state!=="accepted"||(e.telegram.edited_revision??1)>=e.revision||(e.telegram.edit_retry_at??0)>Date.now())return e;
   let claimed;
   try{claimed=await companions.execute({op:"telegram_edit_claim",input:{event_id:e.id}},actor);}catch(error){if(error instanceof DomainError&&error.status===409)return e;throw error;}
-  let ok=false;
+  let ok=false,keyboard_ok;
   try{
-    const text=renderTelegram(claimed);
-    // Updating an existing message is idempotent and cannot generate another notification.
-    await telegramInteraction("editMessageText",{chat_id:claimed.telegram.chat_id,message_id:claimed.telegram.message_id,text,parse_mode:"HTML",link_preview_options:{is_disabled:true},reply_markup:telegramMarkup(claimed)});
-    ok=true;
-  }catch(error){ok=error?.code==="MESSAGE_NOT_MODIFIED";}
-  const updated=await companions.execute({op:"telegram_edit_outcome",input:{event_id:e.id,claim_id:claimed.telegram.edit_claim.id,ok}},actor);
+    const text=renderTelegram(claimed),markup=telegramMarkup(claimed),t=claimed.telegram;
+    const edited=await telegramInteraction("editMessageText",{chat_id:t.chat_id,message_id:t.message_id,text,parse_mode:"HTML",link_preview_options:{is_disabled:true},reply_markup:markup});
+    if(markup?.inline_keyboard)keyboard_ok=await ensureKeyboard(t.chat_id,t.message_id,edited,markup);
+    ok=keyboard_ok!==false;
+  }catch(error){ok=error?.code==="MESSAGE_NOT_MODIFIED";if(ok&&isCollected(claimed))keyboard_ok=true;}
+  const updated=await companions.execute({op:"telegram_edit_outcome",input:{event_id:e.id,claim_id:claimed.telegram.edit_claim.id,ok,keyboard_ok}},actor);
   return updated.state!=="pending"?terminalTelegram(updated):updated;
 }
 async function reconcileCollectionAck(event){
@@ -70,12 +84,15 @@ async function reconcileCollectionAck(event){
     let claimed;
     try{claimed=await companions.execute({op:"telegram_ack_claim",input:{event_id:e.id}},actor);}catch(error){if(!(error instanceof DomainError&&error.status===409))throw error;}
     if(claimed){
-      const t=claimed.telegram,claim=t.ack.claim;let state="uncertain",message_id;
+      const t=claimed.telegram,claim=t.ack.claim,markup=telegramMarkup(claimed);let state="uncertain",message_id,keyboard_ok;
       try{
-        const sent=await telegramInteraction("sendMessage",{chat_id:t.chat_id,text:renderCollectionAck(claimed),parse_mode:"HTML",disable_notification:true,link_preview_options:{is_disabled:true},reply_parameters:{message_id:claim.reply_to,allow_sending_without_reply:false},reply_markup:telegramMarkup(claimed)});
-        if(String(sent.chat?.id)===t.chat_id&&Number.isSafeInteger(sent.message_id)&&sent.message_id>0){state="accepted";message_id=sent.message_id;}
+        const sent=await telegramInteraction("sendMessage",{chat_id:t.chat_id,text:renderCollectionAck(claimed),parse_mode:"HTML",disable_notification:true,link_preview_options:{is_disabled:true},reply_parameters:{message_id:claim.reply_to,allow_sending_without_reply:false},reply_markup:markup});
+        if(String(sent.chat?.id)===t.chat_id&&Number.isSafeInteger(sent.message_id)&&sent.message_id>0){
+          state="accepted";message_id=sent.message_id;keyboard_ok=await ensureKeyboard(t.chat_id,message_id,sent,markup);
+          if(!keyboard_ok)try{await telegramInteraction("editMessageText",{chat_id:t.chat_id,message_id,text:renderCollectionAck(claimed,{keyboardUnavailable:true}),parse_mode:"HTML",reply_markup:{inline_keyboard:[]}});}catch{}
+        }
       }catch(error){if(error?.definite===true)state="delivery_failed";}
-      e=await companions.execute({op:"telegram_ack_outcome",input:{event_id:e.id,claim_id:claim.id,state,message_id}},actor);
+      e=await companions.execute({op:"telegram_ack_outcome",input:{event_id:e.id,claim_id:claim.id,state,message_id,keyboard_ok}},actor);
     }
   }
   for(const message_id of retirementCandidates(e,Date.now()).slice(0,2)){
@@ -113,15 +130,19 @@ export async function dispatchInteractive(e){
   let claimed;
   try{claimed=await companions.execute({op:"telegram_claim",input:{event_id:e.id}},actor);}catch(error){if(error instanceof DomainError&&error.status===409)return companions.execute({op:"telegram_get",input:{event_id:e.id}},actor);throw error;}
   const t=claimed.telegram;
-  let state="uncertain",message_id;
+  let state="uncertain",message_id,keyboard_ok;
   try{
     let text;try{text=renderTelegram(claimed);}catch{state="delivery_failed";}
     if(text!==undefined){
-      const result=await telegramInteraction("sendMessage",{chat_id:t.chat_id,text,parse_mode:"HTML",link_preview_options:{is_disabled:true},reply_markup:telegramMarkup(claimed)});
-      if(String(result.chat?.id)===t.chat_id&&Number.isSafeInteger(result.message_id)&&result.message_id>0){state="accepted";message_id=result.message_id;}
+      const markup=telegramMarkup(claimed);
+      const result=await telegramInteraction("sendMessage",{chat_id:t.chat_id,text,parse_mode:"HTML",link_preview_options:{is_disabled:true},reply_markup:markup});
+      if(String(result.chat?.id)===t.chat_id&&Number.isSafeInteger(result.message_id)&&result.message_id>0){
+        state="accepted";message_id=result.message_id;
+        if(markup?.inline_keyboard)keyboard_ok=await ensureKeyboard(t.chat_id,message_id,result,markup);
+      }
     }
   }catch(error){if(error?.definite===true)state="delivery_failed";}
-  const completed=await companions.execute({op:"telegram_outcome",input:{event_id:e.id,state,message_id}},actor);
+  const completed=await companions.execute({op:"telegram_outcome",input:{event_id:e.id,state,message_id,keyboard_ok}},actor);
   return completed.state!=="pending"?terminalTelegram(completed):completed;
 }
 export { publicRequest } from "./request-view.js";
@@ -192,7 +213,7 @@ export async function telegramWebhook(req,res){
       try{sanitizeAndAuthorizeChatId(String(msg.chat.id));}catch{throw new DomainError(403,"Unauthorized response.");}
       const photo=Array.isArray(msg.photo)?msg.photo.at(-1):undefined,doc=msg.document,audio=msg.voice??msg.audio;
       const attachment=photo?{kind:"photo",file_id:photo.file_id,size:photo.file_size}:doc?{kind:"document",file_id:doc.file_id,size:doc.file_size,filename:doc.file_name,mime_type:doc.mime_type}:audio?{kind:msg.voice?"voice":"audio",file_id:audio.file_id,size:audio.file_size,filename:audio.file_name,mime_type:audio.mime_type,duration_seconds:audio.duration}:undefined;
-      input={chat_id:String(msg.chat.id),sender_id:String(msg.from?.id),message_id:reply?.message_id,unbound:!reply,bot_id:botId,kind:"text",value:typeof msg.text==="string"?msg.text:attachment?msg.caption:undefined,part_message_id:msg.message_id,forwarded:Boolean(msg.forward_origin),forward_origin:msg.forward_origin,entities:typeof msg.text==="string"?msg.entities:msg.caption_entities,...(attachment?{attachment}:{})};
+      input={chat_id:String(msg.chat.id),sender_id:String(msg.from?.id),message_id:reply?.message_id,unbound:!reply,bot_id:botId,kind:"text",value:typeof msg.text==="string"?msg.text:attachment?msg.caption:undefined,part_message_id:msg.message_id,forwarded:Boolean(msg.forward_origin),forward_origin:msg.forward_origin,media_group_id:msg.media_group_id,entities:typeof msg.text==="string"?msg.entities:msg.caption_entities,...(attachment?{attachment}:{})};
     }
     const e=await companions.execute({op:"telegram_answer",input:{...input,update_id:update.update_id}},actor);
     if(callback?.id)try{await telegramInteraction("answerCallbackQuery",{callback_query_id:callback.id,text:e.state==="cancelled"?telegramCopy(e).cancelled:isCollected(e)&&e.state==="pending"?telegramCopy(e).continue:e.decision?.kind==="approve"?telegramCopy(e).approve:e.decision?.kind==="reject"?telegramCopy(e).reject:e.decision?.kind==="clarify"?telegramCopy(e).clarify:telegramCopy(e).answered});}catch{}
@@ -207,10 +228,16 @@ export async function telegramWebhook(req,res){
       const recoverable=!callback&&[403,404,409].includes(error.status);
       recovery=await companions.execute({op:recoverable?"telegram_prepare_recovery":"telegram_collection_options",input:{...input,locale,update_id:update.update_id}},actor);
     }catch{}
-    if(callback?.id)try{await telegramInteraction("answerCallbackQuery",{callback_query_id:callback.id,text:collectionErrorText(recovery.locale,error.status,Boolean(recovery.options.length))});}catch{}
+    if(callback?.id)try{await telegramInteraction("answerCallbackQuery",{callback_query_id:callback.id,text:recovery.locale==="ru"?(error.status===400?"Сначала отправьте корректный ответ.":"Действие недоступно или уже выполнено."):(error.status===400?"Send a valid reply first.":"Action unavailable or already completed.")});}catch{}
     else if(input?.part_message_id&&[400,403,404,409,429].includes(error.status)&&TELEGRAM_DECISION_MAKER_IDS.includes(input.sender_id))try{
       const chat=sanitizeAndAuthorizeChatId(input.chat_id);
-      if(await incrementWithTtl(stateKey("telegram","reply-error",String(update.update_id)),300)===1)await telegramInteraction("sendMessage",{chat_id:chat,text:"⚠️ "+collectionErrorText(recovery.locale,error.status,Boolean(recovery.options.length),Boolean(recovery.token)),disable_notification:true,reply_parameters:{message_id:input.part_message_id,allow_sending_without_reply:false},...collectionRecoveryMarkup(recovery)});
+      if(await incrementWithTtl(stateKey("telegram","reply-error",String(update.update_id)),300)===1){
+        const markup=collectionRecoveryMarkup(recovery).reply_markup;
+        const sent=await telegramInteraction("sendMessage",{chat_id:chat,text:"⚠️ "+collectionErrorText(recovery.locale,error.status,Boolean(recovery.options.length),Boolean(recovery.token)),disable_notification:true,reply_parameters:{message_id:input.part_message_id,allow_sending_without_reply:false},reply_markup:markup});
+        if(String(sent.chat?.id)===chat&&Number.isSafeInteger(sent.message_id)&&sent.message_id>0&&markup&&!(await ensureKeyboard(chat,sent.message_id,sent,markup)))try{
+          await telegramInteraction("editMessageText",{chat_id:chat,message_id:sent.message_id,text:recovery.locale==="ru"?"⚠️ Кнопки недоступны. Выберите нужный запрос на исходной карточке и перешлите материал ещё раз.":"⚠️ Buttons unavailable. Select the intended request on its original card and resend the material.",reply_markup:{inline_keyboard:[]}});
+        }catch{}
+      }
     }catch{}
   }
   return writeJson(res,200,{ok:true});
