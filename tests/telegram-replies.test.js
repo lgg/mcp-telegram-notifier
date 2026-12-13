@@ -193,3 +193,11 @@ test("Telegram clarify creates a separate sender-bound collection, never approva
   a.run("telegram_claim",{event_id:legacy.id},a.telegram);a.run("telegram_outcome",{event_id:legacy.id,state:"accepted",message_id:92},a.telegram);
   const old=a.run("telegram_answer",{...input,event_id:legacy.id,message_id:92,nonce:legacy.telegram.nonce,update_id:79},a.telegram);assert.equal(old.decision.kind,"clarify");assert.equal(old.clarification_request_id,undefined);
 });
+
+test("private ASR reuses verified audio only within authorized owner scope",async()=>{
+  let calls=0;
+  const adapter=createPrivateAsr(asrConfig({REPLY_ASR_ENABLED:"true",REPLY_ASR_URL:"https://private.example.test/inference"}),async()=>{calls++;return new Response(JSON.stringify({text:"test"}));});
+  const file={mime_type:"audio/ogg",bytes:Buffer.from("abc"),sha256:"a".repeat(64)};
+  const [a,b]=await Promise.all([adapter.transcribe(file,undefined,"owner"),adapter.transcribe(file,undefined,"owner")]);assert.deepEqual(a,b);assert.equal(calls,1);
+  await adapter.transcribe(file,undefined,"owner");assert.equal(calls,1);await adapter.transcribe(file,undefined,"other");assert.equal(calls,2);
+});

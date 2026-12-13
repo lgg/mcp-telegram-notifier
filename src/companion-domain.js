@@ -201,7 +201,9 @@ function answer(s,d,input,now) {
 function queueCollectionAck(e,messageId,finish=false){
   const t=e.telegram,c=t.collection;
   const ack=t.ack??={version:0,handled:0,bound_ids:[],retire_ids:[]};
-  if(finish&&ack.finish_for===c.parts.length)return;
+  if(finish&&ack.finish_for===c.parts.length&&!(ack.handled===ack.version&&ack.last_state==="delivery_failed"&&ack.version<2*REPLY_MAX_PARTS))return;
+  if(finish&&(ack.finish_prompts??0)>=REPLY_MAX_PARTS)return;
+  if(finish)ack.finish_prompts=(ack.finish_prompts??0)+1;
   if(finish)ack.finish_for=c.parts.length;
   ack.version++;ack.reply_to=messageId;ack.finish_prompt=finish;
 }
@@ -528,9 +530,10 @@ export function transition(previous,command,actor,now=Date.now()) {
         const t=e.telegram,waits=t.waits??={},before=Object.keys(waits).length;
         if(command.op==="wait_begin"){
           const until=integer(input.until,0,now+240000,"wait deadline");
-          if(until<=now){if(!before)delete t.waits;result=e;return {state:s,result};}
-          if(!Object.hasOwn(waits,input.lease_id)&&before>=16)fail(429,"Wait lease limit reached.");
-          waits[input.lease_id]=Math.min(until,e.expires_at);
+          if(until>now){
+            if(!Object.hasOwn(waits,input.lease_id)&&before>=16)fail(429,"Wait lease limit reached.");
+            waits[input.lease_id]=Math.min(until,e.expires_at);
+          }
         }else delete waits[input.lease_id];
         const after=Object.keys(waits).length;
         if((before===0)!==(after===0))e.revision++;

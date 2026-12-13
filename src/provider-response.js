@@ -23,7 +23,8 @@ export async function parseTelegramResponse(response){
   let data;try{data=JSON.parse(Buffer.concat(chunks,total).toString("utf8"));}catch{throw new TelegramProviderError(response.status);}
   if(!response.ok||data?.ok!==true||!Object.hasOwn(data,"result")||data.result===null){
     const definite=response.status>=400&&response.status<500&&data?.ok===false&&data.error_code===response.status;
-    const code=definite&&response.status===400&&typeof data.description==="string"&&/^Bad Request: message is not modified(?:\b|:)/i.test(data.description)?"MESSAGE_NOT_MODIFIED":undefined;
+    const description=definite&&response.status===400&&typeof data.description==="string"?data.description:"";
+    const code=/^Bad Request: message is not modified(?:\b|:)/i.test(description)?"MESSAGE_NOT_MODIFIED":/^Bad Request: message to edit not found(?:\b|:)/i.test(description)?"MESSAGE_NOT_FOUND":undefined;
     throw new TelegramProviderError(response.status,definite,code);
   }
   return data.result;

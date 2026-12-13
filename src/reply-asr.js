@@ -21,8 +21,11 @@ async function boundedJson(response,limit=65536){
 export function createPrivateAsr(config=asrConfig(),fetcher=fetch){
   if(!config.enabled)return null;
   const admission=new Admission(1);
-  // One explicit call at a time; a stored result is reused by the caller.
-  return Object.freeze({model:config.model,language:config.language,async transcribe(file,signal){
+  // A short-lived, owner-scoped cache avoids repeating recognition for the same
+  // verified bytes. Durable per-part results are persisted by the caller.
+  const tasks=new Map(),ttl=120000;let timer;
+  const sweep=()=>{clearTimeout(timer);timer=undefined;const now=Date.now();let next=Infinity;for(const [key,e] of tasks){if(!e.value)continue;if(e.until<=now)tasks.delete(key);else next=Math.min(next,e.until);}if(Number.isFinite(next)){timer=setTimeout(sweep,Math.max(1,next-now));timer.unref?.();}};
+  const recognize=async(file,signal)=>{
     if(signal?.aborted)throw Error("Recognition cancelled.");
     if(!file.mime_type.startsWith("audio/")||!Buffer.isBuffer(file.bytes))throw Error("Verified audio required.");
     const release=admission.acquire("private-asr");
@@ -38,5 +41,26 @@ export function createPrivateAsr(config=asrConfig(),fetcher=fetch){
       const text=result.text.trim();
       return {text,model:config.model,...(typeof result.language==="string"&&/^[A-Za-z -]{2,40}$/.test(result.language)?{language:result.language}:{})};
     }catch{throw Error("Private recognition failed or timed out.");}finally{release();}
-  }});
+  };
+  async function transcribe(file,signal,ownerKey){
+    if(ownerKey===undefined)return recognize(file,signal); // isolated direct adapter test/use
+    if(signal?.aborted)throw Error("Recognition cancelled.");
+    if(typeof ownerKey!=="string"||!ownerKey||! /^[a-f0-9]{64}$/.test(file.sha256??""))throw Error("Verified recognition identity required.");
+    const key=JSON.stringify([ownerKey,file.sha256,config.model,config.language]);sweep();let entry=tasks.get(key);
+    if(entry?.value)return entry.value;
+    if(!entry){
+      for(const [k,v] of tasks){if(tasks.size<128)break;if(v.value)tasks.delete(k);}
+      if(tasks.size>=128)throw Error("Private recognition cache busy.");
+      entry={controller:new AbortController(),waiters:0,value:null};const e=entry;
+      tasks.set(key,e);e.promise=recognize(file,e.controller.signal).then(result=>{if(e.controller.signal.aborted)throw Error("Recognition cancelled.");e.value=result;e.until=Date.now()+ttl;sweep();return result;}).catch(error=>{if(tasks.get(key)===e)tasks.delete(key);throw error;});e.promise.catch(()=>{});
+    }
+    if(entry.controller.signal.aborted)throw Error("Recognition cancelled.");
+    entry.waiters++;let cancel;
+    try{
+      if(!signal)return await entry.promise;
+      const aborted=new Promise((_,reject)=>{cancel=()=>reject(Error("Recognition cancelled."));signal.addEventListener("abort",cancel,{once:true});if(signal.aborted)cancel();});
+      return await Promise.race([entry.promise,aborted]);
+    }finally{if(cancel)signal.removeEventListener("abort",cancel);entry.waiters--;if(!entry.value&&!entry.waiters)entry.controller.abort();}
+  }
+  return Object.freeze({model:config.model,language:config.language,transcribe});
 }

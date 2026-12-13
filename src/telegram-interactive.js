@@ -77,7 +77,7 @@ async function reconcileCollectionAck(event){
   for(const message_id of retire){
     try{
       await telegramInteraction("editMessageReplyMarkup",{chat_id:e.telegram.chat_id,message_id,reply_markup:{inline_keyboard:[]}});
-    }catch(error){if(error?.code!=="MESSAGE_NOT_MODIFIED")continue;}
+    }catch(error){if(!["MESSAGE_NOT_MODIFIED","MESSAGE_NOT_FOUND"].includes(error?.code))continue;}
     try{e=await companions.execute({op:"telegram_ack_retired",input:{event_id:e.id,message_id}},actor);}catch(error){if(!(error instanceof DomainError&&error.status===409))throw error;}
   }
   return e;

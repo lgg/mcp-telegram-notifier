@@ -60,7 +60,6 @@ const mcpAdmission = new Admission(MCP_MAX_CONCURRENT, MCP_MAX_PER_PRINCIPAL);
 const telegramAdmission = new Admission(TELEGRAM_MAX_PENDING);
 const replyCache=new ReplyFileCache({maxBytes:REPLY_LIMITS.cache_bytes,ttlMs:REPLY_LIMITS.cache_ttl_seconds*1000});
 const privateAsr=createPrivateAsr();
-const transcriptTasks=new Map();
 import { stateStoreStatus } from "./state-store.js";
 import {
   formatResultSummary,
@@ -391,20 +390,20 @@ function createMcpServer(principal, req, disconnectSignal) {
           if(args.format==="base64_chunk"&&(args.offset??0)>=part.attachment.size)throw new DomainError(400,"Offset outside attachment.");
           const key=JSON.stringify([actor.id,event.id,part.id]);
           const file=await replyCache.get(key,part.attachment.size,s=>downloadTelegramReplyFile(part.attachment,s),signal);
-          if(event.state==="pending"){
+          let currentPart=part;
+          if(event.state==="pending"||args.format==="transcript"){
             const current=await companions.execute({op:"get",input:{event_id:event.id}},actor);
-            if(!["pending","answered"].includes(current.state)||!current.telegram?.collection?.parts.some(p=>p.id===part.id)){replyCache.drop(key);throw new DomainError(404,"Reply attachment unavailable.");}
+            currentPart=["pending","answered"].includes(current.state)?current.telegram?.collection?.parts.find(p=>p.id===part.id):undefined;
+            if(!currentPart){replyCache.drop(key);throw new DomainError(404,"Reply attachment unavailable.");}
           }
           const metadata={ok:true,request_id:event.id.replaceAll("-",""),part_id:part.id,filename:part.attachment.filename,mime_type:file.mime_type,declared_mime_type:part.attachment.mime_type,size:file.bytes.length,sha256:file.sha256};
           if(args.format==="transcript"){
-            const transcriptKey=JSON.stringify([actor.id,event.id,part.id,file.sha256,privateAsr.model,privateAsr.language]);
-            let pending=transcriptTasks.get(transcriptKey);
-            if(!pending){
-              pending=(async()=>{const result=await privateAsr.transcribe(file,signal);return companions.execute({op:"store_reply_transcript",input:{event_id:event.id,part_id:part.id,sha256:file.sha256,...result}},actor);})();
-              transcriptTasks.set(transcriptKey,pending);pending.finally(()=>transcriptTasks.delete(transcriptKey)).catch(()=>{});
+            let transcript=currentPart.transcript;
+            if(!transcript){
+              const result=await privateAsr.transcribe(file,signal,actor.id);
+              if(signal.aborted)throw new DomainError(409,"Recognition request cancelled.");
+              transcript=await companions.execute({op:"store_reply_transcript",input:{event_id:event.id,part_id:part.id,sha256:file.sha256,...result}},actor);
             }
-            const transcript=await pending;
-            if(signal.aborted)throw new DomainError(409,"Recognition request cancelled.");
             return toolResponse("Private transcript.",{ok:true,request_id:metadata.request_id,part_id:part.id,transcript});
           }
           if(args.format==="base64_chunk"){
