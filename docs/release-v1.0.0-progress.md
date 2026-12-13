@@ -220,3 +220,6 @@ Remaining gates (do not repeat completed implementation or unchanged successful 
 
 ## Fail-closed release prerequisites checkpoint
 - Docker and final server gate now require `npm ci`; added registry-enabled isolated lockfile preparation and metadata validation script/tests. No genuine lockfile could be resolved here, so candidate Docker build intentionally remains blocked until lockfile exists. Corrected Node and photo-limit docs. Signing bootstrap refuses unknown partial credentials, verifies recovery path outside repo, journals identity and never rewrites existing secrets; candidate compares protected key fingerprint before Gradle and signed APK after build. No actual signing material provisioned. Shell/metadata fixture checks pending.
+
+## Signing provisioning fixture checkpoint
+- Added fully paginated secret-name enumeration, dedicated recovery directory checks, symlink rejection and deterministic fake-GitHub/fake-keystore tests for initial provisioning, idempotent rerun, missing-only recovery and refusal of unknown partial state. No live credentials are used by tests. One designated recovery directory is required; local lock is not distributed. Execution pending.
