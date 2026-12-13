@@ -253,3 +253,10 @@ See [CHANGELOG.md](CHANGELOG.md) for version history and [MIT License](LICENSE) 
 Retain the existing Redis volume, `STATE_PREFIX`, canonical public URL and MCP path. On upgrade, the registration index records legacy clients without modifying their values or TTLs. `OAUTH_MAX_CLIENTS` defaults to 2,000 and rejects new allocations rather than evicting active clients. Explicit legacy recovery remains opt-in and now requires a successful login before creating a record. Existing code/refresh records are validated using their stored bindings; legacy refresh records may omit client ID where previously supported. New token exchanges atomically consume the validated grant and write the new token pair. Do not enable strict resource mode without checking the client. Back up Redis before migration and test the same issuer/resource after upgrade. No live migration has been verified yet.
 
 </details>
+
+<details>
+<summary><strong>Routing and pause behavior</strong></summary>
+
+`send_routed_notification` explicitly targets Telegram, companion, or both. Existing Telegram-only send tools remain independent. Companion group pause and direct device pause are independent; queued alerts suppressed during a pause are not replayed when it expires. For interactive requests, optional escalation can select a different eligible device set or an explicitly configured Telegram chat; it never creates another decision or extends the original expiry. The server distinguishes queued/accepted/received/displayed and suppressed states.
+
+</details>

@@ -31,7 +31,13 @@ export async function telegramRoute(chatId){
   if(!/^-?\d{1,20}$/.test(id))throw new DomainError(400,"Interactive delivery requires an exact numeric chat ID.");
   return {chat_id:id,sender_ids:[...TELEGRAM_DECISION_MAKER_IDS],bot_id:await bot()};
 }
+export async function telegramNotificationRoute(chatId){
+  const id=sanitizeAndAuthorizeChatId(chatId);
+  if(!/^-?\d{1,20}$/.test(id))throw new DomainError(400,"Routed delivery requires a numeric chat ID.");
+  return {chat_id:id,sender_ids:[],bot_id:await bot()};
+}
 function markup(e){
+  if(e.type==="notification")return undefined;
   if(e.type==="text")return {force_reply:true,selective:false,input_field_placeholder:"Nonsecret response"};
   const labels=e.type==="confirmation"?["Approve","Reject","Clarify"]:e.choices.map(x=>x.label);
   return {inline_keyboard:labels.map((text,i)=>[{text,callback_data:"n:"+e.id+":"+e.telegram.nonce+":"+i}])};
@@ -41,7 +47,7 @@ export async function dispatchInteractive(e){
   let claimed;
   try{claimed=await companions.execute({op:"telegram_claim",input:{event_id:e.id}},actor);}catch(error){if(error instanceof DomainError&&error.status===409)return companions.execute({op:"telegram_get",input:{event_id:e.id}},actor);throw error;}
   const t=claimed.telegram;
-  const text=[claimed.title,claimed.body,claimed.action,claimed.risk,claimed.context,claimed.resource_url,claimed.chat_url,"Expires: "+new Date(claimed.expires_at).toISOString()].filter(Boolean).join("\n\n");
+  const text=[claimed.title,claimed.body,claimed.action,claimed.risk,claimed.context,claimed.resource_url,claimed.chat_url,claimed.type==="notification"?null:"Expires: "+new Date(claimed.expires_at).toISOString()].filter(Boolean).join("\n\n");
   let state="uncertain",message_id;
   try{
     if(text.length>4096)state="delivery_failed";
@@ -64,7 +70,7 @@ export function publicRequest(e){
   return rest;
 }
 export async function terminalTelegram(e){
-  const t=e?.telegram;if(!t||t.state!=="accepted"||e.state==="pending"||t.terminal_updated)return;
+  const t=e?.telegram;if(!t||e.type==="notification"||t.state!=="accepted"||e.state==="pending"||t.terminal_updated)return;
   try{
     if(e.type==="text")await telegramInteraction("editMessageText",{chat_id:t.chat_id,message_id:t.message_id,text:e.title+"\n\nRequest "+e.state+"."});
     else {
@@ -77,7 +83,7 @@ export async function terminalTelegram(e){
 export function startInteractiveMaintenance(){
   if(!INTERACTIVE_ENABLED&&!COMPANION_ENABLED)return ()=>{};
   let busy=false;
-  const timer=setInterval(async()=>{if(busy)return;busy=true;try{const events=await companions.execute({op:"sweep"},{kind:"maintenance"});for(const e of events)await terminalTelegram(e);}catch{}finally{busy=false;}},30000);
+  const timer=setInterval(async()=>{if(busy)return;busy=true;try{const events=await companions.execute({op:"sweep"},{kind:"maintenance"});for(const e of events){if(e.state==="pending"&&e.telegram?.state==="queued")await dispatchInteractive(e);else await terminalTelegram(e);}}catch{}finally{busy=false;}},30000);
   timer.unref();return ()=>clearInterval(timer);
 }
 function secretMatches(value){const a=Buffer.from(typeof value==="string"?value:""),b=Buffer.from(TELEGRAM_WEBHOOK_SECRET);return a.length===b.length&&timingSafeEqual(a,b);}

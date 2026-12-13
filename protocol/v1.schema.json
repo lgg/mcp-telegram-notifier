@@ -190,7 +190,8 @@
             "received",
             "displayed",
             "playback_completed",
-            "playback_failed"
+            "playback_failed",
+            "suppressed"
           ]
         },
         "at": {

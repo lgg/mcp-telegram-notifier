@@ -103,3 +103,28 @@ test("escalation adds only eligible devices once and never decides",()=>{
   assert.equal(run("get",{event_id:e.id}).recipients.length,2);
   assert.equal(run("get",{event_id:e.id}).recipients.length,2);
 });
+
+test("group pause and direct pause are independent; paused queued alerts do not replay",()=>{
+  const {run,pair}=fixture();const p=pair();
+  run("group",{id:"pause-group",name:"Group",device_ids:[p.device.id],revision:run("config").revision});
+  const e=run("create",{type:"notification",title:"Fixture",body:"Queued",request_key:"pause-fixture-01",all:true}).event;
+  run("pause",{device_id:p.device.id,seconds:60,revision:run("config").revision});
+  run("pause",{group_id:"pause-group",seconds:null,revision:run("config").revision});
+  const d=run("config").devices[0];assert.equal(d.paused_until,-1);assert.ok(d.direct_paused_until>now);
+  run("pause",{group_id:"pause-group",seconds:0,revision:run("config").revision});
+  assert.ok(run("config").devices[0].paused_until>now);
+  run("pause",{device_id:p.device.id,seconds:0,revision:run("config").revision});
+  assert.equal(run("config").devices[0].paused_until,0);
+  assert.equal(run("get",{event_id:e.id}).receipts[p.device.id].state,"suppressed");
+});
+test("alternate Telegram escalation keeps the same request ID and original TTL",()=>{
+  const {run,pair}=fixture();const p=pair();
+  const telegram={chat_id:"123",sender_ids:["42"],bot_id:"99"};
+  const e=run("create",{type:"confirmation",title:"Fixture",body:"Proceed?",action:"Fixture",request_key:"telegram-escalation-01",device_ids:[p.device.id],ttl_seconds:60,escalation:{delay_seconds:10,telegram}}).event;
+  now+=10001;
+  const events=run("sweep",{}, {kind:"maintenance"});
+  assert.ok(events.some(x=>x.id===e.id&&x.telegram.state==="queued"));
+  const current=run("get",{event_id:e.id});
+  assert.equal(current.expires_at,e.expires_at);
+  assert.equal(current.escalation.used,true);
+});

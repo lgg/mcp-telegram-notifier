@@ -46,7 +46,7 @@ import { uploads } from "./uploads.js";
 import { UploadError } from "./upload-store.js";
 import { companions } from "./companion-service.js";
 import { DomainError } from "./companion-domain.js";
-import { dispatchInteractive, telegramRoute, publicRequest, interactiveHealth, setInteractiveWebhook, terminalTelegram } from "./telegram-interactive.js";
+import { dispatchInteractive, telegramRoute, telegramNotificationRoute, publicRequest, interactiveHealth, setInteractiveWebhook, terminalTelegram } from "./telegram-interactive.js";
 const mcpAdmission = new Admission(MCP_MAX_CONCURRENT, MCP_MAX_PER_PRINCIPAL);
 const telegramAdmission = new Admission(TELEGRAM_MAX_PENDING);
 import { stateStoreStatus } from "./state-store.js";
@@ -261,7 +261,12 @@ function createMcpServer(principal, req, disconnectSignal) {
     const register=(name,description,schema,op,map=x=>x,readOnly=false)=>{
       server.registerTool(name,{title:name.replaceAll("_"," "),description,inputSchema:schema,annotations:{readOnlyHint:readOnly,destructiveHint:!readOnly},...toolMeta("Processing companion request…","Companion operation completed")},async(args,extra)=>{
         try { let input=map(args);
-          if(op==="create"&&input.type!=="notification"){const route=input.channel??(COMPANION_ENABLED?"companion":"telegram");if(route!=="companion")input.telegram=await telegramRoute(input.chat_id);input.companions=COMPANION_ENABLED&&route!=="telegram";if(route==="companion"&&!COMPANION_ENABLED)throw new DomainError(409,"Companion channel disabled.");}
+          if(op==="create"){
+            const route=input.channel??(COMPANION_ENABLED?"companion":"telegram");
+            if(route!=="companion")input.telegram=await (input.type==="notification"?telegramNotificationRoute(input.chat_id):telegramRoute(input.chat_id));
+            input.companions=COMPANION_ENABLED&&route!=="telegram";if(route==="companion"&&!COMPANION_ENABLED)throw new DomainError(409,"Companion channel disabled.");
+            if(input.escalation?.telegram_chat_id!==undefined){input.escalation={...input.escalation,telegram:await telegramRoute(input.escalation.telegram_chat_id)};delete input.escalation.telegram_chat_id;}
+          }
           let result=await companions.execute({op,input},actor);
           if(op==="create"&&result.event){let event=await dispatchInteractive(result.event);if(input.wait_seconds>0&&input.type!=="notification")event=await wait(event.id,input.wait_seconds,extra?.signal?AbortSignal.any([disconnectSignal,extra.signal]):disconnectSignal);const view=publicRequest(event);result={ok:true,request_id:view.request_id,state:view.state,decision_current:view.decision_current,...result,event:view};}
           if(op==="get"||op==="cancel"||op==="update"){if(op==="cancel")await terminalTelegram(result);result=publicRequest(result);}
@@ -283,11 +288,12 @@ function createMcpServer(principal, req, disconnectSignal) {
     register("import_companion_configuration","Preview or explicitly commit a configuration backup. Unresolved names are reported; credentials are never imported.",{backup:z.object({version:z.literal(1),groups:z.array(z.object({id:uid,name:uid,device_names:z.array(uid).max(32)})).max(32),profiles:z.array(z.object({id:uid,name:uid,device_names:z.array(uid).max(32),group_ids:z.array(uid).max(32),types})).max(32),active_profile:uid}),mode:z.enum(["merge","replace"]),preview:z.boolean().default(true),revision:rev},"import");
     register("preview_companion_route","Preview eligible companion recipients without sending.",{...route,type:z.enum(["notification","confirmation","choice","text"])},"preview",x=>x,true);
     register("send_companion_notification","Queue an informational event for eligible paired companions. Queued is not displayed. Telegram is independent.",{...common,status:z.enum(["ok","warning","error","info"]).optional()},"create",x=>({...x,type:"notification"}));
+    register("send_routed_notification","Send one informational event to explicitly selected Telegram and/or companion channels. Queued and accepted do not mean displayed.",{...common,channel:z.enum(["companion","telegram","both"]),chat_id:z.string().optional(),status:z.enum(["ok","warning","error","info"]).optional()},"create",x=>({...x,type:"notification"}));
     register("update_companion_notification","Update an existing pending notification without replaying sound.",{event_id:uid,revision:rev,body:z.string().max(4000).optional(),progress:z.number().int().min(0).max(100).optional()},"update");
     register("get_companion_event","Read event and delivery receipts by exact ID.",{event_id:uid},"get",x=>x,true);
     }
     if(INTERACTIVE_ENABLED){
-      const interactive={...common,title:common.title.optional(),body:common.body.optional(),question:z.string().min(1).max(1500).optional(),source_service:z.string().max(100).optional(),source_workflow_id:z.string().max(200).optional(),resource_link:z.string().max(500).optional(),risk_level:z.enum(["low","medium","high"]).optional(),channel:z.enum(["companion","telegram","both"]).optional(),chat_id:z.string().optional(),wait_seconds:z.number().int().min(0).max(210).default(0),escalation:z.object({delay_seconds:z.number().int().positive(),device_ids:z.array(uid).min(1).max(32)}).optional()};
+      const interactive={...common,title:common.title.optional(),body:common.body.optional(),question:z.string().min(1).max(1500).optional(),source_service:z.string().max(100).optional(),source_workflow_id:z.string().max(200).optional(),resource_link:z.string().max(500).optional(),risk_level:z.enum(["low","medium","high"]).optional(),channel:z.enum(["companion","telegram","both"]).optional(),chat_id:z.string().optional(),wait_seconds:z.number().int().min(0).max(210).default(0),escalation:z.object({delay_seconds:z.number().int().positive(),device_ids:z.array(uid).max(32).optional(),telegram_chat_id:z.string().optional()}).optional()};
       const normalizeInteractive=(x,type)=>{
         const title=x.title??(type==="confirmation"?"Confirmation required":type==="choice"?"Choose an option":"Clarification required");
         const body=x.body??x.question;
