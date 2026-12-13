@@ -64,8 +64,8 @@ async function start(){
   throw Error("Fixture server not ready.");
 }
 async function stop(){if(!child)return;const p=child;child=null;if(p.exitCode!==null)return;const ended=once(p,"exit");p.kill("SIGTERM");await ended;}
-async function call(method,params={}){
-  const res=await fetch(base+"/mcp",{method:"POST",headers:{"content-type":"application/json",accept:"application/json, text/event-stream",authorization:"Bearer "+access},body:JSON.stringify({jsonrpc:"2.0",id:++requestId,method,params})});
+async function call(method,params={},signal){
+  const res=await fetch(base+"/mcp",{method:"POST",headers:{"content-type":"application/json",accept:"application/json, text/event-stream",authorization:"Bearer "+access},body:JSON.stringify({jsonrpc:"2.0",id:++requestId,method,params}),signal});
   assert.equal(res.status,200);const json=await res.json();assert.ok(!json.error,JSON.stringify(json.error));return json.result;
 }
 async function tool(name,args={},failure=false){
@@ -301,6 +301,32 @@ try{
   assert.equal((await tool("import_legacy_control_records",{...legacyArgs,preview:false})).reused,1);
   const historicalStatus=await tool("get_request_status",{request_id:legacyId});
   assert.equal(historicalStatus.imported_historical,true);assert.equal(historicalStatus.decision_is_current,false);
+  // Positive bounded wait must expose durable presence, wake on new data and
+  // clean up both a successful waiter and a disconnected HTTP client.
+  const waitCollection=await tool("create_text_request",{request_key:"audit-wait-collection",title:"Audit wait",body:"Reply with one word",channel:"telegram",reply_mode:"collect",ttl_seconds:300});
+  const waitMid=seq,waitEvent=waitCollection.event.id;
+  const waitForLease=async expected=>{
+    for(let i=0;i<100;i++){
+      const state=JSON.parse(await db.get(prefix+"companion:v1:state"));
+      if(Object.keys(state.events[waitEvent]?.telegram?.waits??{}).length===expected)return;
+      await sleep(100);
+    }
+    throw Error("Wait lease did not reach expected count "+expected);
+  };
+  const pagePromise=tool("get_reply_parts",{request_id:waitCollection.request_id,after:0,wait_seconds:20});
+  pagePromise.catch(()=>{});
+  await waitForLease(1);
+  await sendPart(90,200,{text:"wake"},42,waitMid);
+  const wake=await pagePromise;assert.equal(wake.parts[0].text,"wake");assert.equal(wake.complete,false);
+  await waitForLease(0);
+  const disconnected=new AbortController();
+  const interrupted=call("tools/call",{name:"wait_for_response",arguments:{request_id:waitCollection.request_id,wait_seconds:20}},disconnected.signal).then(()=>false,error=>error.name==="AbortError");
+  await waitForLease(1);disconnected.abort();assert.equal(await interrupted,true);await waitForLease(0);
+  const stillPending=await tool("get_request_status",{request_id:waitCollection.request_id,response_format:"compact"});
+  assert.equal(stillPending.state,"pending");assert.equal(stillPending.reply_collection.part_count,1);
+  const cancelledWait=await tool("cancel_request",{request_id:waitCollection.request_id,response_format:"compact"});
+  assert.equal(cancelledWait.state,"cancelled");assert.equal(cancelledWait.decision_current,false);
+
   cfg=await tool("revoke_companion_device",{device_id:deviceId,revision:cfg.revision});
   assert.ok(!cfg.devices.some(d=>d.id===deviceId));
   assert.equal((await fetch(base+"/companion/v1/events",{headers:{authorization:"Bearer "+pair.token}})).status,401);
