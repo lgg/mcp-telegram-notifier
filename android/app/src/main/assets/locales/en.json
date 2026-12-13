@@ -185,5 +185,18 @@
   "preset.quiet.vibration.exception": "Allow vibration during quiet hours",
   "reception.pending": "Local preference saved. Server synchronization will retry on connection.",
   "reception.pending.disabled": "Off · sync pending",
-  "reception.disabled": "Disabled"
+  "reception.disabled": "Disabled",
+  "admin.subscriptions": "Central subscriptions",
+  "admin.subscriptions.help": "Central routing permits these event types. Device-local opt-outs still take precedence.",
+  "admin.subscriptions.confirm": "Change central subscriptions for {name}?",
+  "admin.paused": "Paused until: {until}",
+  "admin.local.reception": "Last reported local reception: {state}",
+  "admin.enabled": "Enabled",
+  "admin.disabled": "Disabled",
+  "admin.effective.types": "Effective event types: {types}",
+  "event.notification": "Information",
+  "event.confirmation": "Confirmation",
+  "event.choice": "Choice",
+  "event.text": "Text response",
+  "reception.starting": "Connecting to server"
 }

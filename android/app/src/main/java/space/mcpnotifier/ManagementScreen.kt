@@ -23,6 +23,7 @@ import org.json.JSONObject
     var backup by remember{mutableStateOf<JSONObject?>(null)}
     var pauseTarget by remember{mutableStateOf<Triple<String,String,String>?>(null)}
     var renameTarget by remember{mutableStateOf<Pair<String,String>?>(null)}
+    var subscriptionTarget by remember{mutableStateOf<JSONObject?>(null)}
     var editor by remember{mutableStateOf<Pair<String,JSONObject>?>(null)}
     var exportData by remember{mutableStateOf<JSONObject?>(null)}
     suspend fun refresh(){try{config=api.manage("config");error=""}catch(_:Exception){error=L10n.t("ui.could.not.read.configuration.check.your.admin.grant.and.connection")}}
@@ -77,7 +78,11 @@ import org.json.JSONObject
             for(i in 0 until devices.length()){
                 val d=devices.getJSONObject(i);val id=d.getString("id");val name=d.getString("name");val until=d.getLong("paused_until")
                 Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
-                    Text(name+" · "+d.getString("platform")+if(until==-1L||until>System.currentTimeMillis())" · paused" else "")
+                    Text(name+" · "+d.getString("platform"))
+                    if(until==-1L||until>System.currentTimeMillis())Text(L10n.t("admin.paused","until" to if(until==-1L)L10n.t("admin.indefinite") else java.text.DateFormat.getDateTimeInstance().format(java.util.Date(until))))
+                    Text(L10n.t("admin.local.reception","state" to L10n.t(if(d.optBoolean("reception_enabled",true))"admin.enabled" else "admin.disabled")))
+                    Text(L10n.t("admin.effective.types","types" to Api.strings(d.optJSONArray("effective_types")?:d.getJSONArray("types")).joinToString(", ").ifBlank{L10n.t("admin.none")}))
+                    TextButton(onClick={subscriptionTarget=JSONObject(d.toString())}){Text(L10n.t("admin.subscriptions"))}
                     Row{TextButton(onClick={pauseTarget=Triple("device_id",id,name)}){Text(L10n.t("admin.pause"))};TextButton(onClick={ask(L10n.t("admin.restore.confirm","name" to name),"pause",JSONObject().put("device_id",id).put("seconds",0))}){Text(L10n.t("ui.restore"))}}
                     Row{TextButton(onClick={renameTarget=id to name}){Text(L10n.t("admin.rename"))};TextButton(onClick={ask(L10n.t("admin.revoke.confirm","name" to name),"revoke",JSONObject().put("device_id",id))}){Text(L10n.t("admin.revoke"))}}
                 }}
@@ -115,6 +120,14 @@ import org.json.JSONObject
             AlertDialog(onDismissRequest={pauseTarget=null},title={Text(L10n.t("admin.pause"))},text={Column{Text(name);OutlinedTextField(minutes,{minutes=it.filter(Char::isDigit).take(5)},label={Text(L10n.t("admin.minutes"))},singleLine=true)}},
                 confirmButton={TextButton(enabled=duration!=null,onClick={pauseTarget=null;ask(L10n.t("admin.pause.confirm","name" to name),"pause",JSONObject().put(field,id).put("seconds",duration!!*60))}){Text(L10n.t("admin.pause"))}},
                 dismissButton={Row{TextButton(onClick={pauseTarget=null;ask(L10n.t("admin.pause.indefinite.confirm","name" to name),"pause",JSONObject().put(field,id).put("seconds",JSONObject.NULL))}){Text(L10n.t("admin.indefinite"))};TextButton(onClick={pauseTarget=null}){Text(L10n.t("ui.cancel"))}}})
+        }
+        subscriptionTarget?.let{target->
+            val id=target.getString("id");val name=target.getString("name")
+            var selected by remember(id){mutableStateOf(Api.strings(target.getJSONArray("types")).toSet())}
+            AlertDialog(onDismissRequest={subscriptionTarget=null},title={Text(L10n.t("admin.subscriptions"))},text={Column{Text(name);Text(L10n.t("admin.subscriptions.help"))
+                listOf("notification","confirmation","choice","text").forEach{kind->Row{Checkbox(kind in selected,{selected=if(it)selected+kind else selected-kind});Text(L10n.t("event."+kind),Modifier.padding(top=12.dp))}}}},
+                confirmButton={TextButton(onClick={subscriptionTarget=null;ask(L10n.t("admin.subscriptions.confirm","name" to name),"device_subscriptions",JSONObject().put("device_id",id).put("types",JSONArray(selected.toList())))}){Text(L10n.t("ui.save"))}},
+                dismissButton={TextButton(onClick={subscriptionTarget=null}){Text(L10n.t("ui.cancel"))}})
         }
         renameTarget?.let{(id,old)->
             var name by remember(id){mutableStateOf(old)}

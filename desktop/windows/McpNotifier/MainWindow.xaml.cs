@@ -284,7 +284,14 @@ public partial class MainWindow:Window {
             Management.Children.Add(new TextBlock{Text=Strings.Get("devices"),FontSize=17,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,12,0,0)});
             foreach(var d in cfg.GetProperty("devices").EnumerateArray()){
                 var id=d.GetProperty("id").GetString();var name=d.GetProperty("name").GetString();var until=d.GetProperty("paused_until").GetInt64();
-                var row=new WrapPanel();row.Children.Add(new TextBlock{Text=name+(until==-1||until>now?" · paused":""),Width=160,VerticalAlignment=VerticalAlignment.Center});
+                var row=new WrapPanel();var heading=new StackPanel{Width=200};heading.Children.Add(new TextBlock{Text=name,TextWrapping=TextWrapping.Wrap});
+                if(until==-1||until>now)heading.Children.Add(new TextBlock{Text=Strings.Format("admin.paused",new Dictionary<string,string>{{"until",until==-1?Strings.Get("admin.indefinite"):DateTimeOffset.FromUnixTimeMilliseconds(until).ToLocalTime().ToString("g")}}),TextWrapping=TextWrapping.Wrap});
+                var enabled=!d.TryGetProperty("reception_enabled",out var localEnabled)||localEnabled.GetBoolean();
+                heading.Children.Add(new TextBlock{Text=Strings.Format("admin.local.reception",new Dictionary<string,string>{{"state",Strings.Get(enabled?"admin.enabled":"admin.disabled")}}),TextWrapping=TextWrapping.Wrap});
+                var types=d.GetProperty("types").EnumerateArray().Select(x=>x.GetString()!).ToArray();
+                var effective=d.TryGetProperty("effective_types",out var effectiveTypes)?effectiveTypes.EnumerateArray().Select(x=>x.GetString()!).ToArray():types;
+                heading.Children.Add(new TextBlock{Text=Strings.Format("admin.effective.types",new Dictionary<string,string>{{"types",effective.Length==0?Strings.Get("admin.none"):string.Join(", ",effective)}}),TextWrapping=TextWrapping.Wrap});row.Children.Add(heading);
+                var subscriptions=new Button{Content=Strings.Get("admin.subscriptions")};subscriptions.Click+=async(_,_)=>{var editor=new CentralSubscriptionDialog(this,name!,types);if(editor.ShowDialog()==true)await ManageChange("device_subscriptions",new{device_id=id,types=editor.Types,revision=configRevision},Strings.Format("admin.subscriptions.confirm",new Dictionary<string,string>{{"name",name!}}));};row.Children.Add(subscriptions);
                 var pause=new Button{Content=Strings.Get("admin.pause")};pause.Click+=async(_,_)=>await PauseTarget("device_id",id!,name!);row.Children.Add(pause);
                 var rename=new Button{Content=Strings.Get("admin.rename")};rename.Click+=async(_,_)=>await RenameTarget(id!,name!);row.Children.Add(rename);
                 var revoke=new Button{Content=Strings.Get("admin.revoke")};revoke.Click+=async(_,_)=>await ManageChange("revoke",new{device_id=id,revision=configRevision},Strings.Format("admin.revoke.confirm",new Dictionary<string,string>{{"name",name!}}));row.Children.Add(revoke);

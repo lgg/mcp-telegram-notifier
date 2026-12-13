@@ -143,5 +143,18 @@
   "history.delete.failed": "Could not delete the local record. Clear history to remove all records.",
   "history.observed": "Received locally: {time}",
   "history.applied": "Applied preset: {preset}",
-  "history.receipt": "Delivery: {state}"
+  "history.receipt": "Delivery: {state}",
+  "admin.subscriptions": "Central subscriptions",
+  "admin.subscriptions.help": "Central routing permits these event types. Device-local opt-outs still take precedence.",
+  "admin.subscriptions.confirm": "Change central subscriptions for {name}?",
+  "admin.paused": "Paused until: {until}",
+  "admin.local.reception": "Last reported local reception: {state}",
+  "admin.enabled": "Enabled",
+  "admin.disabled": "Disabled",
+  "admin.effective.types": "Effective event types: {types}",
+  "event.notification": "Information",
+  "event.confirmation": "Confirmation",
+  "event.choice": "Choice",
+  "event.text": "Text response",
+  "reception.starting": "Connecting to server"
 }

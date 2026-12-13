@@ -66,7 +66,7 @@ class MainActivity:ComponentActivity(){
         var filter by remember{mutableStateOf("")}
         var grouping by remember{mutableStateOf("none")}
         val events by RuntimeState.events.collectAsState();val status by RuntimeState.status.collectAsState()
-        val history by RuntimeState.history.collectAsState();val admin by RuntimeState.admin.collectAsState()
+        val history by RuntimeState.history.collectAsState();val admin by RuntimeState.admin.collectAsState();val effectiveTypes by RuntimeState.effectiveTypes.collectAsState()
         val historyStore=remember{HistoryStore(this)}
         LaunchedEffect(Unit){RuntimeState.history.value=historyStore.merge(emptyList(),historyDays)}
         LaunchedEffect(admin){if(!admin&&tab==5)tab=2}
@@ -98,7 +98,7 @@ class MainActivity:ComponentActivity(){
                                 if(grouping!="none")item{Text(group?:L10n.t("history.unassigned"),style=MaterialTheme.typography.titleMedium)}
                                 items(records,key={it.id}){e->
                                     val delete: (()->Unit)? = if(tab==1) { { scope.launch { try{RuntimeState.history.value=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){historyStore.delete(e.id)}}catch(_:Exception){message=L10n.t("history.delete.failed")} }; Unit } } else null
-                                    EventCard(e,now,tab==0&&status=="Connected",delete){kind,value->
+                                    EventCard(e,now,tab==0&&status=="Connected"&&e.type in effectiveTypes,delete){kind,value->
                                     try{api().post("answer",JSONObject().put("event_id",e.id).put("kind",kind).apply{value?.let{put("value",it)}});message=L10n.t("ui.response.recorded");true}catch(_:Exception){message=L10n.t("ui.response.not.confirmed.wait.for.synchronization");false}
                                 }}
                             }
@@ -106,6 +106,7 @@ class MainActivity:ComponentActivity(){
                         2->item{
                             Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
                                 Text(L10n.t("ui.connect.your.server"),style=MaterialTheme.typography.headlineSmall)
+                                if(prefs.getBoolean("disablePending",false))Text(L10n.t("reception.pending.disabled"),style=MaterialTheme.typography.bodyMedium)
                                 OutlinedTextField(server,{server=it;linkToken=null},label={Text(L10n.t("ui.https.server.url"))},singleLine=true,modifier=Modifier.fillMaxWidth(),enabled=!paired)
                                 OutlinedTextField(name,{name=it},label={Text(L10n.t("name"))},singleLine=true,modifier=Modifier.fillMaxWidth(),enabled=!paired)
                                 offeredLink?.let{link->AlertDialog(onDismissRequest={pendingLink.value=null},title={Text(L10n.t("ui.review.pairing.invitation"))},text={Text(if(paired)"Disconnect the current device before using another invitation." else "Only continue if you trust this exact server:\n"+link.origin+"\nThe link is not a verified App Link. No request has been sent.")},confirmButton={TextButton(enabled=!paired,onClick={server=link.origin;code="";linkToken=link.token;pendingLink.value=null}){Text(L10n.t("ui.use.invitation"))}},dismissButton={TextButton(onClick={pendingLink.value=null}){Text(L10n.t("ui.cancel"))}})}

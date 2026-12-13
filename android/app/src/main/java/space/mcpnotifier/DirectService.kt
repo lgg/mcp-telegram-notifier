@@ -19,6 +19,7 @@ object RuntimeState {
     val events=MutableStateFlow<List<Event>>(emptyList())
     val history=MutableStateFlow<List<Event>>(emptyList())
     val admin=MutableStateFlow(false)
+    val effectiveTypes=MutableStateFlow<Set<String>>(emptySet())
     val status=MutableStateFlow("Disconnected")
     @Volatile var stopPlayback:(()->Unit)?=null
 }
@@ -102,7 +103,7 @@ class DirectService:Service(){
     }
     private suspend fun syncReception(api:Api,enabled:Boolean)=receptionMutex.withLock {
         api.post("reception",JSONObject().put("enabled",enabled).put("types",Api.subscriptions(vault.prefs.getBoolean("interactive",false))))
-        if(!enabled)vault.prefs.edit().putBoolean("disablePending",false).commit()
+        if(!enabled)check(vault.prefs.edit().putBoolean("disablePending",false).commit())
     }
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
         val kind=intent?.action
@@ -110,10 +111,10 @@ class DirectService:Service(){
         if(kind=="start")vault.prefs.edit().putBoolean("directEnabled",true).apply()
         if(kind=="disable")vault.prefs.edit().putBoolean("directEnabled",false).putBoolean("disablePending",true).commit()
         if(kind!="disable"&&!vault.prefs.getBoolean("directEnabled",false)){stopSelf();return START_NOT_STICKY}
-        val foreground=Notification.Builder(this,"connection").setContentTitle("MCP Notifier").setContentText("Direct connection enabled").setSmallIcon(android.R.drawable.ic_dialog_info).setContentIntent(launchIntent()).setOngoing(true).build()
+        val foreground=Notification.Builder(this,"connection").setContentTitle("MCP Notifier").setContentText(if(kind=="disable")L10n.t("reception.pending.disabled") else L10n.t("reception.starting")).setSmallIcon(android.R.drawable.ic_dialog_info).setContentIntent(launchIntent()).setOngoing(true).build()
         if(Build.VERSION.SDK_INT>=34)startForeground(1,foreground,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)else startForeground(1,foreground)
         if(kind=="disable"){
-            audio.clear();manager.activeNotifications.filter{it.id==2}.forEach{manager.cancel(it.tag,it.id)};RuntimeState.events.value=emptyList();RuntimeState.admin.value=false;RuntimeState.status.value="Disabled locally"
+            audio.clear();manager.activeNotifications.filter{it.id==2}.forEach{manager.cancel(it.tag,it.id)};RuntimeState.events.value=emptyList();RuntimeState.admin.value=false;RuntimeState.effectiveTypes.value=emptySet();RuntimeState.status.value="Disabled locally"
             currentApi?.disconnectStream();val old=connection;old?.cancel();connection=null
             if(disableJob?.isActive!=true)disableJob=scope.launch{
                 old?.join()
@@ -137,7 +138,7 @@ class DirectService:Service(){
                 api.post("presets",JSONObject().put("presets",PresetStore(this).catalog()))
                 api.stream({snapshot->
                     if(!vault.prefs.getBoolean("directEnabled",false))return@stream
-                    RuntimeState.events.value=snapshot.events;RuntimeState.admin.value=snapshot.admin
+                    RuntimeState.events.value=snapshot.events;RuntimeState.admin.value=snapshot.admin;RuntimeState.effectiveTypes.value=snapshot.types
                     if(RuntimeState.status.value!="Connected"){RuntimeState.status.value="Connected";delaySeconds=1;QuickControls.refresh(this)}
                     runCatching{RuntimeState.history.value=HistoryStore(this).merge(snapshot.events,vault.prefs.getInt("historyDays",2))}
                     val liveIds=snapshot.events.map{it.id}.toSet()
@@ -191,9 +192,9 @@ class DirectService:Service(){
                     }
                 },{RuntimeState.status.value="Synchronizing";QuickControls.refresh(this)})
             }catch(e:CancellationException){throw e}
-            catch(e:HttpFailure){if(e.status==401){RuntimeState.admin.value=false;RuntimeState.events.value=emptyList();RuntimeState.status.value="Pairing revoked";vault.prefs.edit().putBoolean("directEnabled",false).apply();stopSelf();return}else RuntimeState.status.value="Disconnected · reconnecting"}
+            catch(e:HttpFailure){if(e.status==401){RuntimeState.admin.value=false;RuntimeState.effectiveTypes.value=emptySet();RuntimeState.events.value=emptyList();RuntimeState.status.value="Pairing revoked";vault.prefs.edit().putBoolean("directEnabled",false).apply();stopSelf();return}else RuntimeState.status.value="Disconnected · reconnecting"}
             catch(_:Exception){RuntimeState.status.value="Disconnected · reconnecting"}
-            finally{currentApi=null;audio.clear();RuntimeState.admin.value=false;if(RuntimeState.status.value=="Connected"||RuntimeState.status.value=="Synchronizing")RuntimeState.status.value="Disconnected · reconnecting";QuickControls.refresh(this)}
+            finally{currentApi=null;audio.clear();RuntimeState.admin.value=false;RuntimeState.effectiveTypes.value=emptySet();if(RuntimeState.status.value=="Connected"||RuntimeState.status.value=="Synchronizing")RuntimeState.status.value="Disconnected · reconnecting";QuickControls.refresh(this)}
             delay(delaySeconds*1000+Random.nextLong(250));delaySeconds=(delaySeconds*2).coerceAtMost(30)
         }
     }
@@ -212,6 +213,6 @@ class DirectService:Service(){
         }
         return id
     }
-    override fun onDestroy(){vault.prefs.unregisterOnSharedPreferenceChangeListener(prefListener);RuntimeState.stopPlayback=null;audio.clear();AlertPlayer.stop();currentApi?.disconnectStream();runCatching{connectivity.unregisterNetworkCallback(networkCallback)};connection?.cancel();scope.cancel();RuntimeState.admin.value=false;RuntimeState.events.value=emptyList();manager.activeNotifications.filter{it.id==2}.forEach{manager.cancel(it.tag,it.id)};if(RuntimeState.status.value!="Pairing revoked")RuntimeState.status.value="Disconnected";QuickControls.refresh(this);super.onDestroy()}
+    override fun onDestroy(){vault.prefs.unregisterOnSharedPreferenceChangeListener(prefListener);RuntimeState.stopPlayback=null;audio.clear();AlertPlayer.stop();currentApi?.disconnectStream();runCatching{connectivity.unregisterNetworkCallback(networkCallback)};connection?.cancel();scope.cancel();RuntimeState.admin.value=false;RuntimeState.effectiveTypes.value=emptySet();RuntimeState.events.value=emptyList();manager.activeNotifications.filter{it.id==2}.forEach{manager.cancel(it.tag,it.id)};if(RuntimeState.status.value!="Pairing revoked")RuntimeState.status.value="Disconnected";QuickControls.refresh(this);super.onDestroy()}
     private fun Set<String>.takeLastSafe(n:Int)=toList().takeLast(n).toSet()
 }
