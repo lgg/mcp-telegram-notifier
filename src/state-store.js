@@ -14,6 +14,7 @@ import {
 } from "./config.js";
 
 const memoryStore = new Map();
+const MEMORY_RECORD_LIMIT = 25000;
 let redisClient = null;
 let storeKind = "memory";
 let ready = false;
@@ -31,21 +32,28 @@ export async function initStateStore() {
   const useRedis = STATE_STORE === "redis" || (STATE_STORE === "auto" && (REDIS_URL || REDIS_SOCKET_PATH));
   if (useRedis) {
     try {
-      redisClient = REDIS_SOCKET_PATH ? createClient({ socket: { path: REDIS_SOCKET_PATH } }) : createClient({ url: REDIS_URL });
+      const socket = { connectTimeout: 5000, reconnectStrategy: retries => Math.min(250 * 2 ** Math.min(retries, 5), 5000) };
+      if (REDIS_SOCKET_PATH) socket.path = REDIS_SOCKET_PATH;
+      redisClient = createClient({ ...(REDIS_SOCKET_PATH ? {} : { url: REDIS_URL }), socket, disableOfflineQueue: true, commandsQueueMaxLength: 1000 });
       redisClient.on("ready", () => { ready = true; });
       redisClient.on("end", () => { ready = false; });
       redisClient.on("reconnecting", () => { ready = false; });
       redisClient.on("error", (error) => log("error", "redis client error", { error: error.message }));
-      await redisClient.connect();
+      let timer;
+      try {
+        await Promise.race([redisClient.connect(), new Promise((_, reject) => {
+          timer = setTimeout(() => reject(new Error("Redis startup timed out.")), 15000);
+        })]);
+      } finally { clearTimeout(timer); }
       storeKind = "redis";
       ready = true;
       log("info", "state store ready", { state_store: storeKind });
       return;
     } catch (error) {
+      if (redisClient?.isOpen) await redisClient.disconnect().catch(() => {});
       redisClient = null;
       ready = false;
-      if (STATE_STORE === "redis") throw error;
-      log("warn", "redis unavailable, falling back to memory state store", { error: error.message });
+      throw new Error("Configured Redis state store unavailable.", { cause: error });
     }
   }
   storeKind = "memory";
@@ -54,7 +62,7 @@ export async function initStateStore() {
 }
 
 export async function closeStateStore() {
-  if (redisClient?.isOpen) await redisClient.quit().catch(() => {});
+  if (redisClient?.isOpen) await redisClient.disconnect().catch(() => {});
 }
 
 function key(...parts) {
@@ -76,6 +84,7 @@ async function setJson(storeKey, value, ttlSeconds = 0) {
     else await redisClient.set(storeKey, payload);
     return;
   }
+  ensureMemoryCapacity(storeKey);
   memoryStore.set(storeKey, { value, expiresAt: ttlSeconds > 0 ? Date.now() + ttlSeconds * 1000 : 0 });
 }
 
@@ -121,8 +130,15 @@ export async function incrementWithTtl(storeKey, ttlSeconds) {
   let count = 0;
   if (current && (!current.expiresAt || current.expiresAt > now)) count = Number(current.value) || 0;
   count += 1;
+  ensureMemoryCapacity(storeKey);
   memoryStore.set(storeKey, { value: count, expiresAt: count === 1 ? now + ttlSeconds * 1000 : current.expiresAt });
   return count;
+}
+
+function ensureMemoryCapacity(storeKey) {
+  if (memoryStore.has(storeKey)) return;
+  if (memoryStore.size >= MEMORY_RECORD_LIMIT) cleanupMemoryState();
+  if (memoryStore.size >= MEMORY_RECORD_LIMIT) throw new Error("Memory state quota exhausted.");
 }
 
 export function cleanupMemoryState() {
@@ -143,6 +159,14 @@ export function tokenFingerprint(token) {
 
 export async function storeOAuthClient(client) {
   await setJson(key("oauth", "client", client.clientId), client, OAUTH_CLIENT_TTL_SECONDS);
+}
+
+export async function storeLoginSession(token, fingerprint, ttlSeconds) {
+  await setJson(secretKey("login", token), { fingerprint }, ttlSeconds);
+}
+
+export async function consumeLoginSession(token) {
+  return getDelJson(secretKey("login", token));
 }
 
 export async function getOAuthClient(clientId) {

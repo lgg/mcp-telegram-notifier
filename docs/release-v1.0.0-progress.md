@@ -13,3 +13,8 @@ Base: merged documentation PR #11, commit `8a39afe`; existing Smoke run 49039280
 ## Remaining release blockers
 
 All other criteria in #9, #10, #13, #14 and #17 remain subject to implementation and verification, including migration of active OAuth clients, complete CSRF protection, persistent quotas, large streaming transfers, independent native clients, shared protocol, routing, signed release pipeline, secure signing bootstrap, and final candidate CI. No claim is made that this branch is deployable or release-ready. The currently available GitHub connector does not expose a Secrets write or workflow dispatch action; secure signing provisioning must be verified before stable release. Do not deploy this branch before verified migration and final checks.
+
+## Follow-up hardening
+- OAuth login now uses a short-lived single-use session bound to the exact authorization parameters and same-site HTTP-only cookie, with explicit replay checks. New refresh grants bind client ID; legacy grant compatibility remains. Global login-page/registration throttles and bounded registration fields added.
+- Redis startup fails closed when configured; offline command queue disabled, queue size bounded, startup deadline. In-memory state has a capacity limit. Permanent registered-client quotas and full legacy migration remain to be verified/implemented.
+- The first security test module passed all five dependency-free local tests; source and test Git blob hashes matched the committed files. No server integration or remote CI has run.

@@ -115,17 +115,43 @@ try {
   const malformedToken = await fetch(`${baseUrl}/oauth/token`, { method: "POST", headers: { "content-type": "application/json" }, body: "{" });
   if (malformedToken.status !== 400) throw new Error("Malformed token request was not rejected.");
 
+  const plain = new URLSearchParams(authorizeParams);
+  plain.set("code_challenge_method", "plain");
+  if ((await fetch(`${baseUrl}/oauth/authorize?${plain}`)).status !== 400) throw new Error("Plain PKCE accepted.");
+  const excessiveScope = new URLSearchParams(authorizeParams);
+  excessiveScope.set("scope", "telegram.notify admin");
+  if ((await fetch(`${baseUrl}/oauth/authorize?${excessiveScope}`)).status !== 400) throw new Error("Unexpected scope accepted.");
+
+  const loginPage = await fetch(`${baseUrl}/oauth/authorize?${authorizeParams}`);
+  const page = await loginPage.text();
+  const cookie = loginPage.headers.get("set-cookie")?.split(";")[0];
+  const loginSession = page.match(/name="login_session" value="([A-Za-z0-9_-]{43})"/)?.[1];
+  if (!loginPage.ok || !cookie || !loginSession) throw new Error("Login session missing.");
+  const forged = await fetch(`${baseUrl}/oauth/authorize`, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ ...Object.fromEntries(authorizeParams), login_session: loginSession, password: loginPassword })
+  });
+  if (forged.status !== 403) throw new Error("Authorization without session cookie accepted.");
+
   const authorizeResponse = await fetch(`${baseUrl}/oauth/authorize`, {
     method: "POST",
     redirect: "manual",
-    headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ ...Object.fromEntries(authorizeParams), password: loginPassword })
+    headers: { "content-type": "application/x-www-form-urlencoded", cookie, origin: baseUrl },
+    body: new URLSearchParams({ ...Object.fromEntries(authorizeParams), login_session: loginSession, password: loginPassword })
   });
 
   if (authorizeResponse.status !== 302) {
     throw new Error(`Authorize failed: ${authorizeResponse.status} ${await authorizeResponse.text()}`);
   }
 
+  const replay = await fetch(`${baseUrl}/oauth/authorize`, {
+    method: "POST",
+    redirect: "manual",
+    headers: { "content-type": "application/x-www-form-urlencoded", cookie, origin: baseUrl },
+    body: new URLSearchParams({ ...Object.fromEntries(authorizeParams), login_session: loginSession, password: loginPassword })
+  });
+  if (replay.status !== 403) throw new Error("Login session replay accepted.");
   const location = authorizeResponse.headers.get("location");
   const callback = new URL(location);
   const code = callback.searchParams.get("code");

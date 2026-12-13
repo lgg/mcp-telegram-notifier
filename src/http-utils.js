@@ -36,5 +36,11 @@ export async function readParams(req) {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Expected a JSON object.");
     return Object.fromEntries(Object.entries(parsed).map(([key, value]) => [key, String(value)]));
   }
-  return Object.fromEntries(new URLSearchParams(body));
+  const entries = new URLSearchParams(body);
+  const result = Object.create(null);
+  for (const [key, value] of entries) {
+    if (Object.hasOwn(result, key)) throw new Error("Duplicate parameter.");
+    result[key] = value;
+  }
+  return result;
 }

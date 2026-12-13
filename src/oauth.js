@@ -22,6 +22,7 @@ import {
   resolveOAuthResource
 } from "./config.js";
 import { readParams, readRequestBody, writeHtml, writeJson } from "./http-utils.js";
+import { authorizationFields, authorizationFingerprint, createLoginSession, cookieForSession, cookieMatches, LOGIN_SESSION_TTL_SECONDS } from "./login-session.js";
 import {
   cleanupMemoryState,
   consumeOAuthCode,
@@ -35,6 +36,8 @@ import {
   storeOAuthClient,
   storeOAuthCode,
   storeRefreshToken,
+  storeLoginSession,
+  consumeLoginSession,
   tokenFingerprint
 } from "./state-store.js";
 
@@ -93,7 +96,7 @@ export function protectedResourceMetadata(req) {
 export async function handleOAuthRegister(req, res) {
   if (req.method !== "POST") return writeJson(res, 405, { error: "method_not_allowed" });
   if (!isOriginAllowed(req)) return writeJson(res, 403, { error: "invalid_request" });
-  if (await isOAuthRegisterRateLimited(req)) return writeJson(res, 429, { error: "rate_limited", error_description: "Too many OAuth client registration attempts. Try again later." });
+  if (await isOAuthRegisterRateLimited(req) || await incrementWithTtl(stateKey("rate", "oauth-register-global"), 300) > 120) return writeJson(res, 429, { error: "rate_limited", error_description: "Too many OAuth client registration attempts. Try again later." });
 
   let body = {};
   try {
@@ -124,7 +127,9 @@ async function getOrRecoverOAuthClient(clientId, redirectUri) {
 }
 
 async function validateAuthorizeParams(req, url) {
-  const params = url.searchParams;
+  let clean;
+  try { clean = authorizationFields(url.searchParams); } catch { return { error: "invalid_request" }; }
+  const params = new URLSearchParams(clean);
   const clientId = params.get("client_id") || "";
   const redirectUri = params.get("redirect_uri") || "";
   const codeChallenge = params.get("code_challenge") || "";
@@ -133,11 +138,11 @@ async function validateAuthorizeParams(req, url) {
   if (scope !== "telegram.notify") return { error: "invalid_scope" };
   const resourceResult = resolveOAuthResource(req, params.get("resource") || "");
   if (resourceResult.error) return { error: resourceResult.error, error_description: resourceResult.description };
+  if ((params.get("response_type") || "") !== "code") return { error: "unsupported_response_type" };
+  if (!/^[A-Za-z0-9_-]{43}$/.test(codeChallenge) || codeChallengeMethod !== "S256") return { error: "invalid_request" };
   const client = await getOrRecoverOAuthClient(clientId, redirectUri);
   if (!client) return { error: "invalid_client" };
-  if ((params.get("response_type") || "") !== "code") return { error: "unsupported_response_type" };
   if (!client.redirectUris.includes(redirectUri)) return { error: "invalid_redirect_uri" };
-  if (!/^[A-Za-z0-9_-]{43}$/.test(codeChallenge) || codeChallengeMethod !== "S256") return { error: "invalid_request" };
   return { client, redirectUri, codeChallenge, codeChallengeMethod, resource: resourceResult.resource };
 }
 
@@ -146,7 +151,9 @@ export async function handleOAuthAuthorize(req, res, url) {
   if (req.method === "GET") {
     const validated = await validateAuthorizeParams(req, url);
     if (validated.error) return writeJson(res, 400, { error: validated.error, error_description: validated.error_description });
-    return writeHtml(res, 200, oauthLoginHtml(url));
+    if (await incrementWithTtl(stateKey("rate", "oauth-login-page", tokenFingerprint(remoteAddress(req))), 300) > 60 ||
+        await incrementWithTtl(stateKey("rate", "oauth-login-page-global"), 300) > 300) return writeJson(res, 429, { error: "rate_limited" });
+    return renderLogin(req, res, url, 200);
   }
   if (req.method !== "POST") return writeJson(res, 405, { error: "method_not_allowed" });
   const origin = req.headers.origin;
@@ -155,15 +162,18 @@ export async function handleOAuthAuthorize(req, res, url) {
   let params;
   try { params = await readParams(req); } catch { return writeJson(res, 400, { error: "invalid_request" }); }
   const postedUrl = new URL(`${getExternalBaseUrl(req)}/oauth/authorize`);
-  for (const [key, value] of Object.entries(params)) if (key !== "password") postedUrl.searchParams.set(key, value);
+  for (const [key, value] of Object.entries(authorizationFields(new URLSearchParams(params)))) postedUrl.searchParams.set(key, value);
+  if (!cookieMatches(req.headers.cookie, params.login_session)) return writeJson(res, 403, { error: "invalid_request", error_description: "Restart authorization from its login page." });
+  const session = await consumeLoginSession(params.login_session);
+  if (!session || session.fingerprint !== authorizationFingerprint(postedUrl.searchParams)) return writeJson(res, 403, { error: "invalid_request", error_description: "Login session expired or changed." });
   const validated = await validateAuthorizeParams(req, postedUrl);
   if (validated.error) return writeJson(res, 400, { error: validated.error, error_description: validated.error_description });
   if (!safeEqual(params.password || "", OAUTH_LOGIN_PASSWORD)) {
-    return writeHtml(res, 401, oauthLoginHtml(postedUrl, "Invalid setup password."));
+    return renderLogin(req, res, postedUrl, 401, "Invalid setup password.");
   }
   await clearOAuthLoginRateLimit(req);
   const code = randomToken(32);
-  await storeOAuthCode(code, { clientId: validated.client.clientId, redirectUri: validated.redirectUri, codeChallenge: validated.codeChallenge, codeChallengeMethod: validated.codeChallengeMethod, resource: validated.resource, scope: "telegram.notify", expiresAt: Date.now() + OAUTH_CODE_TTL_SECONDS * 1000 });
+  await storeOAuthCode(code, { clientId: validated.client.clientId, redirectUri: validated.redirectUri, codeChallenge: validated.codeChallenge, codeChallengeMethod: validated.codeChallengeMethod, resource: validated.resource, scope: "telegram.notify", clientBindingRequired: true, expiresAt: Date.now() + OAUTH_CODE_TTL_SECONDS * 1000 });
   const redirect = new URL(validated.redirectUri);
   redirect.searchParams.set("code", code);
   if (params.state) redirect.searchParams.set("state", params.state);
@@ -185,7 +195,7 @@ export async function handleOAuthToken(req, res) {
   }
   if (params.grant_type === "refresh_token") {
     const record = await consumeRefreshToken(params.refresh_token);
-    if (!record || (params.client_id && record.clientId !== params.client_id)) return writeJson(res, 400, { error: "invalid_grant" });
+    if (!record || (record.clientBindingRequired ? record.clientId !== params.client_id : (params.client_id && record.clientId !== params.client_id))) return writeJson(res, 400, { error: "invalid_grant" });
     return issueTokens(req, res, record, params.resource);
   }
   writeJson(res, 400, { error: "unsupported_grant_type" });
@@ -198,7 +208,7 @@ async function issueTokens(req, res, record, requestedResource) {
   const refreshToken = randomToken(32);
   const now = Date.now();
   await storeAccessToken(accessToken, { clientId: record.clientId, resource: resourceResult.resource, scope: record.scope, expiresAt: now + OAUTH_ACCESS_TOKEN_TTL_SECONDS * 1000 });
-  await storeRefreshToken(refreshToken, { clientId: record.clientId, resource: resourceResult.resource, scope: record.scope, expiresAt: now + OAUTH_REFRESH_TOKEN_TTL_SECONDS * 1000 });
+  await storeRefreshToken(refreshToken, { clientId: record.clientId, resource: resourceResult.resource, scope: record.scope, clientBindingRequired: record.clientBindingRequired === true, expiresAt: now + OAUTH_REFRESH_TOKEN_TTL_SECONDS * 1000 });
   writeJson(res, 200, { access_token: accessToken, token_type: "Bearer", expires_in: OAUTH_ACCESS_TOKEN_TTL_SECONDS, refresh_token: refreshToken, scope: record.scope }, { "cache-control": "no-store", pragma: "no-cache" });
 }
 
@@ -252,7 +262,13 @@ function escapeHtml(value) {
   return String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll("\"", "&quot;").replaceAll("'", "&#039;");
 }
 
-function oauthLoginHtml(url, error = "") {
-  const hidden = Array.from(url.searchParams.entries()).map(([key, value]) => `<input type="hidden" name="${escapeHtml(key)}" value="${escapeHtml(value)}">`).join("\n");
+async function renderLogin(req, res, url, status, error = "") {
+  const session = createLoginSession(url.searchParams);
+  await storeLoginSession(session.token, session.fingerprint, LOGIN_SESSION_TTL_SECONDS);
+  return writeHtml(res, status, oauthLoginHtml(url, session.token, error), { "set-cookie": cookieForSession(session.token, getExternalBaseUrl(req).startsWith("https:")) });
+}
+
+function oauthLoginHtml(url, token, error = "") {
+  const hidden = Object.entries({ ...authorizationFields(url.searchParams), login_session: token }).map(([key, value]) => `<input type="hidden" name="${escapeHtml(key)}" value="${escapeHtml(value)}">`).join("\n");
   return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect MCP</title><style>body{font-family:system-ui,sans-serif;margin:0;min-height:100vh;display:grid;place-items:center;background:#0b1020;color:#f8fafc}main{width:min(420px,calc(100vw - 32px));background:#111827;border:1px solid #334155;border-radius:18px;padding:24px}input,button{box-sizing:border-box;width:100%;border-radius:10px;padding:12px;font-size:16px}input{border:1px solid #475569;background:#020617;color:#f8fafc}button{margin-top:16px;border:0;font-weight:700;background:#38bdf8;color:#082f49}.error{margin-top:12px;color:#fca5a5}p{color:#94a3b8}</style></head><body><main><h1>Connect Telegram Notifier MCP</h1><p>Enter the setup password from Coolify.</p><form method="post" action="/oauth/authorize">${hidden}<input name="password" type="password" autofocus required><button type="submit">Authorize</button>${error ? `<div class="error">${escapeHtml(error)}</div>` : ""}</form></main></body></html>`;
 }
