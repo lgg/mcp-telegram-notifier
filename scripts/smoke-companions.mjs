@@ -128,7 +128,7 @@ try{
   await sendPart(17,114,{photo:[{file_id:"fixture_photo",file_size:photoBytes.length}]});
   let waiting=await status();assert.equal(waiting.state,"pending");assert.equal(waiting.reply_collection.part_count,3);
   assert.equal(waiting.reply_collection.attachment_count,2);assert.equal(waiting.reply_collection.parts,undefined);
-  assert.equal(messages.size,5);
+  assert.equal(messages.size,6);
   assert.ok(messages.get(mid).text.includes("3 / 10"));
   await tool("get_reply_attachment",{request_id:gathered.request_id,part_id:"unknown"},true);
   const firstPage=await tool("get_reply_parts",{request_id:gathered.request_id,limit:2});
@@ -169,8 +169,22 @@ try{
   await db.set(prefix+"oauth:client:"+otherClient,JSON.stringify({clientId:otherClient,clientName:"Other fixture",redirectUris:["https://example.test/redirect"],createdAt:1}));
   await db.set(prefix+"oauth:access:"+sha(otherToken),JSON.stringify({...record,clientId:otherClient}),{EX:3600});
   const priorAccess=access;access=otherToken;try{await tool("get_reply_attachment",{request_id:gathered.request_id,part_id:doc.id},true);}finally{access=priorAccess;}
-  assert.equal(messages.size,7);
-  console.log("Collected reply webhook, durable progress, terminal keyboard and actual attachment bytes verified");
+  assert.equal(messages.size,8);
+  const clarification=await tool("create_confirmation_request",{channel:"telegram",request_key:"fixture-clarification",title:"Clarify",body:"Review proposal",action:"Run fixture",locale:"ru",ttl_seconds:300});
+  const parentMid=seq,parentButton=messages.get(parentMid).reply_markup.inline_keyboard[2][0].callback_data;
+  const clarifyCallback={update_id:30,callback_query:{id:"clarify-parent",from:{id:42},message:{message_id:parentMid,chat:{id:123},from:{id:99}},data:parentButton}};
+  await post("/telegram/interactive/webhook",clarifyCallback,null,200,secretHeader);
+  const parent=await tool("get_request_status",{request_id:clarification.request_id}),childMid=seq;
+  assert.equal(parent.decision.kind,"clarify");assert.equal(parent.next_action.tool,"get_reply_parts");assert.notEqual(parent.next_action.request_id,parent.request_id);assert.ok(messages.get(parentMid).text.includes("не подтверждено"));
+  await post("/telegram/interactive/webhook",clarifyCallback,null,200,secretHeader);assert.equal(seq,childMid);
+  const child=await tool("get_reply_parts",{request_id:parent.next_action.request_id});assert.equal(child.state,"pending");
+  await sendPart(31,130,{text:"Change parameters"},42,childMid);
+  const partial=await tool("get_reply_parts",{request_id:parent.next_action.request_id});assert.equal(partial.parts[0].text,"Change parameters");
+  const childAck=seq;
+  await post("/telegram/interactive/webhook",{update_id:32,callback_query:{id:"finish-clarify",from:{id:42},message:{message_id:childAck,chat:{id:123},from:{id:99}},data:messages.get(childAck).reply_markup.inline_keyboard[0][0].callback_data}},null,200,secretHeader);
+  assert.equal((await tool("get_reply_parts",{request_id:parent.next_action.request_id})).complete,true);
+  assert.equal((await tool("get_request_status",{request_id:parent.request_id})).decision.kind,"clarify");
+  console.log("Collected reply webhook, durable progress, terminal keyboard, actual attachment bytes and clarify follow-up verified");
   const payload=Buffer.alloc(128,0x5a);
   const upload=await tool("create_document_upload",{filename:"fixture.bin",size_bytes:payload.length,sha256:sha(payload)});
   const url=base+"/uploads/"+upload.upload_id;

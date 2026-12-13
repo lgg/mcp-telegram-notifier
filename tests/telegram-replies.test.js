@@ -180,3 +180,16 @@ test("wait indicator follows overlapping leases, expiry and restart without clos
   a.run("wait_begin",{event_id:id,lease_id:one,until:101000});a.advance(1001);assert.equal(a.status().telegram.waits,undefined);
   a.run("wait_begin",{event_id:id,lease_id:two,until:120000});a.run("reset_wait_presence",{}, {kind:"maintenance"});assert.equal(a.status().telegram.waits,undefined);assert.equal(a.status().state,"pending");
 });
+
+test("Telegram clarify creates a separate sender-bound collection, never approval",()=>{
+  const a=fixture(),parent=a.run("create",{type:"confirmation",request_key:"clarify-parent-fixture",title:"Test",body:"Proceed",action:"Act",channel:"telegram",companions:false,telegram:{chat_id:"123",sender_ids:["42","43"],bot_id:"99"},ttl_seconds:120}).event;
+  a.run("telegram_claim",{event_id:parent.id},a.telegram);a.run("telegram_outcome",{event_id:parent.id,state:"accepted",message_id:91},a.telegram);
+  const input={event_id:parent.id,chat_id:"123",sender_id:"42",bot_id:"99",message_id:91,nonce:parent.telegram.nonce,index:2,update_id:77};
+  const result=a.run("telegram_answer",input,a.telegram);assert.equal(result.decision.kind,"clarify");assert.ok(result.clarification_request_id);
+  const child=a.run("get",{event_id:result.clarification_request_id});assert.equal(child.parent_request_id,parent.id);assert.equal(child.reply_mode,"collect");assert.equal(child.state,"pending");assert.deepEqual(child.telegram.sender_ids,["42"]);
+  assert.equal(a.run("telegram_answer",input,a.telegram).clarification_request_id,child.id);
+  assert.throws(()=>a.run("telegram_answer",{...input,index:0,update_id:78},a.telegram),/no longer/);
+  const legacy=a.run("create",{type:"confirmation",legacy_contract:true,request_key:"clarify-legacy-fixture",title:"Test",body:"Proceed",action:"Act",channel:"telegram",companions:false,telegram:{chat_id:"123",sender_ids:["42"],bot_id:"99"},ttl_seconds:120}).event;
+  a.run("telegram_claim",{event_id:legacy.id},a.telegram);a.run("telegram_outcome",{event_id:legacy.id,state:"accepted",message_id:92},a.telegram);
+  const old=a.run("telegram_answer",{...input,event_id:legacy.id,message_id:92,nonce:legacy.telegram.nonce,update_id:79},a.telegram);assert.equal(old.decision.kind,"clarify");assert.equal(old.clarification_request_id,undefined);
+});

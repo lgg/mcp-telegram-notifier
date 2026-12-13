@@ -130,7 +130,8 @@ export function publicRequest(e){
   if(e.type!=="notification"){
     const legacy=legacyView(e);
     if(e.legacy_contract)return {...rest,created_at_ms:rest.created_at,expires_at_ms:rest.expires_at,choice_options:rest.choices,normalized_decision:rest.decision,...legacy};
-    return {...rest,ok:legacy.ok,status:legacy.status,kind:legacy.kind,delivery:legacy.delivery,decision_is_current:legacy.decision_is_current,next_action:legacy.next_action};
+    const next_action=e.decision?.kind==="clarify"&&e.clarification_request_id?{tool:"get_reply_parts",request_id:e.clarification_request_id.replaceAll("-",""),after:0,wait_seconds:240,instruction:"Collect clarification; this is not approval. Request a fresh decision if needed."}:e.decision?.kind==="clarify"?{action:"request_clarification",instruction:"Clarification requested, not approval. Ask what needs to change."}:legacy.next_action;
+    return {...rest,ok:legacy.ok,status:legacy.status,kind:legacy.kind,delivery:legacy.delivery,decision_is_current:legacy.decision_is_current,next_action};
   }
   return rest;
 }
@@ -199,9 +200,9 @@ export async function telegramWebhook(req,res){
       input={chat_id:String(msg.chat.id),sender_id:String(msg.from?.id),message_id:reply.message_id,bot_id:botId,kind:"text",value:typeof msg.text==="string"?msg.text:attachment?msg.caption:undefined,part_message_id:msg.message_id,...(attachment?{attachment}:{})};
     }
     const e=await companions.execute({op:"telegram_answer",input:{...input,update_id:update.update_id}},actor);
-    if(callback?.id)try{await telegramInteraction("answerCallbackQuery",{callback_query_id:callback.id,text:isCollected(e)&&e.state==="pending"?telegramCopy(e).continue:telegramCopy(e).answered});}catch{}
+    if(callback?.id)try{await telegramInteraction("answerCallbackQuery",{callback_query_id:callback.id,text:isCollected(e)&&e.state==="pending"?telegramCopy(e).continue:e.decision?.kind==="approve"?telegramCopy(e).approve:e.decision?.kind==="reject"?telegramCopy(e).reject:e.decision?.kind==="clarify"?telegramCopy(e).clarify:telegramCopy(e).answered});}catch{}
     if(isCollected(e)&&e.state==="pending")await reconcileNotification(e);
-    else await terminalTelegram(e);
+    else {await terminalTelegram(e);if(e.clarification_request_id){const child=await companions.execute({op:"telegram_get",input:{event_id:e.clarification_request_id}},actor);await dispatchInteractive(child);}}
   }catch(error){
     if(!(error instanceof DomainError))return writeJson(res,503,{error:"State unavailable."});
     if(callback?.id)try{await telegramInteraction("answerCallbackQuery",{callback_query_id:callback.id,text:error.status===400?"Send a valid reply before finishing.":"Request unavailable or already answered."});}catch{}

@@ -9,6 +9,15 @@ const copy={
 };
 export const telegramCopy=e=>e.locale==="ru"?copy.ru:copy.en;
 export function isCollected(e){return e.type==="text"&&e.reply_mode==="collect";}
+function terminalLabel(e,c){
+  if(e.state==="answered"&&e.type==="confirmation"){
+    const ru=e.locale==="ru";
+    if(e.decision?.kind==="approve")return ru?"✅ Подтверждено":"✅ Approved";
+    if(e.decision?.kind==="reject")return ru?"❌ Отклонено":"❌ Rejected";
+    if(e.decision?.kind==="clarify")return ru?"🟡 Запрошено уточнение · действие не подтверждено":"🟡 Clarification requested · not approved";
+  }
+  return c[e.state]??esc(e.state);
+}
 export function renderTelegram(e,{terminal=false}={}){
  const c=telegramCopy(e),icon=e.type==="notification"?({ok:"✅",warning:"⚠️",error:"❌",info:"ℹ️"}[e.status]??"🔔"):({confirmation:"🛡️",choice:"🔀",text:"💬"}[e.type]??"🔔");
  const lines=[icon+" <b>"+esc(e.title)+"</b>"];
@@ -19,8 +28,9 @@ export function renderTelegram(e,{terminal=false}={}){
  for(const [label,value] of [[c.link,e.resource_url],[c.chat,e.chat_url]])if(value)lines.push('<a href="'+esc(value)+'">'+label+"</a>");
  if(e.progress!==undefined){const n=Math.max(0,Math.min(10,Math.floor(e.progress/10)));lines.push("<b>"+c.progress+" · "+e.progress+"%</b>\n"+"▰".repeat(n)+"▱".repeat(10-n));}
  if(e.type!=="notification"){
-   if(terminal){if(isCollected(e)&&e.state==="answered")lines.push(c.received+": "+(e.telegram?.collection?.parts?.length??0)+" / "+REPLY_MAX_PARTS+" "+c.parts);lines.push("<b>"+(c[e.state]??esc(e.state))+"</b>");}
+   if(terminal){if(isCollected(e)&&e.state==="answered")lines.push(c.received+": "+(e.telegram?.collection?.parts?.length??0)+" / "+REPLY_MAX_PARTS+" "+c.parts);lines.push("<b>"+terminalLabel(e,c)+"</b>");}
    else{
+     if(e.type==="confirmation")lines.push(e.locale==="ru"?"Подтвердить — согласовать указанное действие. Отклонить — остановить. Уточнить — запросить дополнительный контекст без согласия на действие.":"Approve authorizes only the described action. Reject stops it. Clarify requests more context without approval.");
      if(isCollected(e)){lines.push(c.reply);const mb=(REPLY_LIMITS.max_file_bytes/1000000).toLocaleString(e.locale==="ru"?"ru-RU":"en-US",{maximumFractionDigits:3});lines.push(e.locale==="ru"?`До ${REPLY_MAX_PARTS} частей · ${mb} МБ на файл`:`Up to ${REPLY_MAX_PARTS} parts · ${mb} MB per file`);lines.push("<b>"+c.received+": "+(e.telegram?.collection?.parts?.length??0)+" / "+REPLY_MAX_PARTS+" "+c.parts+"</b>");}
      else if(e.type==="text")lines.push(c.single);
      const waiting=isCollected(e)?(Object.keys(e.telegram?.waits??{}).length>0?(e.locale==="ru"?"🟢 AI ожидает ответ":"🟢 AI actively waiting"):(e.locale==="ru"?"⏸ Ответы сохраняются · активное ожидание не наблюдается":"⏸ Replies saved · no active wait observed")):c.pending;
@@ -28,7 +38,7 @@ export function renderTelegram(e,{terminal=false}={}){
    }
  }
  let text=lines.join("\n\n");
- if(terminal&&text.length>4096)text=icon+" <b>"+esc(e.title)+"</b>\n\n<b>"+(c[e.state]??esc(e.state))+"</b>";
+ if(terminal&&text.length>4096)text=icon+" <b>"+esc(e.title)+"</b>\n\n<b>"+terminalLabel(e,c)+"</b>";
  if(text.length>4096)throw Error("Telegram formatted request exceeds limit.");
  return text;
 }

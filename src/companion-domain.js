@@ -120,6 +120,7 @@ function eventInput(input) {
   if(input.presentation!==undefined){try{e.presentation=normalizePresentation(input.presentation);}catch(error){fail(400,error.message);}}
   if(input.locale!==undefined){if(!["en","ru"].includes(input.locale))fail(400,"Invalid locale.");e.locale=input.locale;}
   if(input.reply_mode!==undefined){if(type!=="text"||!["single","collect"].includes(input.reply_mode))fail(400,"Invalid reply mode.");if(input.reply_mode==="collect"){if(input.channel!=="telegram"||input.companions!==false||!input.telegram||input.escalation!==undefined)fail(400,"Collected replies require an explicit Telegram-only route without escalation.");e.reply_mode="collect";}}
+  if(input.clarify_followup!==undefined){if(type!=="confirmation"||typeof input.clarify_followup!=="boolean"||input.clarify_followup&&!input.telegram)fail(400,"Clarification collection requires a Telegram confirmation route.");e.clarify_followup=input.clarify_followup;}
   if(input.legacy_contract===true&&!/^[A-Za-z0-9_.:-]{8,128}$/.test(input.request_key??""))fail(400,"Invalid legacy request key.");
   if(input.status!==undefined) { if(!["ok","warning","error","info"].includes(input.status)) fail(400,"Invalid status."); e.status=input.status; }
   if(input.preset_id!==undefined) e.preset_id=str(input.preset_id,128,"preset");
@@ -151,11 +152,24 @@ function createEvent(s,input,now,owner) {
   if(!recipients.length&&!input.telegram) fail(409,"No eligible delivery destinations.");
   if(input.telegram&&(!Array.isArray(input.telegram.sender_ids)||(payload.type!=="notification"&&!input.telegram.sender_ids.length)))fail(400,"Invalid Telegram destination.");
   const e={...payload,id:id(),owner,revision:1,created_at:now,expires_at:now+payload.ttl_seconds*1000,state:"pending",recipients,receipts:Object.fromEntries(recipients.map(i=>[i,{state:"queued",at:now}]))};
+  if(e.type==="confirmation"&&input.telegram&&!e.legacy_contract&&input.clarify_followup===undefined)e.clarify_followup=true;
   e.order=Math.max(-1,...Object.values(s.events).filter(x=>x.created_at===now).map(x=>x.order??0))+1;
   if(input.escalation!==undefined){const delay=integer(input.escalation.delay_seconds,1,payload.ttl_seconds-1,"escalation delay");const ids=input.escalation.device_ids??[];const tg=input.escalation.telegram;if(payload.type==="notification"||!Array.isArray(ids)||(!ids.length&&!tg&&input.escalation.remind_existing!==true)||ids.length>MAX_DEVICES||(tg&&input.telegram))fail(400,"Invalid escalation targets.");ids.forEach(i=>getDevice(s,i));e.escalation={at:now+delay*1000,device_ids:[...new Set(ids)],...(tg?{telegram:tg}:{}),remind_existing:input.escalation.remind_existing===true,used:false};}
   if(input.telegram)e.telegram={chat_id:input.telegram.chat_id,sender_ids:input.telegram.sender_ids,bot_id:input.telegram.bot_id,nonce:randomBytes(6).toString("hex"),state:"queued",...(e.reply_mode==="collect"?{collection:{parts:[]}}:{})};
   s.events[e.id]=e; s.keys[scope]={event_id:e.id,fingerprint,until:now+3*DAY+60000};
   return {event:e,reused:false};
+}
+function clarificationCollection(s,e,input,now){
+  if(e.type!=="confirmation"||e.decision?.kind!=="clarify"||e.clarify_followup!==true||e.legacy_contract)return;
+  // The original clarification decision must remain valid even if the quota
+  // cannot accommodate a separate follow-up request.
+  if(Object.keys(s.events).length>=MAX_EVENTS||Object.keys(s.keys).length>=1024||Buffer.byteLength(JSON.stringify(s))>8*1024*1024-32768){e.clarification_followup_state="manual_required";return;}
+  const t=e.telegram,ru=e.locale==="ru";
+  const requestKey="clarify:"+e.id+":"+t.nonce;
+  if(own(s.keys,hash(e.owner+":"+requestKey))){e.clarification_followup_state="manual_required";return;}
+  const child=createEvent(s,{type:"text",title:ru?"Уточнение решения":"Clarification details",body:(ru?"Что нужно изменить или уточнить? Дополнительный ответ не подтверждает действие.\n\nИсходное действие: ":"What should change or be clarified? This reply does not authorize the action.\n\nOriginal action: ")+e.action,request_key:requestKey,channel:"telegram",companions:false,reply_mode:"collect",telegram:{chat_id:t.chat_id,sender_ids:[input.sender_id],bot_id:t.bot_id},ttl_seconds:Math.min(e.ttl_seconds,3600),source:e.source,project:e.project,task:e.task,locale:e.locale,presentation:e.presentation,resource_url:e.resource_url,chat_url:e.chat_url},now,e.owner).event;
+  child.parent_request_id=e.id;child.telegram.collection.sender_id=input.sender_id;
+  e.clarification_request_id=child.id;
 }
 function visibleEvent(e,d) {
   const {owner,recipients,receipts,decision,telegram,escalation,order,reminder_devices,reminder_at,...event}=e;
@@ -341,6 +355,7 @@ export function transition(previous,command,actor,now=Date.now()) {
         if(e.type==="confirmation"){input.kind=["approve","reject","clarify"][input.index];}
         else if(e.type==="choice"){input.kind="choice";input.value=e.choices[input.index]?.id;}
         result=applyDecision(e,input,now,{channel:"telegram",sender_id:input.sender_id});
+        clarificationCollection(s,e,input,now);
       }
       if(updateKey){s.telegram_updates[updateKey]={event_id:e.id,until:e.expires_at+2*DAY};const keys=Object.keys(s.telegram_updates);if(keys.length>1024)delete s.telegram_updates[keys[0]];}
     } else fail(403,"Unauthorized Telegram operation.");
@@ -512,7 +527,8 @@ export function transition(previous,command,actor,now=Date.now()) {
       else{
         const t=e.telegram,waits=t.waits??={},before=Object.keys(waits).length;
         if(command.op==="wait_begin"){
-          const until=integer(input.until,now+1,now+240000,"wait deadline");
+          const until=integer(input.until,0,now+240000,"wait deadline");
+          if(until<=now){if(!before)delete t.waits;result=e;return {state:s,result};}
           if(!Object.hasOwn(waits,input.lease_id)&&before>=16)fail(429,"Wait lease limit reached.");
           waits[input.lease_id]=Math.min(until,e.expires_at);
         }else delete waits[input.lease_id];
