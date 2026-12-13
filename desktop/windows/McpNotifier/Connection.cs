@@ -19,7 +19,7 @@ public sealed class Connection:IDisposable {
         if(body!=null)req.Content=JsonContent.Create(body,options:Protocol.Json);return req;
     }
     public async Task<PairResult> Pair(string url,string code,string name,bool interactive,CancellationToken ct){
-        origin=Protocol.Server(url);using var req=Request(HttpMethod.Post,"/companion/v1/pair",new{code,name,platform="windows",protocol_version=1,types=interactive?new[]{"notification","confirmation","choice","text"}:new[]{"notification"}},false);
+        origin=Protocol.Server(url);using var req=Request(HttpMethod.Post,"/companion/v1/pair",new{code,name,platform="windows",protocol_version=1,types=new[]{"notification","confirmation","choice","text"},local_types=interactive?new[]{"notification","confirmation","choice","text"}:new[]{"notification"},reception_enabled=true},false);
         using var r=await http.SendAsync(req,ct);r.EnsureSuccessStatusCode();return await r.Content.ReadFromJsonAsync<PairResult>(Protocol.Json,ct)??throw new IOException("Empty response.");
     }
     public async Task<JsonElement> PostResult(string route,object body,CancellationToken ct){using var req=Request(HttpMethod.Post,"/companion/v1/"+route,body);using var r=await http.SendAsync(req,ct);r.EnsureSuccessStatusCode();return await r.Content.ReadFromJsonAsync<JsonElement>(Protocol.Json,ct);}
@@ -32,13 +32,13 @@ public sealed class Connection:IDisposable {
                 using var req=Request(HttpMethod.Get,"/companion/v1/events");
                 using var r=await http.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,ct);
                 if(r.StatusCode==HttpStatusCode.Unauthorized){status("Pairing revoked or expired");return;}
-                r.EnsureSuccessStatusCode();status("Connected");delay=1;
+                r.EnsureSuccessStatusCode();status("Synchronizing");
                 using var stream=await r.Content.ReadAsStreamAsync(ct);using var reader=new StreamReader(stream);var lines=new BoundedLineReader(reader,8*1024*1024);
                 while(!ct.IsCancellationRequested){
                     using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);deadline.CancelAfter(TimeSpan.FromSeconds(15));
                     var line=await lines.ReadLineAsync(deadline.Token);if(line==null)break;
                     if(!line.StartsWith("data: ",StringComparison.Ordinal))continue;
-                    var data=JsonSerializer.Deserialize<Snapshot>(line[6..],Protocol.Json);if(data?.ProtocolVersion==1)snapshot(data);
+                    var data=JsonSerializer.Deserialize<Snapshot>(line[6..],Protocol.Json);if(data?.ProtocolVersion==1){delay=1;snapshot(data);}
                 }
                 if(!ct.IsCancellationRequested)status("Disconnected · reconnecting");
             }catch(OperationCanceledException) when(ct.IsCancellationRequested){break;}

@@ -118,7 +118,7 @@ class DirectService:Service(){
             if(disableJob?.isActive!=true)disableJob=scope.launch{
                 old?.join()
                 try{val token=vault.token();val origin=vault.prefs.getString("server",null);if(token!=null&&origin!=null&&vault.prefs.getBoolean("disablePending",false))syncReception(Api(origin,token),false)}catch(cancel:CancellationException){throw cancel}catch(_:Exception){}
-                finally{QuickControls.refresh(this@DirectService);if(!vault.prefs.getBoolean("directEnabled",false))stopSelfResult(startId)}
+                finally{QuickControls.refresh(this@DirectService);if(!vault.prefs.getBoolean("directEnabled",false))stopSelf()}
             }
         }else if(connection?.isActive!=true){val stopping=disableJob;connection=scope.launch{stopping?.join();runConnection()}}
         QuickControls.refresh(this)

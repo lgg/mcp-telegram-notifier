@@ -24,7 +24,7 @@ public partial class MainWindow:Window {
     string? playingId;long playingDeadline;
     LocalActionState localActions=Vault.ReadPrivate("local-actions.bin",new LocalActionState());
     readonly HashSet<string> acknowledgementsInFlight=new();
-    bool connected,pairing;long nextReceiptRetry;
+    bool connected,pairing,receptionSyncInFlight;long nextReceiptRetry,nextReceptionSync;
     bool catalogSynced;
     readonly Forms.NotifyIcon tray=new(){Icon=System.Drawing.SystemIcons.Information,Visible=true,Text=Strings.Get("app")};
     readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromSeconds(1)};
@@ -58,11 +58,12 @@ public partial class MainWindow:Window {
     }
     void SaveActions(){try{Vault.WritePrivate("local-actions.bin",localActions);}catch{Status.Text=Strings.Get("ui.local.actions.save.failed");}}
     void ResetActions(){localActions.Clear();acknowledgementsInFlight.Clear();SaveActions();}
-    bool Eligible(Event e)=>connected&&device is Device target&&e.Active(now)&&target.Types.Contains(e.Type)&&target.PausedUntil!=-1&&target.PausedUntil<=now&&(!e.Interactive||prefs.Interactive);
+    bool Eligible(Event e)=>connected&&device is Device target&&e.Active(now)&&target.Accepts(e.Type)&&target.PausedUntil!=-1&&target.PausedUntil<=now&&(!e.Interactive||prefs.Interactive);
     void Tick(){
         if(playingId!=null&&playingDeadline<=now)StopAudio();
         if(localActions.Prune(now))SaveActions();
         if(connected){
+            if(nextReceptionSync<=now&&device!=null&&!ReceptionMatches(device))_=SyncReception();
             foreach(var e in events.Values.Where(e=>localActions.IsDue(e.Id,now)).ToArray()){
                 if(!Eligible(e)||prefs.SnoozeUntil>now)continue;
                 if(prefs.SuppressFullscreen&&DesktopIntegration.Fullscreen())continue;
@@ -95,7 +96,7 @@ public partial class MainWindow:Window {
     }
     async void UnpairClick(object sender,RoutedEventArgs e){try{await connection.Post("unpair",new{},CancellationToken.None);}catch{Status.Text=Strings.Get("ui.could.not.revoke.remotely.revoke.via.mcp");return;}session?.Cancel();connected=false;device=null;StopAudio();overlay?.Close();Vault.ClearToken();events.Clear();seen.Clear();ResetActions();localHistory=new LocalHistory();Vault.WritePrivate("history.bin",localHistory);ManagementTab.Visibility=Visibility.Collapsed;Vault.Write("seen.json",seen);Status.Text=Strings.Get("offline");Render();}
     void Accept(Snapshot s){
-        device=s.Device;if(!catalogSynced){catalogSynced=true;_=SyncPresets();}ManagementTab.Visibility=device.Admin?Visibility.Visible:Visibility.Collapsed;
+        device=s.Device;Status.Text=Strings.Get("online");if(!ReceptionMatches(device))_=SyncReception();if(!catalogSynced){catalogSynced=true;_=SyncPresets();}ManagementTab.Visibility=device.Admin?Visibility.Visible:Visibility.Collapsed;
         var ids=s.Events.Select(x=>x.Id).ToHashSet();foreach(var id in events.Keys.Where(k=>!ids.Contains(k)).ToArray())events.Remove(id);
         localHistory.Merge(s.Events,now,prefs.HistoryDays);
         foreach(var e in s.Events){
@@ -116,7 +117,7 @@ public partial class MainWindow:Window {
                 }
             }
         }
-        if(playingId!=null&&(!events.TryGetValue(playingId,out var playing)||!playing.Active(now)||!s.Device.Types.Contains(playing.Type)||s.Device.PausedUntil==-1||s.Device.PausedUntil>now))StopAudio();
+        if(playingId!=null&&(!events.TryGetValue(playingId,out var playing)||!playing.Active(now)||!s.Device.Accepts(playing.Type)||s.Device.PausedUntil==-1||s.Device.PausedUntil>now))StopAudio();
         if(localActions.Prune(now))SaveActions();
         Vault.WritePrivate("history.bin",localHistory);
         Render();
@@ -134,7 +135,7 @@ public partial class MainWindow:Window {
                 foreach(var e in group)panel.Children.Add(Card(e,inbox&&connected,false,!inbox));
             }
         }
-        Fill(Inbox,events.Values.Where(x=>x.Interactive&&x.Active(now)&&prefs.Interactive&&LocalHistory.Matches(x,InboxFilter.Text)).OrderBy(x=>x.ExpiresAt),GroupMode(InboxGrouping.SelectedIndex),true);
+        Fill(Inbox,events.Values.Where(x=>x.Interactive&&x.Active(now)&&prefs.Interactive&&(device?.Accepts(x.Type)??!connected)&&LocalHistory.Matches(x,InboxFilter.Text)).OrderBy(x=>x.ExpiresAt),GroupMode(InboxGrouping.SelectedIndex),true);
         Fill(History,localHistory.Items.Values.Where(x=>LocalHistory.Matches(x,Filter.Text)).OrderByDescending(x=>x.ObservedAt??x.CreatedAt),GroupMode(HistoryGrouping.SelectedIndex),false);
         if(Inbox.Children.Count==0)Inbox.Children.Add(new TextBlock{Text=Strings.Get("ui.no.pending.requests")});if(History.Children.Count==0)History.Children.Add(new TextBlock{Text=Strings.Get("ui.no.notifications.yet")});
     }
@@ -170,7 +171,7 @@ public partial class MainWindow:Window {
         }
         return new Border{Child=p,Background=(Brush)FindResource("Surface"),Padding=new Thickness(14),CornerRadius=new CornerRadius(10),Margin=new Thickness(0,0,0,10)};
     }
-    async Task<bool> Answer(Event e,string kind,string? value){if(!connected||!e.Active(now)||!prefs.Interactive)return false;try{await connection.Post("answer",value is null?new Dictionary<string,object>{{"event_id",e.Id},{"kind",kind}}:new Dictionary<string,object>{{"event_id",e.Id},{"kind",kind},{"value",value}},session?.Token??CancellationToken.None);Status.Text=Strings.Get("ui.response.recorded");return true;}catch{Status.Text=Strings.Get("ui.response.not.confirmed.synchronize.before.retrying");return false;}}
+    async Task<bool> Answer(Event e,string kind,string? value){if(!connected||!e.Active(now)||!prefs.Interactive||device?.Accepts(e.Type)!=true)return false;try{await connection.Post("answer",value is null?new Dictionary<string,object>{{"event_id",e.Id},{"kind",kind}}:new Dictionary<string,object>{{"event_id",e.Id},{"kind",kind},{"value",value}},session?.Token??CancellationToken.None);Status.Text=Strings.Get("ui.response.recorded");return true;}catch{Status.Text=Strings.Get("ui.response.not.confirmed.synchronize.before.retrying");return false;}}
     void FlushPosition(){if(!positionSave.IsEnabled)return;positionSave.Stop();try{Save();}catch{Status.Text=Strings.Get("ui.local.actions.save.failed");}}
     void ShowOverlay(Event e){
         overlay?.Close();var w=new Window{Title=Strings.Get("app"),Width=360,SizeToContent=SizeToContent.Height,Topmost=true,ShowInTaskbar=false,ShowActivated=false,WindowStyle=WindowStyle.ToolWindow,ResizeMode=ResizeMode.NoResize,Background=(Brush)FindResource("Panel"),Foreground=(Brush)FindResource("Ink"),Tag=e.Id};
@@ -194,7 +195,7 @@ public partial class MainWindow:Window {
     void SetAutostart(bool enabled){using var key=Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");if(enabled)key.SetValue("McpNotifier","\""+Environment.ProcessPath+"\"");else key.DeleteValue("McpNotifier",false);}
     async void SettingsChanged(object sender,RoutedEventArgs e){if(!initialized)return;if(!int.TryParse(QuietStart.Text,out var start)||start<0||start>23||!int.TryParse(QuietEnd.Text,out var end)||end<0||end>23||!int.TryParse(HistoryDays.Text,out var days)||days<0||days>30){Status.Text=Strings.Get("ui.enter.valid.quiet.hours.and.history.retention");return;}
         var auto=Autostart.IsChecked==true;try{if(auto!=prefs.Autostart)SetAutostart(auto);}catch{Status.Text=Strings.Get("ui.could.not.update.autostart");auto=prefs.Autostart;Autostart.IsChecked=auto;}
-        prefs=prefs with{Mute=Mute.IsChecked==true,Dark=Appearance.SelectedIndex==2,Appearance=Appearance.SelectedIndex==0?"system":Appearance.SelectedIndex==1?"light":"dark",Interactive=Interactive.IsChecked==true,Overlay=OverlayEnabled.IsChecked==true,ClickThrough=ClickThrough.IsChecked==true,Quiet=Quiet.IsChecked==true,QuietStart=start,QuietEnd=end,HistoryDays=days,Autostart=auto,SuppressFullscreen=SuppressFullscreen.IsChecked==true,Hotkeys=Hotkeys.IsChecked==true};Save();ApplyTheme();ApplyHotkeys();if(prefs.Mute||!prefs.Interactive&&playingId!=null&&events.TryGetValue(playingId,out var soundEvent)&&soundEvent.Interactive)StopAudio();localHistory.Merge(Array.Empty<Event>(),now,days);Vault.WritePrivate("history.bin",localHistory);Render();if(!prefs.Overlay)overlay?.Close();if(device!=null)try{await connection.Post("subscriptions",new{types=prefs.Interactive?new[]{"notification","confirmation","choice","text"}:new[]{"notification"}},session?.Token??CancellationToken.None);}catch{Status.Text=Strings.Get("ui.subscription.update.pending.local.preference.applied");}}
+        prefs=prefs with{Mute=Mute.IsChecked==true,Dark=Appearance.SelectedIndex==2,Appearance=Appearance.SelectedIndex==0?"system":Appearance.SelectedIndex==1?"light":"dark",Interactive=Interactive.IsChecked==true,Overlay=OverlayEnabled.IsChecked==true,ClickThrough=ClickThrough.IsChecked==true,Quiet=Quiet.IsChecked==true,QuietStart=start,QuietEnd=end,HistoryDays=days,Autostart=auto,SuppressFullscreen=SuppressFullscreen.IsChecked==true,Hotkeys=Hotkeys.IsChecked==true};Save();ApplyTheme();ApplyHotkeys();if(prefs.Mute||!prefs.Interactive&&playingId!=null&&events.TryGetValue(playingId,out var soundEvent)&&soundEvent.Interactive)StopAudio();localHistory.Merge(Array.Empty<Event>(),now,days);Vault.WritePrivate("history.bin",localHistory);Render();if(!prefs.Overlay)overlay?.Close();if(device!=null&&!ReceptionMatches(device)){nextReceptionSync=0;await SyncReception();}}
     void FilterChanged(object sender,TextChangedEventArgs e)=>Render();
     void ClearClick(object sender,RoutedEventArgs e){localHistory.Clear(now);Vault.WritePrivate("history.bin",localHistory);Render();}
     void TestClick(object sender,RoutedEventArgs e)=>ShowOverlay(new Event("local","notification","Test notification","This is a local preview.",1,now,now+300000,"pending",new Receipt("queued",now)));
@@ -220,8 +221,17 @@ public partial class MainWindow:Window {
     void NewPresetClick(object sender,RoutedEventArgs e){if(presets.Count<128)EditPreset(new Preset(Guid.NewGuid().ToString(),"New preset","",Array.Empty<string>()));}
     void EditPreset(Preset p){var editor=new PresetEditor(p,this);if(editor.ShowDialog()==true&&editor.Result is Preset result){var i=presets.FindIndex(x=>x.Id==result.Id);if(i>=0)presets[i]=result;else presets.Add(result);SavePresets();}}
     void SavePresets(){Save();RenderPresets();_=SyncPresets();}
+    string[] DesiredReception()=>prefs.Interactive?new[]{"notification","confirmation","choice","text"}:new[]{"notification"};
+    bool ReceptionMatches(Device d)=>d.ReceptionEnabled&&d.LocalTypes!=null&&DesiredReception().ToHashSet().SetEquals(d.LocalTypes);
+    async Task SyncReception(){
+        if(!connected||device==null||receptionSyncInFlight||nextReceptionSync>now)return;
+        receptionSyncInFlight=true;nextReceptionSync=now+5000;var ct=Token;
+        try{await connection.Post("reception",new{enabled=true,types=DesiredReception()},ct);}
+        catch{if(!ct.IsCancellationRequested)Status.Text=Strings.Get("ui.subscription.update.pending.local.preference.applied");}
+        finally{receptionSyncInFlight=false;}
+    }
     async Task SyncPresets(){if(Vault.Token()==null)return;try{await connection.Post("presets",new{presets=presets.Select(p=>new{id=p.Id,name=p.Name,description=p.Description,tags=p.Tags}).ToArray()},Token);}catch{catalogSynced=false;Status.Text=Strings.Get("ui.preset.catalog.sync.pending");}}
-    void ApplyRoutingClick(object sender,RoutedEventArgs e){prefs=prefs with{PresetMode=(PresetMode.SelectedItem as ComboBoxItem)?.Content?.ToString()??"agent",FixedPreset=FixedPreset.SelectedValue as string??"info",FallbackPreset=FallbackPreset.SelectedValue as string??"info"};Save();}
+    void ApplyRoutingClick(object sender,RoutedEventArgs e){prefs=prefs with{PresetMode=PresetMode.SelectedIndex==2?"fixed":PresetMode.SelectedIndex==1?"status":"agent",FixedPreset=FixedPreset.SelectedValue as string??"info",FallbackPreset=FallbackPreset.SelectedValue as string??"info"};Save();}
     async void ExportLocalClick(object sender,RoutedEventArgs e){
         var dialog=new SaveFileDialog{FileName="notifier-presets.zip",Filter="ZIP archive|*.zip"};
         if(dialog.ShowDialog()!=true)return;

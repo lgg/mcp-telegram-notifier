@@ -16,7 +16,9 @@ public static class PresetPolicy {
     public static Preset Choose(IEnumerable<Preset> items,string? fixedId,string mode,string? requested,string? status,string fallback){
         var all=items.Where(p=>p.Valid()).ToArray();
         Preset? ById(string? id)=>all.FirstOrDefault(p=>p.Id==id);
-        return (mode=="fixed"?ById(fixedId):mode=="agent"?ById(requested):null)??(mode!="fixed"?all.FirstOrDefault(p=>status!=null&&p.Tags.Contains(status)):null)??ById(fallback)??all.FirstOrDefault()??Preset.Defaults()[3];
+        var mapped=all.FirstOrDefault(p=>status!=null&&p.Tags.Contains(status));
+        var selected=mode switch{"fixed"=>ById(fixedId),"status"=>mapped,"agent"=>string.IsNullOrWhiteSpace(requested)?mapped:ById(requested),_=>null};
+        return selected??ById(fallback)??Preset.Defaults()[3];
     }
-    public static long Deadline(Event e,Preset p,int defaultTtl=300)=>Math.Min(e.ExpiresAt,e.CreatedAt+(long)(p.TtlMode=="fixed"?p.TtlSeconds:p.TtlMode=="agent"?86400:defaultTtl)*1000);
+    public static long Deadline(Event e,Preset p,int defaultTtl=300)=>e.Interactive?e.ExpiresAt:Math.Min(e.ExpiresAt,e.CreatedAt+(long)(p.TtlMode=="fixed"?p.TtlSeconds:p.TtlMode=="agent"?86400:defaultTtl)*1000);
 }
