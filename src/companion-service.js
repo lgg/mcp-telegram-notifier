@@ -30,27 +30,28 @@ export async function companionHttp(req,res,path){
     if(!credential)throw new DomainError(401,"Unauthorized device.");
     const actor=companionDeviceActor(credential);
     if(path==="/companion/v1/events"&&req.method==="GET"){
-      const first=await companions.execute({op:"snapshot"},actor);
-      const release=streams.acquire(first.device.id);
+      const first=await companions.execute({op:"snapshot",input:{delta:true}},actor);
+      const release=streams.acquire(first.snapshot.device.id);
       if(!release)throw new DomainError(429,"Event stream limit reached.");
       const controller=new AbortController();
       res.once("close",()=>controller.abort());
       const signal=AbortSignal.any([controller.signal,shutdown.signal]);
       try {
         res.writeHead(200,{"content-type":"text/event-stream; charset=utf-8","cache-control":"no-store","x-accel-buffering":"no","connection":"keep-alive"});
-        const send=async snapshot=>{
-          const visible={...snapshot,events:INTERACTIVE_ENABLED?snapshot.events:snapshot.events.filter(e=>e.type==="notification")};
-          await writeSse(res,"event: snapshot\ndata: "+JSON.stringify(visible)+"\n\n",signal);
-        };
-        await send(first);
-        const digest=s=>JSON.stringify([s.events,s.device]);
-        let last=digest(first);
+        const project=snapshot=>INTERACTIVE_ENABLED?snapshot:{...snapshot,events:snapshot.events.filter(e=>e.type==="notification")};
+        const send=visible=>writeSse(res,"event: snapshot\ndata: "+JSON.stringify(visible)+"\n\n",signal);
+        const digest=visible=>JSON.stringify([visible.events,visible.device]);
+        const initial=project(first.snapshot);await send(initial);
+        let last=digest(initial),cursor=first.cursor;
         while(!signal.aborted){
           await sleep(2500,undefined,{signal});
-          const next=await companions.execute({op:"snapshot"},actor);
-          const fingerprint=digest(next);
-          if(fingerprint!==last){await send(next);last=fingerprint;}
-          else await writeSse(res,": heartbeat\n\n",signal);
+          const next=await companions.execute({op:"snapshot",input:{delta:true,cursor}},actor);
+          cursor=next.cursor;
+          if(!next.unchanged){
+            const visible=project(next.snapshot),fingerprint=digest(visible);
+            if(fingerprint!==last){await send(visible);last=fingerprint;continue;}
+          }
+          await writeSse(res,": heartbeat\n\n",signal);
         }
       } catch {} finally {release();if(!res.writableEnded)res.end();}
       return;
