@@ -34,3 +34,6 @@ Node 22.16.0: 17 dependency-free tests passed (security 5, login session 3, admi
 ## Companion domain checkpoint
 - Added bounded versioned CAS repository, one-time pairing, device credentials, subscriptions/presets, groups/presence profiles, timed reception pause, deduplicated events, first-wins decisions, receipt state, native HTTPS/SSE API and additive feature-gated MCP tools. New namespace preserves OAuth data. Protocol schema and five domain tests added; tests and integration are not yet executed at this checkpoint.
 - Remaining: Telegram webhook/interactive parity, wait and escalation, backup/restore, central native admin, native clients, release workflow and signing, migration and integration verification. No stable release or deployment.
+
+## Companion follow-up
+- Corrected revoked-device routing and group cleanup, retained idempotency reservation after event expiry, reduced redundant SSE state writes, bounded global request rates, added nonsecret configuration export/import with preview and revision check, and bounded request waiting. New implementation not yet integration-tested.

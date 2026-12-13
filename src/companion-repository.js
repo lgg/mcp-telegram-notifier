@@ -8,6 +8,10 @@ export class CompanionRepository {
     for(let i=0;i<12;i++){
       const before=await this.storage.read();
       const {state,result}=transition(before??initialState(),command,actor,this.clock());
+      // Read-only commands can return the snapshot observed at read time. Expiry is
+      // projected by transition; mutations still use CAS and cannot revive expired events.
+      if(["config","get","pending","preview","export"].includes(command.op)) return result;
+      if(command.op==="snapshot"&&before){const {revision:_,...old}=before;const {revision:__,...next}=state;if(JSON.stringify(old)===JSON.stringify(next))return result;}
       if(await this.storage.compareAndSet(before?.revision??null,state)) return result;
     }
     throw new DomainError(503,"Concurrent state update; retry.");

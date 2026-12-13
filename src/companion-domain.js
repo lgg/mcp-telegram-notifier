@@ -73,7 +73,7 @@ function targets(s,input,type,now) {
   let groups=input.group_ids??profile.group_ids;
   if(!Array.isArray(ids)||ids.length>MAX_DEVICES||!Array.isArray(groups)||groups.length>MAX_GROUPS) fail(400,"Invalid recipients.");
   for(const g of groups) { const group=own(s.groups,g); if(!group) fail(404,"Group unavailable."); ids=[...ids,...group.device_ids]; }
-  if(input.all===true) ids=Object.keys(s.devices);
+  if(input.all===true) ids=Object.values(s.devices).filter(d=>!d.revoked).map(d=>d.id);
   const unique=[...new Set(ids)];
   for(const i of unique) getDevice(s,i);
   return unique.filter(i=>{const d=s.devices[i];return d.types.includes(type)&&!(d.paused_until===-1||d.paused_until>now);});
@@ -102,7 +102,9 @@ function createEvent(s,input,now,owner) {
   const previous=own(s.keys,scope);
   if(previous) {
     if(previous.fingerprint!==fingerprint) fail(409,"Request key already used with different content.");
-    return {event:getEvent(s,previous.event_id),reused:true};
+    const prior=own(s.events,previous.event_id);
+    if(!prior) fail(409,"Request key reserved after event retention expired.");
+    return {event:prior,reused:true};
   }
   if(Object.keys(s.events).length>=MAX_EVENTS||Object.keys(s.keys).length>=1024) fail(429,"Event quota exhausted.");
   const recipients=targets(s,input,payload.type,now);
@@ -153,7 +155,7 @@ export function transition(previous,command,actor,now=Date.now()) {
   } else if(actor.kind==="device") {
     const d=auth(s,actor.token);
     if(command.op==="snapshot") {
-      d.last_seen=now;
+      if(now-d.last_seen>=30000) d.last_seen=now;
       result={protocol_version:PROTOCOL_VERSION,server_time:now,device:deviceView(d),events:Object.values(s.events).filter(e=>e.recipients.includes(d.id)).map(e=>visibleEvent(e,d))};
     } else if(command.op==="subscriptions") {
       d.types=subset(input.types,TYPES,"subscriptions");s.config_revision++; result=deviceView(d);
@@ -172,7 +174,7 @@ export function transition(previous,command,actor,now=Date.now()) {
       if(states.indexOf(prior.state)<3&&next>states.indexOf(prior.state)) e.receipts[d.id]={state:input.state,at:now};
       result=e.receipts[d.id];
     } else if(command.op==="answer") result=answer(s,d,input,now);
-    else if(command.op==="unpair") {d.revoked=true;delete d.token_hash;s.config_revision++;result={revoked:true};}
+    else if(command.op==="unpair") {d.revoked=true;delete d.token_hash;for(const x of [...Object.values(s.groups),...Object.values(s.profiles)]) x.device_ids=x.device_ids.filter(i=>i!==d.id);s.config_revision++;result={revoked:true};}
     else fail(403,"Device operation not allowed.");
   } else if(actor.kind==="admin") {
     if(command.op==="invite") {
@@ -181,6 +183,22 @@ export function transition(previous,command,actor,now=Date.now()) {
       const invitation={id:id(),code_hash:hash(code),expires_at:now+300000};s.invites[invitation.id]=invitation;
       result={code,expires_at:invitation.expires_at,protocol_version:PROTOCOL_VERSION};
     } else if(command.op==="config") result=config(s);
+    else if(command.op==="export") {
+      result={version:1,groups:Object.values(s.groups).map(({id,name,device_ids})=>({id,name,device_names:device_ids.map(i=>s.devices[i]?.name).filter(Boolean)})),profiles:Object.values(s.profiles).map(({id,name,device_ids,group_ids,types})=>({id,name,device_names:device_ids.map(i=>s.devices[i]?.name).filter(Boolean),group_ids,types})),active_profile:s.active_profile};
+    } else if(command.op==="import") {
+      const b=input.backup;
+      if(!b||b.version!==1||!Array.isArray(b.groups)||b.groups.length>MAX_GROUPS||!Array.isArray(b.profiles)||b.profiles.length>MAX_PROFILES||!["merge","replace"].includes(input.mode))fail(400,"Invalid configuration backup.");
+      const groups=input.mode==="merge"?structuredClone(s.groups):{},profiles=input.mode==="merge"?structuredClone(s.profiles):{};
+      const unresolved=[];
+      const key=v=>{if(typeof v!=="string"||!/^[a-zA-Z0-9_-]{1,64}$/.test(v)||["__proto__","constructor","prototype"].includes(v))fail(400,"Invalid configuration ID.");return v;};
+      const names=v=>{if(!Array.isArray(v)||v.length>MAX_DEVICES)fail(400,"Invalid device references.");return [...new Set(v.flatMap(n=>{str(n,100,"device name");const found=Object.values(s.devices).filter(d=>!d.revoked&&d.name===n);if(found.length!==1){unresolved.push(n);return [];}return [found[0].id];}))];};
+      for(const g of b.groups){const i=key(g.id);groups[i]={id:i,name:str(g.name,100,"group name"),device_ids:names(g.device_names)};}
+      for(const p of b.profiles){const i=key(p.id);profiles[i]={id:i,name:str(p.name,100,"profile name"),device_ids:names(p.device_names),group_ids:subset(p.group_ids,Object.keys(groups),"groups"),types:subset(p.types,TYPES,"event types")};}
+      const active=key(b.active_profile);
+      if(!own(profiles,active)||Object.keys(groups).length>MAX_GROUPS||Object.keys(profiles).length>MAX_PROFILES)fail(400,"Invalid profile or quota.");
+      if(input.preview!==true){bumpConfig(s,input.revision);s.groups=groups;s.profiles=profiles;s.active_profile=active;}
+      result={preview:input.preview===true,unresolved:[...new Set(unresolved)],group_count:Object.keys(groups).length,profile_count:Object.keys(profiles).length,revision:s.config_revision};
+    }
     else if(command.op==="revoke") {
       bumpConfig(s,input.revision);const d=getDevice(s,input.device_id);d.revoked=true;delete d.token_hash;
       for(const x of [...Object.values(s.groups),...Object.values(s.profiles)]) x.device_ids=x.device_ids.filter(i=>i!==d.id);

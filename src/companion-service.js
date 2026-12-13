@@ -23,6 +23,7 @@ export async function companionHttp(req,res,path){
       if(await incrementWithTtl(stateKey("companion","pair-ip",ip),300)>10||await incrementWithTtl(stateKey("companion","pair-global"),300)>40)throw new DomainError(429,"Pairing attempts exceeded.");
       return writeJson(res,200,await companions.execute({op:"pair",input:await body(req)},{kind:"anonymous"}));
     }
+    if(await incrementWithTtl(stateKey("companion","http-global"),60)>3000)throw new DomainError(429,"Companion request limit reached.");
     const credential=token(req);
     if(!credential)throw new DomainError(401,"Unauthorized device.");
     const actor={kind:"device",token:credential};
@@ -54,7 +55,7 @@ export async function companionHttp(req,res,path){
     const ops={"/companion/v1/receipt":"receipt","/companion/v1/answer":"answer","/companion/v1/subscriptions":"subscriptions","/companion/v1/presets":"presets","/companion/v1/unpair":"unpair"};
     const op=ops[path];
     if(req.method!=="POST"||!op||op==="answer"&&!INTERACTIVE_ENABLED)throw new DomainError(404,"Not found.");
-    if(await incrementWithTtl(stateKey("companion","device-rate",tokenFingerprint(credential)),60)>180)throw new DomainError(429,"Device request limit reached.");
+    if(await incrementWithTtl(stateKey("companion","device-global"),60)>2000||await incrementWithTtl(stateKey("companion","device-rate",tokenFingerprint(credential)),60)>180)throw new DomainError(429,"Device request limit reached.");
     return writeJson(res,200,await companions.execute({op,input:await body(req)},actor));
   }catch(error){if(!res.headersSent&&!res.destroyed)return writeJson(res,error instanceof DomainError?error.status:503,{error:error instanceof DomainError?error.message:"Companion state unavailable."});if(!res.writableEnded)res.end();}
 }
