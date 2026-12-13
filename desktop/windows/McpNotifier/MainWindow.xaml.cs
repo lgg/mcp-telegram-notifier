@@ -44,7 +44,7 @@ public partial class MainWindow:Window {
         prefs=saved.Preferences??new Preferences();presets=(saved.Presets??Preset.Defaults().ToList()).Where(p=>p!=null&&p.Valid()).Take(128).ToList();
         InitializeComponent();ServerUrl.Text=prefs.Server;DeviceName.Text=prefs.Name;Mute.IsChecked=prefs.Mute;Appearance.SelectedIndex=AppearanceIndex();Interactive.IsChecked=prefs.Interactive;OverlayEnabled.IsChecked=prefs.Overlay;ClickThrough.IsChecked=prefs.ClickThrough;Quiet.IsChecked=prefs.Quiet;QuietStart.Text=prefs.QuietStart.ToString();QuietEnd.Text=prefs.QuietEnd.ToString();HistoryDays.Text=prefs.HistoryDays.ToString();Autostart.IsChecked=prefs.Autostart;SuppressFullscreen.IsChecked=prefs.SuppressFullscreen;Hotkeys.IsChecked=prefs.Hotkeys;ApplyTheme();RenderPresets();
         SourceInitialized+=(_,_)=>ApplyHotkeys();SystemEvents.UserPreferenceChanged+=SystemThemeChanged;
-        var menu=new Forms.ContextMenuStrip();menu.Items.Add("Open inbox",null,(_,_)=>Dispatcher.Invoke(()=>{Show();Activate();}));menu.Items.Add("Quit",null,(_,_)=>Dispatcher.Invoke(Quit));tray.ContextMenuStrip=menu;tray.DoubleClick+=(_,_)=>Dispatcher.Invoke(()=>{Show();Activate();});
+        var menu=new Forms.ContextMenuStrip();menu.Items.Add(Strings.Get("ui.open.inbox"),null,(_,_)=>Dispatcher.Invoke(()=>{Show();Activate();}));menu.Items.Add(Strings.Get("ui.quit"),null,(_,_)=>Dispatcher.Invoke(Quit));tray.ContextMenuStrip=menu;tray.DoubleClick+=(_,_)=>Dispatcher.Invoke(()=>{Show();Activate();});
         timer.Tick+=(_,_)=>Tick();timer.Start();positionSave.Tick+=(_,_)=>FlushPosition();initialized=true;
         var token=Vault.Token();if(token!=null&&!string.IsNullOrEmpty(prefs.Server))Start(token);Render();
     }
@@ -301,10 +301,10 @@ public partial class MainWindow:Window {
             var names=cfg.GetProperty("devices").EnumerateArray().ToDictionary(d=>d.GetProperty("id").GetString()!,d=>d.GetProperty("name").GetString()!);
             foreach(var p in cfg.GetProperty("profiles").EnumerateArray()){
                 var id=p.GetProperty("id").GetString();var name=p.GetProperty("name").GetString();
-                var row=new WrapPanel();var button=new Button{Content=name+(id==active?" · active":""),IsEnabled=id!=active};
-                button.Click+=async(_,_)=>await ManageChange("activate",new{profile_id=id,revision=configRevision},"Activate "+name+"?");row.Children.Add(button);
+                var row=new WrapPanel();var button=new Button{Content=name+(id==active?" · "+Strings.Get("admin.active"):""),IsEnabled=id!=active};
+                button.Click+=async(_,_)=>await ManageChange("activate",new{profile_id=id,revision=configRevision},Strings.Format("admin.activate.confirm",new Dictionary<string,string>{{"name",name!}}));row.Children.Add(button);
                 var edit=new Button{Content=Strings.Get("ui.edit")};edit.Click+=async(_,_)=>await EditRouting("profile",cfg,p);row.Children.Add(edit);
-                var del=new Button{Content=Strings.Get("ui.delete"),IsEnabled=id!=active};del.Click+=async(_,_)=>await ManageChange("profile",new{id,delete=true,revision=configRevision},"Delete "+name+"?");row.Children.Add(del);Management.Children.Add(row);
+                var del=new Button{Content=Strings.Get("ui.delete"),IsEnabled=id!=active};del.Click+=async(_,_)=>await ManageChange("profile",new{id,delete=true,revision=configRevision},Strings.Format("admin.delete.confirm",new Dictionary<string,string>{{"name",name!}}));row.Children.Add(del);Management.Children.Add(row);
                 if(p.TryGetProperty("eligible_by_type",out var routes)){Management.Children.Add(new TextBlock{Text=Strings.Get("admin.routing.preview"),FontWeight=FontWeights.SemiBold});foreach(var route in routes.EnumerateObject()){var labels=route.Value.EnumerateArray().Select(x=>x.GetString()!).Where(names.ContainsKey).Select(key=>names[key]);var label=string.Join(", ",labels);Management.Children.Add(new TextBlock{Text=Strings.Get("event."+route.Name)+": "+(label.Length==0?Strings.Get("admin.none"):label),TextWrapping=TextWrapping.Wrap});}}
             }
             var addProfile=new Button{Content=Strings.Get("ui.new.profile")};addProfile.Click+=async(_,_)=>await EditRouting("profile",cfg,null);Management.Children.Add(addProfile);
@@ -312,9 +312,9 @@ public partial class MainWindow:Window {
             foreach(var g in cfg.GetProperty("groups").EnumerateArray()){
                 var id=g.GetProperty("id").GetString();var name=g.GetProperty("name").GetString();var row=new WrapPanel();var groupHeading=new StackPanel{Width=150};groupHeading.Children.Add(new TextBlock{Text=name,TextWrapping=TextWrapping.Wrap});if(g.TryGetProperty("paused_until",out var groupPause)){var groupUntil=groupPause.GetInt64();if(groupUntil==-1||groupUntil>now)groupHeading.Children.Add(new TextBlock{Text=Strings.Format("admin.paused",new Dictionary<string,string>{{"until",groupUntil==-1?Strings.Get("admin.indefinite"):DateTimeOffset.FromUnixTimeMilliseconds(groupUntil).ToLocalTime().ToString("g")}}),TextWrapping=TextWrapping.Wrap});}row.Children.Add(groupHeading);
                 var edit=new Button{Content=Strings.Get("ui.edit")};edit.Click+=async(_,_)=>await EditRouting("group",cfg,g);row.Children.Add(edit);
-                var del=new Button{Content=Strings.Get("ui.delete")};del.Click+=async(_,_)=>await ManageChange("group",new{id,delete=true,revision=configRevision},"Delete "+name+"?");row.Children.Add(del);
+                var del=new Button{Content=Strings.Get("ui.delete")};del.Click+=async(_,_)=>await ManageChange("group",new{id,delete=true,revision=configRevision},Strings.Format("admin.delete.confirm",new Dictionary<string,string>{{"name",name!}}));row.Children.Add(del);
                 var pause=new Button{Content=Strings.Get("admin.pause")};pause.Click+=async(_,_)=>await PauseTarget("group_id",id!,name!);row.Children.Add(pause);
-                var resume=new Button{Content=Strings.Get("ui.restore")};resume.Click+=async(_,_)=>await ManageChange("pause",new{group_id=id,seconds=0,revision=configRevision},"Restore "+name+"?");row.Children.Add(resume);Management.Children.Add(row);
+                var resume=new Button{Content=Strings.Get("ui.restore")};resume.Click+=async(_,_)=>await ManageChange("pause",new{group_id=id,seconds=0,revision=configRevision},Strings.Format("admin.restore.confirm",new Dictionary<string,string>{{"name",name!}}));row.Children.Add(resume);Management.Children.Add(row);
             }
             var addGroup=new Button{Content=Strings.Get("ui.new.group")};addGroup.Click+=async(_,_)=>await EditRouting("group",cfg,null);Management.Children.Add(addGroup);
             Management.Children.Add(new TextBlock{Text=Strings.Get("devices"),FontSize=17,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,12,0,0)});
@@ -331,7 +331,7 @@ public partial class MainWindow:Window {
                 var pause=new Button{Content=Strings.Get("admin.pause")};pause.Click+=async(_,_)=>await PauseTarget("device_id",id!,name!);row.Children.Add(pause);
                 var rename=new Button{Content=Strings.Get("admin.rename")};rename.Click+=async(_,_)=>await RenameTarget(id!,name!);row.Children.Add(rename);
                 var revoke=new Button{Content=Strings.Get("admin.revoke")};revoke.Click+=async(_,_)=>await ManageChange("revoke",new{device_id=id,revision=configRevision},Strings.Format("admin.revoke.confirm",new Dictionary<string,string>{{"name",name!}}));row.Children.Add(revoke);
-                var resume=new Button{Content=Strings.Get("ui.restore")};resume.Click+=async(_,_)=>await ManageChange("pause",new{device_id=id,seconds=0,revision=configRevision},"Restore reception on "+name+"?");row.Children.Add(resume);
+                var resume=new Button{Content=Strings.Get("ui.restore")};resume.Click+=async(_,_)=>await ManageChange("pause",new{device_id=id,seconds=0,revision=configRevision},Strings.Format("admin.restore.confirm",new Dictionary<string,string>{{"name",name!}}));row.Children.Add(resume);
                 Management.Children.Add(row);
             }
         }catch{Status.Text=Strings.Get("ui.could.not.load.central.configuration");}
@@ -348,7 +348,7 @@ public partial class MainWindow:Window {
         if(dialog.ShowDialog()!=true)return;
         await ManageChange("rename",new{device_id=id,name=dialog.Value,revision=configRevision},Strings.Format("admin.rename.confirm",new Dictionary<string,string>{{"name",name},{"new",dialog.Value}}));
     }
-    async Task EditRouting(string kind,JsonElement cfg,JsonElement? item){if(device?.Admin!=true)return;var editor=new RoutingEditor(this,kind,cfg,item);if(editor.ShowDialog()==true&&editor.Result!=null)await ManageChange(kind,editor.Result,"Save "+kind+"?");}
+    async Task EditRouting(string kind,JsonElement cfg,JsonElement? item){if(device?.Admin!=true)return;var editor=new RoutingEditor(this,kind,cfg,item);if(editor.ShowDialog()==true&&editor.Result!=null)await ManageChange(kind,editor.Result,Strings.Get(kind=="profile"?"admin.save.profile":"admin.save.group"));}
     async Task ManageChange(string op,object args,string prompt){
         if(MessageBox.Show(prompt,"MCP Notifier",MessageBoxButton.OKCancel,MessageBoxImage.Question)!=MessageBoxResult.OK)return;
         try{await connection.Manage(op,args,true,Token);await RefreshManagement();}catch{Status.Text=Strings.Get("ui.configuration.changed.or.operation.denied.refresh.and.retry");}

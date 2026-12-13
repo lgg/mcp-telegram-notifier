@@ -11,7 +11,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
@@ -82,9 +85,9 @@ class MainActivity:ComponentActivity(){
         }
         MaterialTheme(colorScheme=notifierColorScheme(dark)){
             Scaffold(topBar={TopAppBar(title={Column{Text(L10n.t("app"));Text(L10n.connectionStatus(status),style=MaterialTheme.typography.labelMedium)}})},
-                bottomBar={NavigationBar{(listOf("inbox","history","connection","presets","settings")+if(admin)listOf("devices")else emptyList()).forEachIndexed{i,label->NavigationBarItem(selected=tab==i,onClick={tab=i},icon={Text(listOf("▤","◷","↔","♫","⚙","▦")[i])},label={Text(L10n.t(label))})}}}){padding->
+                bottomBar={NavigationBar{(listOf("inbox","history","connection","presets","settings")+if(admin)listOf("devices")else emptyList()).forEachIndexed{i,label->NavigationBarItem(selected=tab==i,onClick={tab=i},icon={Text(listOf("▤","◷","↔","♫","⚙","▦")[i])},label={Text(L10n.t(label),maxLines=1,overflow=TextOverflow.Ellipsis)})}}}){padding->
                 LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(vertical=12.dp)){
-                    if(message.isNotEmpty())item{Text(message,color=MaterialTheme.colorScheme.secondary)}
+                    if(message.isNotEmpty())item{Surface(color=MaterialTheme.colorScheme.surfaceVariant,shape=MaterialTheme.shapes.medium){Text(message,Modifier.fillMaxWidth().padding(12.dp).semantics{liveRegion=LiveRegionMode.Polite},color=MaterialTheme.colorScheme.onSurfaceVariant)}}
                     when(tab){
                         0,1->{
                             item{Column{
@@ -110,7 +113,7 @@ class MainActivity:ComponentActivity(){
                                 if(prefs.getBoolean("disablePending",false))Text(L10n.t("reception.pending.disabled"),style=MaterialTheme.typography.bodyMedium)
                                 OutlinedTextField(server,{server=it;linkToken=null},label={Text(L10n.t("ui.https.server.url"))},singleLine=true,modifier=Modifier.fillMaxWidth(),enabled=!paired)
                                 OutlinedTextField(name,{name=it},label={Text(L10n.t("name"))},singleLine=true,modifier=Modifier.fillMaxWidth(),enabled=!paired)
-                                offeredLink?.let{link->AlertDialog(onDismissRequest={pendingLink.value=null},title={Text(L10n.t("ui.review.pairing.invitation"))},text={Text(if(paired)"Disconnect the current device before using another invitation." else "Only continue if you trust this exact server:\n"+link.origin+"\nThe link is not a verified App Link. No request has been sent.")},confirmButton={TextButton(enabled=!paired,onClick={server=link.origin;code="";linkToken=link.token;pendingLink.value=null}){Text(L10n.t("ui.use.invitation"))}},dismissButton={TextButton(onClick={pendingLink.value=null}){Text(L10n.t("ui.cancel"))}})}
+                                offeredLink?.let{link->AlertDialog(onDismissRequest={pendingLink.value=null},title={Text(L10n.t("ui.review.pairing.invitation"))},text={Text(if(paired)L10n.t("ui.pairing.already.connected") else L10n.t("ui.pairing.review.origin","origin" to link.origin))},confirmButton={TextButton(enabled=!paired,onClick={server=link.origin;code="";linkToken=link.token;pendingLink.value=null}){Text(L10n.t("ui.use.invitation"))}},dismissButton={TextButton(onClick={pendingLink.value=null}){Text(L10n.t("ui.cancel"))}})}
                                 if(!paired){
                                     if(linkToken==null){OutlinedTextField(pasteLink,{pasteLink=it.take(4096)},label={Text(L10n.t("ui.paste.pairing.link.optional"))},visualTransformation=PasswordVisualTransformation(),singleLine=true,modifier=Modifier.fillMaxWidth());TextButton(enabled=pasteLink.isNotBlank(),onClick={val parsed=PairingLink.parse(pasteLink);pasteLink="";if(parsed==null)message=L10n.t("ui.invalid.invitation.link") else pendingLink.value=parsed}){Text(L10n.t("ui.review.link"))}}
                                     if(linkToken!=null){Text(L10n.t("ui.secure.invitation.selected.verify.server.before.pairing"));TextButton(onClick={linkToken=null}){Text(L10n.t("ui.use.manual.code.instead"))}}
@@ -119,7 +122,7 @@ class MainActivity:ComponentActivity(){
                                         try{val origin=Policy.origin(server);val result=Api(origin).post("pair",JSONObject().apply{val token=linkToken;if(token!=null)put("invitation_token",token)else put("code",code)}.put("name",name).put("platform","android").put("protocol_version",1).put("types",Api.subscriptions(true)).put("local_types",Api.subscriptions(interactive)).put("reception_enabled",true))
                                             historyStore.reset();LocalActions(this@MainActivity).clear();RuntimeState.history.value=emptyList();vault.save(origin,result.getString("token"));prefs.edit().putString("name",name).apply();server=origin;code="";linkToken=null;paired=true;start();tab=0
                                         }catch(_:Exception){linkToken=null;message=L10n.t("ui.pairing.failed.verify.url.and.invitation")}finally{busy=false}
-                                    }}){Text(L10n.t("pair"))}
+                                    }}){if(busy){CircularProgressIndicator(Modifier.size(18.dp),strokeWidth=2.dp);Spacer(Modifier.width(8.dp))};Text(L10n.t(if(busy)"ui.pairing.in.progress" else "pair"))}
                                 }else{
                                     Button(onClick={start()}){Text(L10n.t("ui.start.direct.connection"))}
                                     OutlinedButton(onClick={stop()}){Text(L10n.t("stop"))}
@@ -128,8 +131,8 @@ class MainActivity:ComponentActivity(){
                                 Text(L10n.t("ui.direct.mode.uses.an.ongoing.foreground.notification.android.or.device.battery.restrictions.may.inter"),style=MaterialTheme.typography.bodySmall)
                                 val manager=getSystemService(android.app.NotificationManager::class.java)
                                 val power=getSystemService(android.os.PowerManager::class.java)
-                                Text(L10n.t("ui.notifications")+if(manager.areNotificationsEnabled())"enabled" else "blocked")
-                                Text(L10n.t("ui.battery.optimization")+if(power.isIgnoringBatteryOptimizations(packageName))"exempt" else "managed by Android")
+                                Text(L10n.t("ui.notifications")+L10n.t(if(manager.areNotificationsEnabled())"admin.enabled" else "ui.permission.blocked"))
+                                Text(L10n.t("ui.battery.optimization")+L10n.t(if(power.isIgnoringBatteryOptimizations(packageName))"ui.battery.exempt" else "ui.battery.managed"))
                                 OutlinedButton(onClick={startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))}){Text(L10n.t("ui.battery.settings"))}
                             }
                         }
@@ -183,8 +186,10 @@ class MainActivity:ComponentActivity(){
         fun submit(kind:String,value:String?){if(sent)return;sent=true;scope.launch{if(!answer(kind,value))sent=false}}
         Card(Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text(e.title,style=MaterialTheme.typography.titleLarge)
-            listOf(e.project,e.task,e.source,e.body,e.action,e.risk,e.context).filterNotNull().filter{it.isNotBlank()}.forEach{Text(it)}
-            Text(if(e.active(now))L10n.t("history.pending","seconds" to ((e.expiresAt-now)/1000).coerceAtLeast(0).toString()) else e.state,style=MaterialTheme.typography.labelMedium)
+            listOf(e.project,e.task,e.source).filterNotNull().filter{it.isNotBlank()}.joinToString(" · ").takeIf{it.isNotBlank()}?.let{Text(it,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.secondary)}
+            Text(e.body,style=MaterialTheme.typography.bodyMedium)
+            listOf("event.action" to e.action,"event.risk" to e.risk,"event.context" to e.context).forEach{(key,value)->if(!value.isNullOrBlank())Text(L10n.t(key)+": "+value)}
+            Text(if(e.active(now))L10n.t("history.pending","seconds" to ((e.expiresAt-now)/1000).coerceAtLeast(0).toString()) else L10n.t("state."+e.state),style=MaterialTheme.typography.labelMedium)
             if(onDelete!=null){e.observedAt?.let{Text(L10n.t("history.observed","time" to java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it))),style=MaterialTheme.typography.labelMedium)};e.appliedPresetName?.let{Text(L10n.t("history.applied","preset" to it),style=MaterialTheme.typography.labelMedium)};Text(L10n.t("history.receipt","state" to e.receipt),style=MaterialTheme.typography.labelMedium);TextButton(onClick=onDelete){Text(L10n.t("history.delete"))}}
             e.progress?.let{LinearProgressIndicator(progress={it/100f},modifier=Modifier.fillMaxWidth())}
             listOf(e.resourceUrl,e.chatUrl).mapNotNull{Policy.link(it)}.forEach{url->TextButton(onClick={runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}}){Text(L10n.t("ui.open.link"))}}
@@ -192,7 +197,7 @@ class MainActivity:ComponentActivity(){
                 when(e.type){
                     "confirmation"->{Button(onClick={submit("approve",null)}){Text(L10n.t("approve"))};OutlinedButton(onClick={submit("reject",null)}){Text(L10n.t("reject"))};TextButton(onClick={submit("clarify",null)}){Text(L10n.t("clarify"))}}
                     "choice"->e.choices.forEach{(id,label)->OutlinedButton(onClick={submit("choice",id)}){Text(label)}}
-                    "text"->{OutlinedTextField(input,{input=it.take(2000)},label={Text(L10n.t("ui.nonsecret.response"))});Button(enabled=input.isNotBlank(),onClick={submit("text",input)}){Text(L10n.t("submit"))}}
+                    "text"->{OutlinedTextField(input,{input=it.take(2000)},label={Text(L10n.t("ui.nonsecret.response"))},modifier=Modifier.fillMaxWidth(),minLines=2,maxLines=5);Button(enabled=input.isNotBlank(),onClick={submit("text",input)}){Text(L10n.t("submit"))}}
                 }
             }
         }}
