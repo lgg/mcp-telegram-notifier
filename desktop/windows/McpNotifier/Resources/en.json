@@ -108,5 +108,6 @@
   "ui.invalid.preset.settings": "Invalid preset settings.",
   "ui.edit.1": "Edit ",
   "ui.name": "Name",
-  "ui.a.name.is.required": "A name is required."
+  "ui.a.name.is.required": "A name is required.",
+  "ui.local.actions.save.failed": "Local actions could not be saved."
 }

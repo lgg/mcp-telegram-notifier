@@ -22,8 +22,9 @@ public partial class MainWindow:Window {
     DesktopIntegration? integration;
     List<Preset> presets;
     string? playingId;long playingDeadline;
-    readonly Dictionary<string,long> snoozed=new();
-    readonly HashSet<string> acknowledged=new();
+    LocalActionState localActions=Vault.ReadPrivate("local-actions.bin",new LocalActionState());
+    readonly HashSet<string> acknowledgementsInFlight=new();
+    bool connected,pairing;long nextReceiptRetry;
     bool catalogSynced;
     readonly Forms.NotifyIcon tray=new(){Icon=System.Drawing.SystemIcons.Information,Visible=true,Text=Strings.Get("app")};
     readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromSeconds(1)};
@@ -40,24 +41,65 @@ public partial class MainWindow:Window {
         InitializeComponent();ServerUrl.Text=prefs.Server;DeviceName.Text=prefs.Name;Mute.IsChecked=prefs.Mute;Appearance.SelectedIndex=AppearanceIndex();Interactive.IsChecked=prefs.Interactive;OverlayEnabled.IsChecked=prefs.Overlay;ClickThrough.IsChecked=prefs.ClickThrough;Quiet.IsChecked=prefs.Quiet;QuietStart.Text=prefs.QuietStart.ToString();QuietEnd.Text=prefs.QuietEnd.ToString();HistoryDays.Text=prefs.HistoryDays.ToString();Autostart.IsChecked=prefs.Autostart;SuppressFullscreen.IsChecked=prefs.SuppressFullscreen;Hotkeys.IsChecked=prefs.Hotkeys;ApplyTheme();RenderPresets();
         SourceInitialized+=(_,_)=>ApplyHotkeys();SystemEvents.UserPreferenceChanged+=SystemThemeChanged;
         var menu=new Forms.ContextMenuStrip();menu.Items.Add("Open inbox",null,(_,_)=>Dispatcher.Invoke(()=>{Show();Activate();}));menu.Items.Add("Quit",null,(_,_)=>Dispatcher.Invoke(Quit));tray.ContextMenuStrip=menu;tray.DoubleClick+=(_,_)=>Dispatcher.Invoke(()=>{Show();Activate();});
-        timer.Tick+=(_,_)=>{if(playingId!=null&&playingDeadline<=now)StopAudio();foreach(var id in snoozed.Where(x=>x.Value<=now).Select(x=>x.Key).ToArray()){snoozed.Remove(id);if(events.TryGetValue(id,out var snoozedEvent)&&snoozedEvent.Active(now)&&!acknowledged.Contains(id)&&device is Device target&&target.Types.Contains(snoozedEvent.Type)&&target.PausedUntil!=-1&&target.PausedUntil<=now&&(!snoozedEvent.Interactive||prefs.Interactive)&&prefs.Overlay&&prefs.SnoozeUntil<=now&&(!prefs.SuppressFullscreen||!DesktopIntegration.Fullscreen())&&(snoozedEvent.Interactive||PresetPolicy.Deadline(snoozedEvent,Applied(snoozedEvent))>now))ShowOverlay(snoozedEvent);}if(events.Values.Any(e=>e.State=="pending"&&e.ExpiresAt<=now&&expiredRendered.Add(e.Id)))Render();if(overlay?.Tag is string oid&&events.TryGetValue(oid,out var e)&&(!e.Active(now)||!e.Interactive&&PresetPolicy.Deadline(e,Applied(e))<=now))overlay.Close();};timer.Start();initialized=true;
+        timer.Tick+=(_,_)=>Tick();timer.Start();initialized=true;
         var token=Vault.Token();if(token!=null&&!string.IsNullOrEmpty(prefs.Server))Start(token);Render();
     }
-    void Start(string token){catalogSynced=false;session?.Cancel();session?.Dispose();session=new();connection.Configure(prefs.Server,token);var ct=session.Token;_=connection.Run(s=>Dispatcher.InvokeAsync(()=>Accept(s)),s=>Dispatcher.InvokeAsync(()=>Status.Text=Strings.ConnectionStatus(s)),ct);}
+    void Start(string token){
+        catalogSynced=false;connected=false;session?.Cancel();session?.Dispose();session=new();
+        connection.Configure(prefs.Server,token);var ct=session.Token;
+        _=connection.Run(s=>Dispatcher.InvokeAsync(()=>{if(!ct.IsCancellationRequested){connected=true;Accept(s);}}),
+            s=>Dispatcher.InvokeAsync(()=>{if(!ct.IsCancellationRequested)ConnectionStatus(s);}),ct);
+    }
+    void ConnectionStatus(string status){
+        Status.Text=Strings.ConnectionStatus(status);
+        if(status=="Connected")return; // Snapshot, not HTTP headers, enables actions.
+        connected=false;catalogSynced=false;device=null;StopAudio();overlay?.Close();ManagementTab.Visibility=Visibility.Collapsed;Render();
+    }
+    void SaveActions(){try{Vault.WritePrivate("local-actions.bin",localActions);}catch{Status.Text=Strings.Get("ui.local.actions.save.failed");}}
+    void ResetActions(){localActions.Clear();acknowledgementsInFlight.Clear();SaveActions();}
+    bool Eligible(Event e)=>connected&&device is Device target&&e.Active(now)&&target.Types.Contains(e.Type)&&target.PausedUntil!=-1&&target.PausedUntil<=now&&(!e.Interactive||prefs.Interactive);
+    void Tick(){
+        if(playingId!=null&&playingDeadline<=now)StopAudio();
+        if(localActions.Prune(now))SaveActions();
+        if(connected){
+            foreach(var e in events.Values.Where(e=>localActions.IsDue(e.Id,now)).ToArray()){
+                if(!Eligible(e)||prefs.SnoozeUntil>now)continue;
+                if(prefs.SuppressFullscreen&&DesktopIntegration.Fullscreen())continue;
+                localActions.Remove(e.Id);SaveActions();
+                if(prefs.Overlay)ShowOverlay(e);
+                else tray.ShowBalloonTip(3000,e.Title,e.Interactive||Applied(e).ShowBody?e.Body:"",Forms.ToolTipIcon.Info);
+            }
+            if(nextReceiptRetry<=now){nextReceiptRetry=now+5000;foreach(var e in events.Values.Where(e=>e.Active(now)&&localActions.IsAcknowledged(e.Id)&&e.Receipt.State!="acknowledged"&&e.Receipt.State!="suppressed"))_=ReconcileAcknowledgement(e);}
+        }
+        if(events.Values.Any(e=>e.State=="pending"&&e.ExpiresAt<=now&&expiredRendered.Add(e.Id)))Render();
+        if(overlay?.Tag is string oid&&events.TryGetValue(oid,out var e)&&(!Eligible(e)||!e.Interactive&&PresetPolicy.Deadline(e,Applied(e))<=now))overlay.Close();
+    }
+    async Task ReconcileAcknowledgement(Event e){
+        if(!connected||!e.Active(now)||e.Interactive||!localActions.IsAcknowledged(e.Id)||!acknowledgementsInFlight.Add(e.Id))return;
+        var ct=session?.Token??CancellationToken.None;
+        try{
+            if(e.Receipt.State=="queued")await connection.Post("receipt",new{event_id=e.Id,state="received"},ct);
+            await connection.Post("receipt",new{event_id=e.Id,state="acknowledged"},ct);
+            // Do not remove the durable marker until a snapshot confirms the server state.
+        }catch{}finally{acknowledgementsInFlight.Remove(e.Id);}
+    }
     async void PairClick(object sender,RoutedEventArgs e){
+        if(pairing)return;
         if(Vault.Token()!=null){Status.Text=Strings.Get("ui.disconnect.the.current.device.before.pairing.another.server");return;}
         if(!System.Text.RegularExpressions.Regex.IsMatch(PairCode.Password,@"^\d{8}$")){Status.Text=Strings.Get("ui.enter.the.8.digit.invitation");return;}
-        try{session?.Cancel();var pair=await connection.Pair(ServerUrl.Text,PairCode.Password,DeviceName.Text,Interactive.IsChecked==true,CancellationToken.None);Vault.SaveToken(pair.Token);prefs=prefs with{Server=Protocol.Server(ServerUrl.Text).AbsoluteUri,Name=DeviceName.Text};Save();PairCode.Clear();seen.Clear();events.Clear();acknowledged.Clear();snoozed.Clear();localHistory=new LocalHistory();Vault.WritePrivate("history.bin",localHistory);Vault.Write("seen.json",seen);Start(pair.Token);}
-        catch{Status.Text=Strings.Get("ui.pairing.failed.verify.url.invitation.and.server.configuration");}
+        pairing=true;
+        try{session?.Cancel();var pair=await connection.Pair(ServerUrl.Text,PairCode.Password,DeviceName.Text,Interactive.IsChecked==true,CancellationToken.None);Vault.SaveToken(pair.Token);prefs=prefs with{Server=Protocol.Server(ServerUrl.Text).AbsoluteUri,Name=DeviceName.Text};Save();PairCode.Clear();seen.Clear();events.Clear();ResetActions();localHistory=new LocalHistory();Vault.WritePrivate("history.bin",localHistory);Vault.Write("seen.json",seen);Start(pair.Token);}
+        catch{Status.Text=Strings.Get("ui.pairing.failed.verify.url.invitation.and.server.configuration");}finally{pairing=false;}
     }
-    async void UnpairClick(object sender,RoutedEventArgs e){try{await connection.Post("unpair",new{},CancellationToken.None);}catch{Status.Text=Strings.Get("ui.could.not.revoke.remotely.revoke.via.mcp");return;}session?.Cancel();Vault.ClearToken();events.Clear();seen.Clear();localHistory=new LocalHistory();Vault.WritePrivate("history.bin",localHistory);ManagementTab.Visibility=Visibility.Collapsed;Vault.Write("seen.json",seen);Status.Text=Strings.Get("offline");Render();}
+    async void UnpairClick(object sender,RoutedEventArgs e){try{await connection.Post("unpair",new{},CancellationToken.None);}catch{Status.Text=Strings.Get("ui.could.not.revoke.remotely.revoke.via.mcp");return;}session?.Cancel();connected=false;device=null;StopAudio();overlay?.Close();Vault.ClearToken();events.Clear();seen.Clear();ResetActions();localHistory=new LocalHistory();Vault.WritePrivate("history.bin",localHistory);ManagementTab.Visibility=Visibility.Collapsed;Vault.Write("seen.json",seen);Status.Text=Strings.Get("offline");Render();}
     void Accept(Snapshot s){
         device=s.Device;if(!catalogSynced){catalogSynced=true;_=SyncPresets();}ManagementTab.Visibility=device.Admin?Visibility.Visible:Visibility.Collapsed;
         var ids=s.Events.Select(x=>x.Id).ToHashSet();foreach(var id in events.Keys.Where(k=>!ids.Contains(k)).ToArray())events.Remove(id);
         foreach(var e in s.Events){
             events[e.Id]=e;
-            if(e.Receipt.State=="acknowledged"){acknowledged.Add(e.Id);snoozed.Remove(e.Id);if(overlay?.Tag is string oid&&oid==e.Id)overlay.Close();continue;}
-            if(acknowledged.Contains(e.Id)||snoozed.ContainsKey(e.Id))continue;
+            if(e.Receipt.State=="acknowledged"){if(localActions.Remove(e.Id))SaveActions();if(overlay?.Tag is string oid&&oid==e.Id)overlay.Close();continue;}
+            if(localActions.IsAcknowledged(e.Id)){_=ReconcileAcknowledgement(e);continue;}
+            if(localActions.IsSnoozed(e.Id,now)||localActions.IsDue(e.Id,now))continue;
             var reminder=Protocol.CanReminder(e,s.Device,now,seen.Contains(e.Id+":reminder"));
             if((reminder||Protocol.CanAlert(e,s.Device,now,seen.Contains(e.Id)))&&(!e.Interactive||prefs.Interactive)){
                 seen.Add(e.Id);if(reminder)seen.Add(e.Id+":reminder");Vault.Write("seen.json",seen.TakeLast(2048).ToHashSet());if(!reminder)_=Receipt(e,"received");
@@ -66,24 +108,23 @@ public partial class MainWindow:Window {
                     if(prefs.Overlay&&!(prefs.SuppressFullscreen&&DesktopIntegration.Fullscreen())){ShowOverlay(e);if(!reminder)_=Receipt(e,"displayed");}
                     else if(!prefs.SuppressFullscreen||!DesktopIntegration.Fullscreen())tray.ShowBalloonTip(3000,e.Title,preset.ShowBody?e.Body:"",Forms.ToolTipIcon.Info);
                     if(!prefs.Mute&&!(prefs.Quiet&&Protocol.QuietAt(DateTime.Now.Hour,prefs.QuietStart,prefs.QuietEnd))&&now-lastSoundAt>=1000){
-                        playingId=e.Id;playingDeadline=deadline;audio.Play(preset,deadline,ok=>{_=Receipt(e,ok?"playback_completed":"playback_failed");});lastSoundAt=now;
+                        StopAudio();if(preset.Sound=="custom"){playingId=e.Id;playingDeadline=deadline;}audio.Play(preset,deadline,ok=>{if(playingId==e.Id){playingId=null;_=Receipt(e,ok?"playback_completed":"playback_failed");}});lastSoundAt=now;
                     }
                 }
             }
         }
         if(playingId!=null&&(!events.TryGetValue(playingId,out var playing)||!playing.Active(now)||!s.Device.Types.Contains(playing.Type)||s.Device.PausedUntil==-1||s.Device.PausedUntil>now))StopAudio();
-        foreach(var id in acknowledged.Where(id=>!events.ContainsKey(id)).ToArray())acknowledged.Remove(id);
-        foreach(var id in snoozed.Keys.Where(id=>!events.ContainsKey(id)).ToArray())snoozed.Remove(id);
+        if(localActions.Prune(now))SaveActions();
         localHistory.Merge(s.Events,now,prefs.HistoryDays);Vault.WritePrivate("history.bin",localHistory);
         Render();
         if(overlay?.Tag is string oid){
-            if(!events.TryGetValue(oid,out var current)||!current.Active(now)||current.Interactive&&!prefs.Interactive||!current.Interactive&&PresetPolicy.Deadline(current,Applied(current))<=now)overlay.Close();
+            if(!events.TryGetValue(oid,out var current)||!Eligible(current)||!current.Interactive&&PresetPolicy.Deadline(current,Applied(current))<=now)overlay.Close();
             else if(current.Revision>overlayRevision){overlay.Content=new ScrollViewer{Content=Card(current,current.Interactive,true),VerticalScrollBarVisibility=ScrollBarVisibility.Auto};overlayRevision=current.Revision;}
         }
     }
     async Task Receipt(Event e,string state){try{await connection.Post("receipt",new{event_id=e.Id,state},session?.Token??CancellationToken.None);}catch{}}
     void Render(){if(!initialized)return;Inbox.Children.Clear();History.Children.Clear();
-        foreach(var e in events.Values.Where(x=>x.Interactive&&x.Active(now)&&prefs.Interactive).OrderBy(x=>x.ExpiresAt))Inbox.Children.Add(Card(e,true));
+        foreach(var e in events.Values.Where(x=>x.Interactive&&x.Active(now)&&prefs.Interactive).OrderBy(x=>x.ExpiresAt))Inbox.Children.Add(Card(e,connected));
         var filter=Filter.Text.Trim();foreach(var e in localHistory.Items.Values.Where(x=>filter==""||string.Join(" ",x.Title,x.Body,x.Project,x.Source,x.Task).Contains(filter,StringComparison.OrdinalIgnoreCase)).OrderByDescending(x=>x.CreatedAt))History.Children.Add(Card(e,false));
         if(Inbox.Children.Count==0)Inbox.Children.Add(new TextBlock{Text=Strings.Get("ui.no.pending.requests")});if(History.Children.Count==0)History.Children.Add(new TextBlock{Text=Strings.Get("ui.no.notifications.yet")});
     }
@@ -93,7 +134,7 @@ public partial class MainWindow:Window {
         p.Children.Add(new TextBlock{Text=e.Active(now)?$"{e.State} · expires {DateTimeOffset.FromUnixTimeMilliseconds(e.ExpiresAt).ToLocalTime():HH:mm:ss}":e.State,Foreground=(Brush)FindResource("Muted"),Margin=new Thickness(0,6,0,0)});
         if(e.Progress is int n)p.Children.Add(new ProgressBar{Minimum=0,Maximum=100,Value=n,Height=5,Margin=new Thickness(0,6,0,0)});
         foreach(var u in new[]{Protocol.Link(e.ResourceUrl),Protocol.Link(e.ChatUrl)}.Where(x=>x!=null)){var b=new Button{Content=Strings.Get("ui.open.link"),HorizontalAlignment=HorizontalAlignment.Left};b.Click+=(_,_)=>{if(u!=null)Process.Start(new ProcessStartInfo(u.AbsoluteUri){UseShellExecute=true});};p.Children.Add(b);}
-        if(actions&&e.Active(now)){
+        if(actions&&connected&&e.Active(now)){
             var row=new WrapPanel();
             void Action(string label,string kind,string? value=null){var b=new Button{Content=label};b.Click+=async(_,_)=>{b.IsEnabled=false;if(!await Answer(e,kind,value))b.IsEnabled=true;};row.Children.Add(b);}
             if(e.Type=="confirmation"){Action("Approve","approve");Action("Reject","reject");Action("Clarify","clarify");}
@@ -101,16 +142,16 @@ public partial class MainWindow:Window {
             else if(e.Type=="text"){var input=new TextBox{MinWidth=220,MaxLength=2000,Margin=new Thickness(0,8,0,0)};p.Children.Add(input);var send=new Button{Content=Strings.Get("submit")};send.Click+=async(_,_)=>{send.IsEnabled=false;if(!await Answer(e,"text",input.Text))send.IsEnabled=true;};row.Children.Add(send);}
             p.Children.Add(row);
         }
-        if(isOverlay&&e.Active(now)){
+        if(isOverlay&&e.Active(now)&&e.Id!="local"){
             var local=new WrapPanel();
-            var stop=new Button{Content=Strings.Get("stop")};stop.Click+=(_,_)=>{if(playingId==e.Id)StopAudio();_=Receipt(e,"playback_stopped");};local.Children.Add(stop);
-            var snooze=new Button{Content=Strings.Get("ui.snooze.1.min")};snooze.Click+=(_,_)=>{var deadline=e.Interactive?e.ExpiresAt:PresetPolicy.Deadline(e,Applied(e));if(now+60000>=deadline){Status.Text=Strings.Get("ui.too.little.time.left.to.snooze");return;}snoozed[e.Id]=now+60000;if(playingId==e.Id)StopAudio();overlay?.Close();};local.Children.Add(snooze);
-            if(!e.Interactive){var ack=new Button{Content=Strings.Get("ui.acknowledge")};ack.Click+=(_,_)=>{acknowledged.Add(e.Id);if(playingId==e.Id)StopAudio();_=Receipt(e,"acknowledged");overlay?.Close();};local.Children.Add(ack);}
+            var stop=new Button{Content=Strings.Get("stop")};stop.Click+=(_,_)=>{if(playingId==e.Id){StopAudio();_=Receipt(e,"playback_stopped");}};local.Children.Add(stop);
+            var snooze=new Button{Content=Strings.Get("ui.snooze.1.min")};snooze.Click+=(_,_)=>{var deadline=e.Interactive?e.ExpiresAt:PresetPolicy.Deadline(e,Applied(e));if(!localActions.Snooze(e,now,deadline,60)){Status.Text=Strings.Get("ui.too.little.time.left.to.snooze");return;}SaveActions();if(playingId==e.Id)StopAudio();overlay?.Close();};local.Children.Add(snooze);
+            if(!e.Interactive){var ack=new Button{Content=Strings.Get("ui.acknowledge")};ack.Click+=(_,_)=>{if(!localActions.Acknowledge(e,now))return;SaveActions();if(playingId==e.Id)StopAudio();_=ReconcileAcknowledgement(e);overlay?.Close();};local.Children.Add(ack);}
             p.Children.Add(local);
         }
         return new Border{Child=p,Background=(Brush)FindResource("Surface"),Padding=new Thickness(14),CornerRadius=new CornerRadius(10),Margin=new Thickness(0,0,0,10)};
     }
-    async Task<bool> Answer(Event e,string kind,string? value){if(!e.Active(now)||!prefs.Interactive)return false;try{await connection.Post("answer",value is null?new Dictionary<string,object>{{"event_id",e.Id},{"kind",kind}}:new Dictionary<string,object>{{"event_id",e.Id},{"kind",kind},{"value",value}},session?.Token??CancellationToken.None);Status.Text=Strings.Get("ui.response.recorded");return true;}catch{Status.Text=Strings.Get("ui.response.not.confirmed.synchronize.before.retrying");return false;}}
+    async Task<bool> Answer(Event e,string kind,string? value){if(!connected||!e.Active(now)||!prefs.Interactive)return false;try{await connection.Post("answer",value is null?new Dictionary<string,object>{{"event_id",e.Id},{"kind",kind}}:new Dictionary<string,object>{{"event_id",e.Id},{"kind",kind},{"value",value}},session?.Token??CancellationToken.None);Status.Text=Strings.Get("ui.response.recorded");return true;}catch{Status.Text=Strings.Get("ui.response.not.confirmed.synchronize.before.retrying");return false;}}
     void ShowOverlay(Event e){
         overlay?.Close();var area=SystemParameters.WorkArea;var w=new Window{Title=Strings.Get("app"),Width=360,SizeToContent=SizeToContent.Height,MaxHeight=area.Height,Topmost=true,ShowInTaskbar=false,ShowActivated=false,WindowStyle=WindowStyle.ToolWindow,ResizeMode=ResizeMode.NoResize,Background=(Brush)FindResource("Panel"),Foreground=(Brush)FindResource("Ink"),Tag=e.Id};
         w.Content=new ScrollViewer{Content=Card(e,e.Interactive,true),VerticalScrollBarVisibility=ScrollBarVisibility.Auto};w.Loaded+=(_,_)=>OverlayPlacement.Place(w,prefs,e.Interactive);

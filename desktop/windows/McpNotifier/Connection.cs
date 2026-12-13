@@ -41,6 +41,7 @@ public sealed class Connection:IDisposable {
                     if(line.Length>8*1024*1024)throw new IOException("Snapshot limit exceeded.");
                     var data=JsonSerializer.Deserialize<Snapshot>(line[6..],Protocol.Json);if(data?.ProtocolVersion==1)snapshot(data);
                 }
+                if(!ct.IsCancellationRequested)status("Disconnected · reconnecting");
             }catch(OperationCanceledException) when(ct.IsCancellationRequested){break;}
             catch{status("Disconnected · reconnecting");}
             try{await Task.Delay(TimeSpan.FromMilliseconds(delay*1000+Random.Shared.Next(250)),ct);}catch(OperationCanceledException){break;}delay=Math.Min(delay*2,30);
