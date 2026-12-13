@@ -1,4 +1,4 @@
-# Production Redis recovery gate
+# Optional independent Redis recovery verification
 
 This applies only to the existing MCP Telegram Notifier Coolify application and its verified named Redis volume. Obtain the exact volume name from the application storage inventory; never substitute an unrelated volume.
 
