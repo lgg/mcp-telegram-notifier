@@ -17,11 +17,12 @@ const record={clientId:client,resource,scope:"telegram.notify",expiresAt};
 const webhookSecret="fixture-webhook-secret-1234567890";
 let webhook="https://unrelated.example.test/hook",seq=0,messages=new Map(),documents=0;
 const replyBytes=Buffer.from("Synthetic reply attachment.\n"),photoBytes=Buffer.from([0xff,0xd8,0xff,0xe0,0x00,0x10,0x01]);
-let replyPath="documents/reply.bin";
+let replyPath="documents/reply.bin",replyDownloads=0,replyGetFile=0;
+const voiceBytes=Buffer.alloc(47);voiceBytes.write("OggS");voiceBytes[5]=2;voiceBytes[26]=1;voiceBytes[27]=19;voiceBytes.write("OpusHead",28);voiceBytes[36]=1;voiceBytes[37]=1;
 const mock=createServer(async(req,res)=>{
   try{
     const method=req.url.split("/").at(-1);let result;
-    if(req.url.startsWith("/file/botfixture-bot/")){const bytes=method==="reply.jpg"?photoBytes:replyBytes;res.writeHead(200,{"content-type":"application/octet-stream","content-length":bytes.length});res.end(bytes);return;}
+    if(req.url.startsWith("/file/botfixture-bot/")){replyDownloads++;const bytes=method==="reply.jpg"?photoBytes:method==="reply.ogg"?voiceBytes:replyBytes;res.writeHead(200,{"content-type":"application/octet-stream","content-length":bytes.length});res.end(bytes);return;}
     if(method==="sendDocument"){
       let bytes=0;for await(const chunk of req)bytes+=chunk.length;
       assert.equal(bytes,Number(req.headers["content-length"]));
@@ -36,7 +37,7 @@ const mock=createServer(async(req,res)=>{
         case "sendMessage":result={chat:{id:Number(data.chat_id)},message_id:++seq,date:1};messages.set(seq,data);break;
         case "editMessageText":case "editMessageReplyMarkup":{const prior=messages.get(data.message_id);assert.ok(prior);messages.set(data.message_id,{...prior,...data});result=true;break;}
         case "answerCallbackQuery":result=true;break;
-        case "getFile":result=data.file_id==="fixture_photo"?{file_id:data.file_id,file_size:photoBytes.length,file_path:"photos/reply.jpg"}:{file_id:data.file_id,file_size:replyBytes.length,file_path:replyPath};break;
+        case "getFile":replyGetFile++;result=data.file_id==="fixture_voice"?{file_id:data.file_id,file_size:voiceBytes.length,file_path:"voice/reply.ogg"}:data.file_id==="fixture_photo"?{file_id:data.file_id,file_size:photoBytes.length,file_path:"photos/reply.jpg"}:{file_id:data.file_id,file_size:replyBytes.length,file_path:replyPath};break;
         default:throw Error("Unexpected fixture method: "+method);
       }
     }
@@ -138,20 +139,27 @@ try{
   const early=await call("tools/call",{name:"get_reply_attachment",arguments:{request_id:gathered.request_id,part_id:firstPage.parts[1].id}});
   assert.equal(early.isError??false,false);assert.deepEqual(Buffer.from(early.content[1].resource.blob,"base64"),replyBytes);
   const idle=await tool("get_reply_parts",{request_id:gathered.request_id,after:3,wait_seconds:0});assert.equal(idle.parts.length,0);assert.equal(idle.complete,false);
+  const earlyVoiceUpdate=19;
+  await sendPart(earlyVoiceUpdate,115,{voice:{file_id:"fixture_voice",file_size:voiceBytes.length,duration:1,mime_type:"audio/ogg"}});
+  const voicePage=await tool("get_reply_parts",{request_id:gathered.request_id,after:3});assert.equal(voicePage.parts.length,1);assert.equal(voicePage.parts[0].attachment.kind,"voice");
+  const voice=await call("tools/call",{name:"get_reply_attachment",arguments:{request_id:gathered.request_id,part_id:voicePage.parts[0].id}});assert.equal(voice.content[1].type,"audio");assert.deepEqual(Buffer.from(voice.content[1].data,"base64"),voiceBytes);
   await stop();await start();
-  assert.equal((await status()).reply_collection.part_count,3);
+  assert.equal((await status()).reply_collection.part_count,4);
   await action(18,0);const final=await status();
   assert.equal(final.state,"answered");assert.equal(final.decision.value,"first\n\nsecond");
-  assert.equal(final.reply_collection.parts.length,3);assert.ok(!JSON.stringify(final).includes("fixture_document"));
+  assert.equal(final.reply_collection.parts.length,4);assert.ok(!JSON.stringify(final).includes("fixture_document"));
   assert.equal(messages.get(mid).reply_markup.inline_keyboard.length,0);
   const doc=final.reply_collection.parts[1],photo=final.reply_collection.parts[2];
   const attachment=await call("tools/call",{name:"get_reply_attachment",arguments:{request_id:gathered.request_id,part_id:doc.id}});
   assert.equal(attachment.isError??false,false);assert.equal(attachment.structuredContent.sha256,sha(replyBytes));assert.equal(attachment.content[1].type,"resource");assert.deepEqual(Buffer.from(attachment.content[1].resource.blob,"base64"),replyBytes);
   const image=await call("tools/call",{name:"get_reply_attachment",arguments:{request_id:gathered.request_id,part_id:photo.id}});
   assert.equal(image.content[1].type,"image");assert.deepEqual(Buffer.from(image.content[1].data,"base64"),photoBytes);
+  const beforeChunk={downloads:replyDownloads,getFile:replyGetFile};
   const chunk=await tool("get_reply_attachment",{request_id:gathered.request_id,part_id:doc.id,format:"base64_chunk",offset:3});
   assert.equal(chunk.next_offset,null);assert.deepEqual(Buffer.from(chunk.data_base64,"base64"),replyBytes.subarray(3));
-  replyPath="../unsafe";await tool("get_reply_attachment",{request_id:gathered.request_id,part_id:doc.id},true);replyPath="/absolute/local/file";await tool("get_reply_attachment",{request_id:gathered.request_id,part_id:doc.id},true);replyPath="documents/reply.bin";
+  assert.equal(replyDownloads,beforeChunk.downloads);assert.equal(replyGetFile,beforeChunk.getFile);
+  // Restart empties only the transient cache, allowing unsafe path checks to exercise the provider.
+  await stop();await start();replyPath="../unsafe";await tool("get_reply_attachment",{request_id:gathered.request_id,part_id:doc.id},true);replyPath="/absolute/local/file";await tool("get_reply_attachment",{request_id:gathered.request_id,part_id:doc.id},true);replyPath="documents/reply.bin";
   const otherClient="mcp_fixture_other",otherToken="fixture-other-access";
   await db.set(prefix+"oauth:client:"+otherClient,JSON.stringify({clientId:otherClient,clientName:"Other fixture",redirectUris:["https://example.test/redirect"],createdAt:1}));
   await db.set(prefix+"oauth:access:"+sha(otherToken),JSON.stringify({...record,clientId:otherClient}),{EX:3600});

@@ -146,8 +146,8 @@ export async function telegramWebhook(req,res){
     }else{
       const msg=update?.message,reply=msg?.reply_to_message;
       if(!msg||!reply||String(reply.from?.id)!==botId||msg.forward_origin||msg.is_automatic_forward||msg.sender_chat)throw new DomainError(403,"Invalid reply.");
-      const photo=Array.isArray(msg.photo)?msg.photo.at(-1):undefined,doc=msg.document;
-      const attachment=photo?{kind:"photo",file_id:photo.file_id,size:photo.file_size}:doc?{kind:"document",file_id:doc.file_id,size:doc.file_size,filename:doc.file_name,mime_type:doc.mime_type}:undefined;
+      const photo=Array.isArray(msg.photo)?msg.photo.at(-1):undefined,doc=msg.document,audio=msg.voice??msg.audio;
+      const attachment=photo?{kind:"photo",file_id:photo.file_id,size:photo.file_size}:doc?{kind:"document",file_id:doc.file_id,size:doc.file_size,filename:doc.file_name,mime_type:doc.mime_type}:audio?{kind:msg.voice?"voice":"audio",file_id:audio.file_id,size:audio.file_size,filename:audio.file_name,mime_type:audio.mime_type,duration_seconds:audio.duration}:undefined;
       input={chat_id:String(msg.chat.id),sender_id:String(msg.from?.id),message_id:reply.message_id,bot_id:botId,kind:"text",value:typeof msg.text==="string"?msg.text:attachment?msg.caption:undefined,part_message_id:msg.message_id,...(attachment?{attachment}:{})};
     }
     const e=await companions.execute({op:"telegram_answer",input:{...input,update_id:update.update_id}},actor);

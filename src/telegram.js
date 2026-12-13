@@ -17,7 +17,8 @@ import {
 
 import { createHash } from "node:crypto";
 import { readReplyFile } from "./telegram-reply-file.js";
-import { REPLY_MAX_FILE_BYTES } from "./companion-domain.js";
+import { REPLY_MAX_FILE_BYTES } from "./reply-limits.js";
+import { detectReplyAudio } from "./reply-audio.js";
 import { BoundedSpacing } from "./admission.js";
 import { deliverDocument } from "./document-delivery.js";
 import { parseTelegramResponse, TelegramProviderError, messageIdentity } from "./provider-response.js";
@@ -74,6 +75,7 @@ export async function downloadTelegramReplyFile(attachment,signal){
   if(signal?.aborted)throw Error("Reply attachment retrieval cancelled.");
   const file=await telegramInteraction("getFile",{file_id:attachment.file_id});
   if(file?.file_size!==undefined&&file.file_size!==attachment.size)throw Error("Telegram reply file size changed.");
+  if(signal?.aborted)throw Error("Reply attachment retrieval cancelled.");
   const path=file?.file_path;
   if(typeof path!=="string"||path.length>512||!path.split("/").every(x=>/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(x)&&x!==".."&&x!=="."))throw Error("Invalid Telegram file path.");
   const controller=AbortSignal.timeout(TELEGRAM_TIMEOUT_MS);
@@ -82,7 +84,9 @@ export async function downloadTelegramReplyFile(attachment,signal){
     const bytes=await readReplyFile(response,attachment.size,REPLY_MAX_FILE_BYTES);
     const image=detectImageMetadata(bytes);
     if(attachment.kind==="photo"&&!image)throw Error("Telegram photo is not a supported image.");
-    const mime_type=image?.mimeType??(bytes.subarray(0,5).toString("ascii")==="%PDF-"?"application/pdf":"application/octet-stream");
+    const audio=["voice","audio"].includes(attachment.kind)?detectReplyAudio(bytes):null;
+    if(["voice","audio"].includes(attachment.kind)&&!audio)throw Error("Unsupported audio container.");
+    const mime_type=audio??image?.mimeType??(bytes.subarray(0,5).toString("ascii")==="%PDF-"?"application/pdf":"application/octet-stream");
     return {bytes,mime_type,sha256:createHash("sha256").update(bytes).digest("hex")};
   }catch{throw Error("Telegram reply file could not be retrieved or verified.");}
 }

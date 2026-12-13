@@ -97,3 +97,33 @@ test("repository wait wakes on commit, abort and timeout without retained listen
   const controller=new AbortController(),q=repo.waitForChange(repo.observe(),10000,controller.signal);controller.abort();await q;assert.equal(repo.listeners.size,0);
   await repo.waitForChange(repo.observe(),1);assert.equal(repo.listeners.size,0);
 });
+
+import {replyLimits} from "../src/reply-limits.js";
+import {detectReplyAudio} from "../src/reply-audio.js";
+import {ReplyFileCache} from "../src/reply-file-cache.js";
+test("voice metadata and bounded configured limits",()=>{
+  assert.equal(replyLimits({}).max_file_bytes,20_000_000);assert.equal(replyLimits({}).max_total_bytes,50_000_000);
+  assert.throws(()=>replyLimits({REPLY_MAX_FILE_BYTES:"20000001"}),/Invalid/);
+  assert.throws(()=>replyLimits({REPLY_MAX_FILE_BYTES:"5000000",REPLY_MAX_TOTAL_BYTES:"4000000"}),/Invalid/);
+  const a=fixture();assert.throws(()=>a.part({attachment:{kind:"voice",file_id:"voice",size:5,duration_seconds:999999}}),/audio duration/);
+  a.part({value:undefined,attachment:{kind:"voice",file_id:"voice",size:5,duration_seconds:2}});assert.equal(collectionPage(a.status()).parts[0].attachment.duration_seconds,2);
+  const ogg=Buffer.alloc(47);ogg.write("OggS");ogg[5]=2;ogg[26]=1;ogg[27]=19;ogg.write("OpusHead",28);ogg[36]=1;ogg[37]=1;
+  assert.equal(detectReplyAudio(ogg),"audio/ogg");assert.equal(detectReplyAudio(Buffer.from("not audio")),null);assert.equal(detectReplyAudio(ogg.subarray(0,30)),null);
+});
+test("shared reply file cache deduplicates loads, isolates keys and bounds retention",async()=>{
+  let now=0,calls=0;const cache=new ReplyFileCache({maxBytes:6,ttlMs:1000,clock:()=>now});
+  const load=async()=>{calls++;return {bytes:Buffer.from("abc")};};
+  const [a,b]=await Promise.all([cache.get("owner:a",3,load),cache.get("owner:a",3,load)]);
+  assert.equal(a,b);assert.equal(calls,1);await cache.get("owner:a",3,load);assert.equal(calls,1);
+  await cache.get("owner:b",3,load);assert.equal(calls,2);assert.equal(cache.used,6);
+  await cache.get("owner:c",3,load);assert.equal(cache.used,6);assert.equal(cache.entries.has("owner:a"),false);
+  now=1001;cache.sweep();assert.equal(cache.used,0);
+});
+test("cache releases failed reservations and aborts only the last waiting consumer",async()=>{
+  const cache=new ReplyFileCache({maxBytes:8,ttlMs:1000});const a=new AbortController(),b=new AbortController();let sharedSignal,finish;
+  const load=signal=>{sharedSignal=signal;return new Promise(resolve=>{finish=resolve;});};
+  const first=cache.get("x",3,load,a.signal),second=cache.get("x",3,load,b.signal);
+  await Promise.resolve();a.abort();await assert.rejects(first,/cancelled/);assert.equal(sharedSignal.aborted,false);
+  finish({bytes:Buffer.from("abc")});await second;assert.equal(cache.used,3);cache.drop("x");assert.equal(cache.used,0);
+  await assert.rejects(cache.get("y",3,async()=>{throw Error("failed");}),/failed/);assert.equal(cache.used,0);
+});
