@@ -9,7 +9,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.isActive
 
-data class Snapshot(val events:List<Event>,val types:Set<String>,val pause:Long,val admin:Boolean=false)
+data class Snapshot(val events:List<Event>,val types:Set<String>,val pause:Long,val admin:Boolean=false,val localTypes:Set<String>?=null,val receptionEnabled:Boolean=true)
 class HttpFailure(val status:Int):Exception("HTTP "+status)
 class Api(private val origin:String,private val token:String?=null){
     @Volatile private var activeStream:HttpsURLConnection?=null
@@ -39,7 +39,7 @@ class Api(private val origin:String,private val token:String?=null){
                     if(line.startsWith("data: ")){
                         val json=JSONObject(line.substring(6));if(json.optInt("protocol_version")!=1)continue
                         val d=json.getJSONObject("device");val events=json.getJSONArray("events")
-                        onSnapshot(Snapshot((0 until events.length()).map{event(events.getJSONObject(it))},strings(d.optJSONArray("effective_types")?:d.getJSONArray("types")).toSet(),d.getLong("paused_until"),d.optBoolean("admin")))
+                        onSnapshot(Snapshot((0 until events.length()).map{event(events.getJSONObject(it))},strings(d.optJSONArray("effective_types")?:d.getJSONArray("types")).toSet(),d.getLong("paused_until"),d.optBoolean("admin"),d.optJSONArray("local_types")?.let{strings(it).toSet()},d.optBoolean("reception_enabled",true)))
                     }
                 }
             }

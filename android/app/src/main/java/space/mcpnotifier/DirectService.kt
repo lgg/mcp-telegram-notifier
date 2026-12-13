@@ -101,7 +101,7 @@ class DirectService:Service(){
             snoozeJobs.remove(id)
         }}
     }
-    private suspend fun syncReception(api:Api,enabled:Boolean)=receptionMutex.withLock {
+    private suspend fun syncReception(api:Api,enabled:Boolean):Unit=receptionMutex.withLock {
         api.post("reception",JSONObject().put("enabled",enabled).put("types",Api.subscriptions(vault.prefs.getBoolean("interactive",false))))
         if(!enabled)check(vault.prefs.edit().putBoolean("disablePending",false).commit())
     }
@@ -138,6 +138,8 @@ class DirectService:Service(){
                 api.post("presets",JSONObject().put("presets",PresetStore(this).catalog()))
                 api.stream({snapshot->
                     if(!vault.prefs.getBoolean("directEnabled",false))return@stream
+                    val desired=Api.strings(Api.subscriptions(vault.prefs.getBoolean("interactive",false))).toSet()
+                    if(!snapshot.receptionEnabled||snapshot.localTypes!=desired){api.disconnectStream();return@stream}
                     RuntimeState.events.value=snapshot.events;RuntimeState.admin.value=snapshot.admin;RuntimeState.effectiveTypes.value=snapshot.types
                     if(RuntimeState.status.value!="Connected"){RuntimeState.status.value="Connected";delaySeconds=1;QuickControls.refresh(this)}
                     runCatching{RuntimeState.history.value=HistoryStore(this).merge(snapshot.events,vault.prefs.getInt("historyDays",2))}
