@@ -1,6 +1,9 @@
 name: Final candidate
 
 on:
+  push:
+    branches: ['release/v*']
+    paths: [.github/prepare-lockfile-request.json]
   workflow_dispatch:
     inputs:
       operation:
@@ -213,7 +216,7 @@ jobs:
 
   prepare_lockfile:
     name: Prepare npm lockfile (no CI tests or builds)
-    if: inputs.operation == 'prepare-lockfile' && github.actor == github.repository_owner && startsWith(github.ref, 'refs/heads/release/')
+    if: (github.event_name == 'push' || inputs.operation == 'prepare-lockfile') && github.actor == github.repository_owner && startsWith(github.ref, 'refs/heads/release/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -221,14 +224,15 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ inputs.candidate_sha }}
+          ref: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
+          fetch-depth: 2
           persist-credentials: true
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22.16.0'
       - name: Resolve authentic registry lockfile and fast-forward release branch
         env:
-          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          CANDIDATE_SHA: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
         run: |
           set -euo pipefail
           [[ "$CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ ]]
@@ -236,6 +240,10 @@ jobs:
           [[ "$GITHUB_REF" == refs/heads/release/* ]]
           [[ "$(git ls-remote --exit-code origin "$GITHUB_REF" | cut -f1)" == "$CANDIDATE_SHA" ]]
           [[ -z "$(git status --porcelain)" ]]
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            [[ "$(git diff-tree --no-commit-id --name-only -r HEAD)" == .github/prepare-lockfile-request.json ]]
+            node --input-type=module -e 'import {readFileSync} from "node:fs";import {execFileSync} from "node:child_process";const x=JSON.parse(readFileSync(".github/prepare-lockfile-request.json","utf8"));const parent=execFileSync("git",["rev-parse","HEAD^"],{encoding:"utf8"}).trim();if(x.schema!==1||x.operation!=="prepare-lockfile"||x.sourceSha!==parent)throw Error("Invalid preparation request")'
+          fi
           bash scripts/release/prepare-lockfile.sh
           node scripts/release/validate-lockfile.mjs
           git add -- package-lock.json
