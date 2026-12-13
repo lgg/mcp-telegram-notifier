@@ -16,9 +16,12 @@ const expiresAt=Date.now()+3600000;
 const record={clientId:client,resource,scope:"telegram.notify",expiresAt};
 const webhookSecret="fixture-webhook-secret-1234567890";
 let webhook="https://unrelated.example.test/hook",seq=0,messages=new Map(),documents=0;
+const replyBytes=Buffer.from("Synthetic reply attachment.\n"),photoBytes=Buffer.from([0xff,0xd8,0xff,0xe0,0x00,0x10,0x01]);
+let replyPath="documents/reply.bin";
 const mock=createServer(async(req,res)=>{
   try{
     const method=req.url.split("/").at(-1);let result;
+    if(req.url.startsWith("/file/botfixture-bot/")){const bytes=method==="reply.jpg"?photoBytes:replyBytes;res.writeHead(200,{"content-type":"application/octet-stream","content-length":bytes.length});res.end(bytes);return;}
     if(method==="sendDocument"){
       let bytes=0;for await(const chunk of req)bytes+=chunk.length;
       assert.equal(bytes,Number(req.headers["content-length"]));
@@ -31,7 +34,9 @@ const mock=createServer(async(req,res)=>{
         case "getWebhookInfo":result={url:webhook};break;
         case "setWebhook":webhook=data.url;assert.equal(data.secret_token,webhookSecret);result=true;break;
         case "sendMessage":result={chat:{id:Number(data.chat_id)},message_id:++seq,date:1};messages.set(seq,data);break;
-        case "editMessageText":case "editMessageReplyMarkup":case "answerCallbackQuery":result=true;break;
+        case "editMessageText":case "editMessageReplyMarkup":{const prior=messages.get(data.message_id);assert.ok(prior);messages.set(data.message_id,{...prior,...data});result=true;break;}
+        case "answerCallbackQuery":result=true;break;
+        case "getFile":result=data.file_id==="fixture_photo"?{file_id:data.file_id,file_size:photoBytes.length,file_path:"photos/reply.jpg"}:{file_id:data.file_id,file_size:replyBytes.length,file_path:replyPath};break;
         default:throw Error("Unexpected fixture method: "+method);
       }
     }
@@ -101,6 +106,50 @@ try{
   assert.ok([200,409].includes(native.status));assert.equal(tg.ok,true);
   const answered=await tool("get_request_status",{request_id:created.request_id});assert.equal(answered.state,"answered");assert.ok(["approve","reject"].includes(answered.decision.kind));
   const settled=await snapshot(pair.token);assert.equal(settled.events[0].state,"answered");
+  // Multi-part replies: explicit finish, exact Telegram message binding, no
+  // duplicate notifications, owner-only attachment bytes and restart recovery.
+  const collect={request_key:"fixture-collect",title:"Collect <media>",body:"Reply with text and files",channel:"telegram",reply_mode:"collect",locale:"ru",ttl_seconds:300};
+  const gathered=await tool("create_text_request",collect);const mid=seq;
+  assert.equal(messages.get(mid).parse_mode,"HTML");assert.ok(messages.get(mid).text.includes("&lt;media&gt;"));
+  assert.equal(messages.get(mid).reply_markup.inline_keyboard[0][0].style,"success");
+  const secretHeader={"x-telegram-bot-api-secret-token":webhookSecret};
+  const status=()=>tool("get_request_status",{request_id:gathered.request_id});
+  const sendPart=(updateId,messageId,fields,sender=42,target=mid)=>post("/telegram/interactive/webhook",{update_id:updateId,message:{message_id:messageId,chat:{id:123},from:{id:sender},reply_to_message:{message_id:target,from:{id:99}},...fields}},null,200,secretHeader);
+  const action=(updateId,index,sender=42)=>post("/telegram/interactive/webhook",{update_id:updateId,callback_query:{id:"collect-"+updateId,from:{id:sender},message:{message_id:mid,chat:{id:123},from:{id:99}},data:messages.get(mid).reply_markup.inline_keyboard[index][0].callback_data}},null,200,secretHeader);
+  await action(10,0);assert.equal((await status()).state,"pending");
+  await sendPart(11,110,{text:"unauthorized"},43);
+  await sendPart(12,111,{text:"wrong target"},42,mid+1000);
+  assert.equal((await status()).reply_collection.part_count,0);
+  await sendPart(13,112,{text:"first"});await sendPart(13,112,{text:"replayed"});
+  await sendPart(14,112,{text:"same message new update"});
+  await action(15,1);assert.equal((await status()).reply_collection.part_count,1);
+  await sendPart(16,113,{document:{file_id:"fixture_document",file_name:"fixture.txt",mime_type:"text/plain",file_size:replyBytes.length},caption:"second"});
+  await sendPart(17,114,{photo:[{file_id:"fixture_photo",file_size:photoBytes.length}]});
+  let waiting=await status();assert.equal(waiting.state,"pending");assert.equal(waiting.reply_collection.part_count,3);
+  assert.equal(waiting.reply_collection.attachment_count,2);assert.equal(waiting.reply_collection.parts,undefined);
+  assert.equal(messages.size,2);
+  assert.ok(messages.get(mid).text.includes("3 / 10"));
+  await tool("get_reply_attachment",{request_id:gathered.request_id,part_id:"unknown"},true);
+  await stop();await start();
+  assert.equal((await status()).reply_collection.part_count,3);
+  await action(18,0);const final=await status();
+  assert.equal(final.state,"answered");assert.equal(final.decision.value,"first\n\nsecond");
+  assert.equal(final.reply_collection.parts.length,3);assert.ok(!JSON.stringify(final).includes("fixture_document"));
+  assert.equal(messages.get(mid).reply_markup.inline_keyboard.length,0);
+  const doc=final.reply_collection.parts[1],photo=final.reply_collection.parts[2];
+  const attachment=await call("tools/call",{name:"get_reply_attachment",arguments:{request_id:gathered.request_id,part_id:doc.id}});
+  assert.equal(attachment.isError??false,false);assert.equal(attachment.structuredContent.sha256,sha(replyBytes));assert.equal(attachment.content[1].type,"resource");assert.deepEqual(Buffer.from(attachment.content[1].resource.blob,"base64"),replyBytes);
+  const image=await call("tools/call",{name:"get_reply_attachment",arguments:{request_id:gathered.request_id,part_id:photo.id}});
+  assert.equal(image.content[1].type,"image");assert.deepEqual(Buffer.from(image.content[1].data,"base64"),photoBytes);
+  const chunk=await tool("get_reply_attachment",{request_id:gathered.request_id,part_id:doc.id,format:"base64_chunk",offset:3});
+  assert.equal(chunk.next_offset,null);assert.deepEqual(Buffer.from(chunk.data_base64,"base64"),replyBytes.subarray(3));
+  replyPath="../unsafe";await tool("get_reply_attachment",{request_id:gathered.request_id,part_id:doc.id},true);replyPath="/absolute/local/file";await tool("get_reply_attachment",{request_id:gathered.request_id,part_id:doc.id},true);replyPath="documents/reply.bin";
+  const otherClient="mcp_fixture_other",otherToken="fixture-other-access";
+  await db.set(prefix+"oauth:client:"+otherClient,JSON.stringify({clientId:otherClient,clientName:"Other fixture",redirectUris:["https://example.test/redirect"],createdAt:1}));
+  await db.set(prefix+"oauth:access:"+sha(otherToken),JSON.stringify({...record,clientId:otherClient}),{EX:3600});
+  const priorAccess=access;access=otherToken;try{await tool("get_reply_attachment",{request_id:gathered.request_id,part_id:doc.id},true);}finally{access=priorAccess;}
+  assert.equal(messages.size,2);
+  console.log("Collected reply webhook, durable progress, terminal keyboard and actual attachment bytes verified");
   const payload=Buffer.alloc(128,0x5a);
   const upload=await tool("create_document_upload",{filename:"fixture.bin",size_bytes:payload.length,sha256:sha(payload)});
   const url=base+"/uploads/"+upload.upload_id;
