@@ -199,5 +199,5 @@
   "event.choice": "Choice",
   "event.text": "Text response",
   "reception.starting": "Connecting to server",
-  "admin.routing.preview": "Routing policy recipients (at last refresh; enabled features only)"
+  "admin.routing.preview": "Routing policy recipients (last refresh; feature flags apply)"
 }

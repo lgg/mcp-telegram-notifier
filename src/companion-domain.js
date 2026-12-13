@@ -138,7 +138,8 @@ function createEvent(s,input,now,owner) {
   }
   if(Object.keys(s.events).length>=MAX_EVENTS||Object.keys(s.keys).length>=1024) fail(429,"Event quota exhausted.");
   const recipients=input.companions===false?[]:targets(s,input,payload.type,now);
-  if(!recipients.length&&(!input.telegram||input.channel==="both")) fail(409,"No eligible companion delivery destinations.");
+  if(!recipients.length&&input.channel==="both") fail(409,"No eligible companion delivery destinations.");
+  if(!recipients.length&&!input.telegram) fail(409,"No eligible delivery destinations.");
   if(input.telegram&&(!Array.isArray(input.telegram.sender_ids)||(payload.type!=="notification"&&!input.telegram.sender_ids.length)))fail(400,"Invalid Telegram destination.");
   const e={...payload,id:id(),owner,revision:1,created_at:now,expires_at:now+payload.ttl_seconds*1000,state:"pending",recipients,receipts:Object.fromEntries(recipients.map(i=>[i,{state:"queued",at:now}]))};
   e.order=Math.max(-1,...Object.values(s.events).filter(x=>x.created_at===now).map(x=>x.order??0))+1;
