@@ -130,6 +130,14 @@ try{
   assert.equal(messages.size,2);
   assert.ok(messages.get(mid).text.includes("3 / 10"));
   await tool("get_reply_attachment",{request_id:gathered.request_id,part_id:"unknown"},true);
+  const firstPage=await tool("get_reply_parts",{request_id:gathered.request_id,limit:2});
+  assert.equal(firstPage.state,"pending");assert.equal(firstPage.parts.length,2);assert.equal(firstPage.next_cursor,2);assert.equal(firstPage.has_more,true);
+  const secondPage=await tool("get_reply_parts",{request_id:gathered.request_id,after:firstPage.next_cursor});
+  assert.equal(secondPage.parts.length,1);assert.equal(secondPage.next_cursor,3);assert.equal(secondPage.has_more,false);
+  assert.ok(!JSON.stringify(firstPage).includes("fixture_document"));
+  const early=await call("tools/call",{name:"get_reply_attachment",arguments:{request_id:gathered.request_id,part_id:firstPage.parts[1].id}});
+  assert.equal(early.isError??false,false);assert.deepEqual(Buffer.from(early.content[1].resource.blob,"base64"),replyBytes);
+  const idle=await tool("get_reply_parts",{request_id:gathered.request_id,after:3,wait_seconds:0});assert.equal(idle.parts.length,0);assert.equal(idle.complete,false);
   await stop();await start();
   assert.equal((await status()).reply_collection.part_count,3);
   await action(18,0);const final=await status();

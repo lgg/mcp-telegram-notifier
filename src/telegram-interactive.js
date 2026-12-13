@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { legacyView } from "./legacy-compat.js";
+import { publicReplyPart } from "./reply-collection-view.js";
 import { renderTelegram, telegramMarkup, telegramCopy, isCollected } from "./telegram-presentation.js";
 import { INTERACTIVE_ENABLED, COMPANION_ENABLED, TELEGRAM_WEBHOOK_SECRET, TELEGRAM_DECISION_MAKER_IDS, getExternalBaseUrl } from "./config.js";
 import { telegramInteraction, sanitizeAndAuthorizeChatId } from "./telegram.js";
@@ -81,7 +82,7 @@ export function publicRequest(e){
   if(e.state==="pending"&&telegram?.state==="delivery_failed"&&!e.recipients.length&&!escalation)rest.state="delivery_failed";
   if(telegram)rest.telegram_delivery={state:telegram.state,...(e.type==="notification"?{synced_revision:telegram.edited_revision??null}: {}),...(telegram.terminal_notice?{terminal_notice:telegram.terminal_notice.state}:{})};
   if(rest.decision){const {sender_id,...decision}=rest.decision;rest.decision=decision;}
-  if(isCollected(e)){const parts=telegram?.collection?.parts??[];rest.reply_collection={part_count:parts.length,attachment_count:parts.filter(p=>p.attachment).length,complete:e.state==="answered",...(e.state==="answered"?{parts:parts.map(({id,text,attachment})=>({id,...(text?{text}:{}),...(attachment?{attachment:{kind:attachment.kind,size:attachment.size,filename:attachment.filename,mime_type:attachment.mime_type}}:{})}))}:{})};}
+  if(isCollected(e)){const parts=telegram?.collection?.parts??[];rest.reply_collection={part_count:parts.length,attachment_count:parts.filter(p=>p.attachment).length,complete:e.state==="answered",...(e.state==="answered"?{parts:parts.map(publicReplyPart)}:{})};}
   if(e.type!=="notification"){
     const legacy=legacyView(e);
     if(e.legacy_contract)return {...rest,created_at_ms:rest.created_at,expires_at_ms:rest.expires_at,choice_options:rest.choices,normalized_decision:rest.decision,...legacy};

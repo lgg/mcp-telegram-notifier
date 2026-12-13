@@ -79,3 +79,21 @@ test("deadline formatting respects explicit timezone and date/time format withou
   assert.throws(()=>a.create({request_key:"bad-time-fixture",presentation:{timezone:"bad"}}),/Invalid IANA/);
   assert.ok(renderTelegram(e).includes("01.01.1970 03:02"));
 });
+
+import {collectionPage} from "../src/reply-collection-view.js";
+import {CompanionRepository} from "../src/companion-repository.js";
+test("incremental cursor never leaks Telegram file IDs and does not finish a request",()=>{
+  const a=fixture();a.part();a.part({part_message_id:21,value:undefined,attachment:{kind:"document",file_id:"private_ref",size:5}});
+  const first=collectionPage(a.status(),0,1);assert.equal(first.parts.length,1);assert.equal(first.next_cursor,1);assert.equal(first.has_more,true);assert.equal(first.state,"pending");
+  const second=collectionPage(a.status(),1,1);assert.equal(second.parts[0].attachment.size,5);assert.ok(!JSON.stringify(second).includes("private_ref"));assert.equal(second.complete,false);
+  assert.throws(()=>collectionPage(a.status(),3),/Cursor beyond/);
+  a.action(0);assert.equal(collectionPage(a.status(),2).complete,true);assert.deepEqual(collectionPage(a.status(),2).parts,[]);
+});
+test("repository wait wakes on commit, abort and timeout without retained listeners",async()=>{
+  const repo=new CompanionRepository({});
+  const p=repo.waitForChange(repo.observe(),10000,new AbortController().signal);
+  assert.equal(repo.listeners.size,1);repo.changed();await p;assert.equal(repo.listeners.size,0);
+  await repo.waitForChange(repo.observe()-1,10000);assert.equal(repo.listeners.size,0);
+  const controller=new AbortController(),q=repo.waitForChange(repo.observe(),10000,controller.signal);controller.abort();await q;assert.equal(repo.listeners.size,0);
+  await repo.waitForChange(repo.observe(),1);assert.equal(repo.listeners.size,0);
+});
