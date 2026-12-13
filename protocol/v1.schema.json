@@ -67,6 +67,33 @@
         "paused_until": {
           "type": "integer",
           "minimum": -1
+        },
+        "reception_enabled": {
+          "type": "boolean"
+        },
+        "local_types": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "notification",
+              "confirmation",
+              "choice",
+              "text"
+            ]
+          }
+        },
+        "effective_types": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "notification",
+              "confirmation",
+              "choice",
+              "text"
+            ]
+          }
         }
       }
     },

@@ -53,8 +53,8 @@ function expire(s,now) {
     if(e.telegram?.terminal_notice?.state==="sending"&&e.telegram.terminal_notice.until<=now){e.telegram.terminal_notice.state="uncertain";e.telegram.terminal_updated=true;}
     if(e.escalation&&!e.escalation.used&&e.state==="pending"&&e.escalation.at<=now&&e.expires_at>now){
       e.escalation.used=true;
-      if(e.escalation.remind_existing){e.reminder_devices=e.recipients.filter(i=>{const d=own(s.devices,i);return d&&!d.revoked&&d.types.includes(e.type)&&effectivePause(s,d,now)===0&&e.receipts[i]?.state!=="suppressed";});if(e.reminder_devices.length)e.reminder_at=now;}
-      for(const i of e.escalation.device_ids){const d=own(s.devices,i);if(!d||d.revoked||!d.types.includes(e.type)||effectivePause(s,d,now)!==0||e.recipients.includes(i))continue;e.recipients.push(i);e.receipts[i]={state:"queued",at:now};}
+      if(e.escalation.remind_existing){e.reminder_devices=e.recipients.filter(i=>{const d=own(s.devices,i);return d&&!d.revoked&&acceptsType(d,e.type)&&effectivePause(s,d,now)===0&&e.receipts[i]?.state!=="suppressed";});if(e.reminder_devices.length)e.reminder_at=now;}
+      for(const i of e.escalation.device_ids){const d=own(s.devices,i);if(!d||d.revoked||!acceptsType(d,e.type)||effectivePause(s,d,now)!==0||e.recipients.includes(i))continue;e.recipients.push(i);e.receipts[i]={state:"queued",at:now};}
       if(e.escalation.telegram&&!e.telegram)e.telegram={...e.escalation.telegram,nonce:randomBytes(6).toString("hex"),state:"queued"};
       e.revision++;
     }
@@ -72,13 +72,15 @@ function effectivePause(s,d,now){
   const values=[d.paused_until??0,...Object.values(s.groups).filter(g=>g.device_ids.includes(d.id)).map(g=>g.paused_until??0)];
   return values.includes(-1)?-1:Math.max(0,...values.filter(x=>x>now));
 }
+function localTypes(d){return d.reception_enabled===false?[]:(d.local_types??TYPES);}
+function acceptsType(d,type){return d.types.includes(type)&&localTypes(d).includes(type);}
 function suppressQueued(s,now){
   for(const e of Object.values(s.events))if(e.state==="pending")for(const i of e.recipients){
     const d=own(s.devices,i);
-    if(d&&(d.revoked||!d.types.includes(e.type)||effectivePause(s,d,now)!==0)&&e.receipts[i]?.state==="queued")e.receipts[i]={state:"suppressed",at:now};
+    if(d&&(d.revoked||!acceptsType(d,e.type)||effectivePause(s,d,now)!==0)&&e.receipts[i]?.state==="queued")e.receipts[i]={state:"suppressed",at:now};
   }
 }
-function deviceView(d,s,now) { const {token_hash,...publicDevice}=d; return {...publicDevice,direct_paused_until:d.paused_until,paused_until:effectivePause(s,d,now)}; }
+function deviceView(d,s,now) { const {token_hash,...publicDevice}=d; return {...publicDevice,reception_enabled:d.reception_enabled!==false,local_types:d.local_types??[...TYPES],effective_types:d.types.filter(type=>localTypes(d).includes(type)),direct_paused_until:d.paused_until,paused_until:effectivePause(s,d,now)}; }
 function auth(s,token) {
   if(typeof token!=="string"||!/^ndv_[a-f0-9]{64}$/.test(token)) fail(401,"Unauthorized device.");
   const h=hash(token);
@@ -99,7 +101,7 @@ function targets(s,input,type,now) {
   if(input.all===true) ids=Object.values(s.devices).filter(d=>!d.revoked).map(d=>d.id);
   const unique=[...new Set(ids)];
   for(const i of unique) getDevice(s,i);
-  return unique.filter(i=>{const d=s.devices[i];return d.types.includes(type)&&effectivePause(s,d,now)===0;});
+  return unique.filter(i=>{const d=s.devices[i];return acceptsType(d,type)&&effectivePause(s,d,now)===0;});
 }
 function eventInput(input) {
   const type=input.type;
@@ -163,7 +165,7 @@ function applyDecision(e,input,now,identity) {
 }
 function answer(s,d,input,now) {
   const e=getEvent(s,input.event_id);
-  if(!e.recipients.includes(d.id)||!d.types.includes(e.type)) fail(403,"Device is not an eligible responder.");
+  if(!e.recipients.includes(d.id)||!acceptsType(d,e.type)) fail(403,"Device is not an eligible responder.");
   applyDecision(e,input,now,{device_id:d.id});
   return visibleEvent(e,d);
 }
@@ -186,6 +188,8 @@ export function transition(previous,command,actor,now=Date.now()) {
     if(!["android","windows"].includes(input.platform)) fail(400,"Unsupported platform.");
     const token="ndv_"+randomBytes(32).toString("hex");
     const d={id:id(),name:str(input.name,100,"device name"),platform:input.platform,types:subset(input.types??["notification"],TYPES,"subscriptions"),token_hash:hash(token),created_at:now,last_seen:now,paused_until:0,revoked:false,presets:[],admin:invitation.admin===true};
+    if(input.local_types!==undefined)d.local_types=subset(input.local_types,TYPES,"local subscriptions");
+    if(input.reception_enabled!==undefined){if(typeof input.reception_enabled!=="boolean")fail(400,"Invalid reception preference.");d.reception_enabled=input.reception_enabled;}
     for(const [key,value] of Object.entries(s.devices))if(value.revoked)delete s.devices[key];
     delete s.invites[invitation.id];s.devices[d.id]=d;s.config_revision++;
     result={protocol_version:PROTOCOL_VERSION,device:deviceView(d,s,now),token};
@@ -256,6 +260,11 @@ export function transition(previous,command,actor,now=Date.now()) {
       result={protocol_version:PROTOCOL_VERSION,server_time:now,device:deviceView(d,s,now),events:Object.values(s.events).filter(e=>e.recipients.includes(d.id)).map(e=>visibleEvent(e,d))};
     } else if(command.op==="subscriptions") {
       d.types=subset(input.types,TYPES,"subscriptions");s.config_revision++;suppressQueued(s,now); result=deviceView(d,s,now);
+    } else if(command.op==="reception") {
+      if(typeof input.enabled!=="boolean")fail(400,"Invalid reception preference.");
+      const types=subset(input.types,TYPES,"local subscriptions");
+      if(d.reception_enabled!==input.enabled||JSON.stringify(d.local_types??TYPES)!==JSON.stringify(types)){d.reception_enabled=input.enabled;d.local_types=types;s.config_revision++;suppressQueued(s,now);}
+      result=deviceView(d,s,now);
     } else if(command.op==="presets") {
       if(!Array.isArray(input.presets)||input.presets.length>128) fail(400,"Invalid preset catalog.");
       d.presets=input.presets.map(p=>({id:str(p.id,128,"preset ID"),name:str(p.name,100,"preset name"),description:str(p.description??"",300,"preset description",0),tags:Array.isArray(p.tags)&&p.tags.length<=12?p.tags.map(t=>str(t,40,"tag")):[]}));

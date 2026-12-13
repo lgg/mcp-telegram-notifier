@@ -251,3 +251,25 @@ test("ForceReply binds exact reply and reserves one terminal notice across resta
   const result=run("telegram_terminal_notice_outcome",{event_id:e.id,claim_id:claimed.telegram.terminal_notice.id,state:"accepted"},actor);
   assert.equal(result.telegram.terminal_notice.state,"accepted");assert.equal(result.decision.value,"fixture response");
 });
+
+test("local reception opt-outs intersect central subscriptions and do not replay suppressed events",()=>{
+  const {run,pair}=fixture();const p=pair(),q=pair("windows"),actor={kind:"device",token:p.token};
+  const e=run("create",{type:"confirmation",title:"Fixture",body:"Proceed?",action:"Run fixture",request_key:"local-reception-a",all:true}).event;
+  const disabled=run("reception",{enabled:false,types:["notification"]},actor);
+  assert.deepEqual(disabled.types,["notification","confirmation","choice","text"]);assert.deepEqual(disabled.effective_types,[]);
+  assert.equal(run("get",{event_id:e.id}).receipts[p.device.id].state,"suppressed");
+  assert.throws(()=>run("answer",{event_id:e.id,kind:"approve"},actor),/not an eligible/);
+  const next=run("create",{type:"notification",title:"Fixture",body:"Update",request_key:"local-reception-b",all:true}).event;
+  assert.deepEqual(next.recipients,[q.device.id]);
+  assert.throws(()=>run("reception",{enabled:"yes",types:["notification"]},actor),/Invalid reception/);
+  const enabled=run("reception",{enabled:true,types:["notification"]},actor);
+  assert.deepEqual(enabled.effective_types,["notification"]);
+  const backup=run("export");assert.equal(backup.device_subscriptions.find(x=>x.name==="android").types.length,4);
+  assert.equal(run("get",{event_id:e.id}).receipts[p.device.id].state,"suppressed");
+  const config=run("config");const entry=backup.device_subscriptions.find(x=>x.name==="android");entry.types=["confirmation"];
+  run("import",{backup,mode:"merge",preview:false,revision:config.revision});
+  assert.deepEqual(run("snapshot",{},actor).device.effective_types,[]);
+  const recovered=run("reception",{enabled:true,types:["notification","confirmation"]},actor);
+  assert.deepEqual(recovered.effective_types,["confirmation"]);
+  assert.deepEqual(recovered.types,["confirmation"]);
+});

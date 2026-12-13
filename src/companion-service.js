@@ -54,7 +54,7 @@ export async function companionHttp(req,res,path){
       } catch {} finally {release();if(!res.writableEnded)res.end();}
       return;
     }
-    const ops={"/companion/v1/receipt":"receipt","/companion/v1/answer":"answer","/companion/v1/subscriptions":"subscriptions","/companion/v1/presets":"presets","/companion/v1/unpair":"unpair","/companion/v1/rotate":"rotate","/companion/v1/manage":"manage"};
+    const ops={"/companion/v1/receipt":"receipt","/companion/v1/answer":"answer","/companion/v1/subscriptions":"subscriptions","/companion/v1/reception":"reception","/companion/v1/presets":"presets","/companion/v1/unpair":"unpair","/companion/v1/rotate":"rotate","/companion/v1/manage":"manage"};
     const op=ops[path];
     if(req.method!=="POST"||!op||op==="answer"&&!INTERACTIVE_ENABLED)throw new DomainError(404,"Not found.");
     if(await incrementWithTtl(stateKey("companion","device-global"),60)>2000||await incrementWithTtl(stateKey("companion","device-rate",tokenFingerprint(credential)),60)>180)throw new DomainError(429,"Device request limit reached.");
