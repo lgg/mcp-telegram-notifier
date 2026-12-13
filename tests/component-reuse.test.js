@@ -15,7 +15,7 @@ test("reuse successful component artifacts from failed candidate, build only mis
  put("package.json",'{"version":"1.0.0"}');put("android/app/build.gradle.kts",'versionName = "1.0.0"');put("desktop/windows/McpNotifier/McpNotifier.csproj",'<Version>1.0.0</Version>');
  const proof=(name)=>({verified:true,digest:digests[name],version:"1.0.0",source_sha:sha,verified_run_id:"123"});
  const bytes="fixture ZIP bytes",hash=createHash("sha256").update(bytes).digest("hex");
- put("fixtures/server-proof.json",JSON.stringify(proof("server")));put("fixtures/windows-proof.json",JSON.stringify({...proof("windows"),asset,sha256:hash}));put("fixtures/"+asset,bytes);put("fixtures/"+asset+".sha256",hash+"  "+asset+"\n");
+ put("fixtures/server-proof.json",JSON.stringify({...proof("server"),image:"ghcr.io/lgg/mcp-telegram-notifier@sha256:"+"a".repeat(64)}));put("fixtures/windows-proof.json",JSON.stringify({...proof("windows"),asset,sha256:hash}));put("fixtures/"+asset,bytes);put("fixtures/"+asset+".sha256",hash+"  "+asset+"\n");
  put("gh",`#!/usr/bin/env node
  const fs=require("node:fs"),path=require("node:path"),args=process.argv.slice(2);
  const sha=${JSON.stringify(sha)},digests=${JSON.stringify(digests)},asset=${JSON.stringify(asset)};

@@ -70,9 +70,12 @@ integrated_sha="$(git -C "$dir/master" rev-parse HEAD)"
 node --input-type=module - "$policy" <<'NODE'
 import {readFileSync} from "node:fs";
 import {pathToFileURL} from "node:url";
-const {checkIntegratedInputs}=await import(pathToFileURL(process.argv[2]));
-checkIntegratedInputs(JSON.parse(readFileSync("component-manifest.json","utf8")),JSON.parse(readFileSync("integrated-inputs.json","utf8")).digests);
+const {checkIntegratedInputs,checkDeploymentPointer}=await import(pathToFileURL(process.argv[2]));
+const manifest=JSON.parse(readFileSync("component-manifest.json","utf8"));
+checkIntegratedInputs(manifest,JSON.parse(readFileSync("integrated-inputs.json","utf8")).digests);
+checkDeploymentPointer(manifest,readFileSync("master/docker-compose.coolify.yml","utf8"));
 NODE
+bash "$(dirname "$policy")/check-public-image.sh" "$(node -p 'require("./component-manifest.json").components.server.image')"
 if [[ "$server_changed" != true ]]; then
   : "${DEPLOYED_SERVER_DIGEST:?Provide the verified deployed server component digest from the active release manifest}"
   expected="$(node -p 'require("./component-manifest.json").components.server.digest')"

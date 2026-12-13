@@ -49,8 +49,15 @@ const digests=Object.fromEntries(Object.entries(selects).map(([name,include])=>{
   const build=(marker<0?body:body.slice(0,marker)).filter(line=>
     !/^    (needs|name|timeout-minutes):/.test(line)&&line!=="    if: needs.plan.outputs."+name+" == 'true'"&&
     !/^          ref: \$\{\{ (github\.event_name == 'push' && github\.sha \|\| )?inputs\.candidate_sha \}\}$/.test(line));
-  hash.update("component-input-v3\0"+common.join("\n")+"\0"+build.join("\n")+"\0");
-  for(const f of files.filter(x=>include(x.path)&&!documentation(x.path)))hash.update(f.entry+"\t"+f.path+"\0");
+  hash.update("component-input-v4\0"+common.join("\n")+"\0"+build.join("\n")+"\0");
+  for(const f of files.filter(x=>include(x.path)&&!documentation(x.path))){
+    if(f.path==="docker-compose.coolify.yml"){
+      const content=execFileSync("git",["show","HEAD:"+f.path],{encoding:"utf8"});
+      const pattern=/^    image: ghcr\.io\/lgg\/mcp-telegram-notifier@sha256:[a-f0-9]{64}$/gm;
+      if((content.match(pattern)??[]).length!==1)throw Error("Invalid Coolify image pointer");
+      hash.update("coolify-compose\0"+content.replace(pattern,"    image: VERIFIED_SERVER_IMAGE")+"\0");
+    }else hash.update(f.entry+"\t"+f.path+"\0");
+  }
   return [name,hash.digest("hex")];
 }));
 const previous=process.env.PREVIOUS_MANIFEST?JSON.parse(readFileSync(process.env.PREVIOUS_MANIFEST,"utf8")):null;

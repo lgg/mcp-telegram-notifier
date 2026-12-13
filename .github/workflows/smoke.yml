@@ -116,7 +116,15 @@ jobs:
     needs: plan
     if: needs.plan.outputs.server == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TELEGRAM_BOT_TOKEN: ci-placeholder
+      DEFAULT_CHAT_ID: '123'
+      OAUTH_LOGIN_PASSWORD: ci-placeholder-password
+      PUBLIC_BASE_URL: https://notifier.example.test
     services:
       redis:
         image: redis:7-alpine
@@ -144,18 +152,36 @@ jobs:
       - run: npm run smoke:oauth
       - run: STATE_STORE=redis REDIS_URL=redis://127.0.0.1:6379/0 OAUTH_SMOKE_PORT=18789 npm run smoke:oauth
       - run: REDIS_URL=redis://127.0.0.1:6379/0 node scripts/smoke-companions.mjs
-      - name: Container runtime check
+      - name: Build once and test the exact local image
         env:
-          TELEGRAM_BOT_TOKEN: ci-placeholder
-          DEFAULT_CHAT_ID: '123'
-          OAUTH_LOGIN_PASSWORD: ci-placeholder-password
-          PUBLIC_BASE_URL: https://notifier.example.test
+          INPUT_DIGEST: ${{ needs.plan.outputs.server_digest }}
         run: |
-          docker compose -f docker-compose.coolify.yml config --quiet
-          docker compose -f docker-compose.coolify.yml up --build --wait --wait-timeout 90
-          docker compose -f docker-compose.coolify.yml exec -T telegram-notifier-mcp node --input-type=module -e 'const r = await fetch("http://127.0.0.1:8787/.well-known/oauth-authorization-server"); if (!r.ok || !(await r.json()).token_endpoint) throw new Error("OAuth discovery unavailable");'
+          set -euo pipefail
+          [[ "$INPUT_DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          image="ghcr.io/lgg/mcp-telegram-notifier:input-$INPUT_DIGEST"
+          docker build --label org.opencontainers.image.source=https://github.com/lgg/mcp-telegram-notifier --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$image" .
+          printf 'services:\n  telegram-notifier-mcp:\n    image: %s\n    pull_policy: never\n' "$image" > "$RUNNER_TEMP/compose-ci.yml"
+          docker compose -f docker-compose.coolify.yml -f "$RUNNER_TEMP/compose-ci.yml" config --quiet
+          docker compose -f docker-compose.coolify.yml -f "$RUNNER_TEMP/compose-ci.yml" up --no-build --wait --wait-timeout 90
+          docker compose -f docker-compose.coolify.yml -f "$RUNNER_TEMP/compose-ci.yml" exec -T telegram-notifier-mcp node --input-type=module -e 'const r = await fetch("http://127.0.0.1:8787/.well-known/oauth-authorization-server"); if (!r.ok || !(await r.json()).token_endpoint) throw new Error("OAuth discovery unavailable");'
       - if: always()
-        run: docker compose -f docker-compose.coolify.yml down -v
+        run: |
+          if [[ -f "$RUNNER_TEMP/compose-ci.yml" ]]; then
+            docker compose -f docker-compose.coolify.yml -f "$RUNNER_TEMP/compose-ci.yml" down -v
+          fi
+      - name: Push the already tested image to GHCR (no rebuild)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_DIGEST: ${{ needs.plan.outputs.server_digest }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/lgg/mcp-telegram-notifier:input-$INPUT_DIGEST"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io >/dev/null' EXIT
+          docker push "$image" | tee "$RUNNER_TEMP/ghcr-push.log"
+          digest="$(sed -nE 's/.*digest: (sha256:[a-f0-9]{64}).*/\1/p' "$RUNNER_TEMP/ghcr-push.log")"
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "SERVER_IMAGE=ghcr.io/lgg/mcp-telegram-notifier@$digest" >> "$GITHUB_ENV"
       # component-evidence-only
       - name: Record verified server inputs
         run: |
@@ -480,6 +506,9 @@ jobs:
           fi
           bash scripts/release/verify-android.sh "$SEALED_DIR/MCP-Notifier-Android.apk"
           node scripts/release/seal-candidate.mjs
+          # Anonymous registry check: private/missing packages block sealing, not reuse of successful component jobs.
+          image="$(node -p 'require(process.env.SEALED_DIR+"/component-manifest.json").components.server.image')"
+          bash scripts/release/check-public-image.sh "$image"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: verified-release-${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}

@@ -47,6 +47,9 @@ test("independent component inputs and workflow job digests",t=>{
   const plan=()=>{git("add","-A");git("commit","-qm","fixture");return JSON.parse(execFileSync(process.execPath,["scripts/component-digests.mjs"],{cwd:root,env,encoding:"utf8"})).digests;};
   let before=plan();
   const change=(path,value,expected)=>{put(path,value);const after=plan();assert.deepEqual(Object.keys(after).filter(k=>before[k]!==after[k]),expected);before=after;};
+  change("docker-compose.coolify.yml","services:\n  telegram-notifier-mcp:\n    image: ghcr.io/lgg/mcp-telegram-notifier@sha256:"+"a".repeat(64)+"\n    restart: unless-stopped\n",["server"]);
+  change("docker-compose.coolify.yml","services:\n  telegram-notifier-mcp:\n    image: ghcr.io/lgg/mcp-telegram-notifier@sha256:"+"b".repeat(64)+"\n    restart: unless-stopped\n",[]);
+  change("docker-compose.coolify.yml","services:\n  telegram-notifier-mcp:\n    image: ghcr.io/lgg/mcp-telegram-notifier@sha256:"+"b".repeat(64)+"\n    restart: always\n",["server"]);
   change("README.md","docs",[]);
   change(".github/final-candidate-request.json","request",[]);
   change("protocol/README.md","docs",[]);

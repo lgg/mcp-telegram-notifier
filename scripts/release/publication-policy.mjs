@@ -1,3 +1,4 @@
+import {serverImage} from "./component-proof.mjs";
 const names=["server","android","windows"];
 const hex=(s,n)=>typeof s==="string"&&s.length===n&&/^[a-f0-9]+$/.test(s);
 const semver=s=>typeof s==="string"&&/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(s);
@@ -7,7 +8,7 @@ export function checkManifest(m){
   for(const name of names){
     const c=m.components[name];
     if(!c||c.verified!==true||!hex(c.source_sha,40)||!hex(c.digest,64)||!semver(c.version))throw Error("Unverified "+name);
-    if(name==="server")continue;
+    if(name==="server"){if(!serverImage(c.image))throw Error("Invalid server image proof");continue;}
     const asset=name==="android"?"MCP-Notifier-Android.apk":"MCP-Notifier-Windows-x64-Portable.zip";
     if(c.asset!==asset||!hex(c.sha256,64)||name==="android"&&!hex(c.certificate_sha256,64))throw Error("Invalid asset metadata: "+name);
   }
@@ -27,7 +28,7 @@ export function publicationPolicy(m,prior,tag){
       // Publication compares the sealed input digest against the deployment tree.
       if(old&&compare(c.version,old.version)<=0)throw Error("Changed component version must increase: "+name);
     }else{
-      for(const field of ["source_sha","digest","version","asset","sha256","certificate_sha256"])if(c[field]!==old[field])throw Error("Unchanged component provenance differs: "+name);
+      for(const field of ["source_sha","digest","version","asset","sha256","certificate_sha256","image"])if(c[field]!==old[field])throw Error("Unchanged component provenance differs: "+name);
     }
     if(old&&name==="android"&&c.certificate_sha256!==old.certificate_sha256)throw Error("Android certificate changed.");
   }
@@ -42,4 +43,10 @@ export function checkIntegratedInputs(manifest, digests) {
   for (const name of names) {
     if (digests?.[name] !== manifest.components[name].digest) throw Error("Integrated build inputs differ: " + name);
   }
+}
+
+export function checkDeploymentPointer(manifest,compose){
+  checkManifest(manifest);
+  const lines=compose.split(/\r?\n/).filter(line=>/^    image: ghcr\.io\/lgg\/mcp-telegram-notifier@sha256:/.test(line));
+  if(lines.length!==1||lines[0]!=="    image: "+manifest.components.server.image)throw Error("Coolify pointer differs from verified image");
 }
