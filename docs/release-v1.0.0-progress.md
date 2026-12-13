@@ -111,3 +111,6 @@ Final local checkpoint: after feature-flag guard, all 11 companion domain/CAS te
 
 ## SDK advisory checkpoint
 - Reviewed current upstream SDK maintenance releases/advisories; pinned published SDK 1.32.2, Redis 4.7.0 and Zod 3.25.76; restricted server engine to Node 22. Added pre-parse JSON depth/structure bounds and explicit SDK tool input and body limits, with three targeted tests. No npm lockfile or dependency audit has been generated/executed, and SDK integration remains unverified. Do not treat this as a completed security audit.
+
+## Android local archive checkpoint
+- Added bounded local ZIP export/import with private staging, allowlisted archive entry names, validated versioned manifest, bundled audio, preview and explicit merge/replace, portable preference allowlist and app-private imported audio references. Added pure backup path policy tests (not yet run). Native build, archive runtime and lifecycle tests remain open. No server file transfer feature was added.

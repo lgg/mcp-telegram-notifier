@@ -10,12 +10,22 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import java.util.UUID
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable fun PresetScreen(context:Context,store:PresetStore,onChanged:(List<Preset>)->Unit){
     var items by remember{mutableStateOf(store.list())}
     var edit by remember{mutableStateOf<Preset?>(null)}
     var error by remember{mutableStateOf("")}
+    var busy by remember{mutableStateOf(false)}
+    var preview by remember{mutableStateOf<LocalBackup.Preview?>(null)}
+    val backup=remember{LocalBackup(context)};val scope=rememberCoroutineScope()
+    DisposableEffect(Unit){onDispose{preview?.discard()}}
+    val exportPicker=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")){uri->if(uri!=null)scope.launch{busy=true;try{withContext(Dispatchers.IO){backup.export(uri)};error="Backup exported."}catch(_:Exception){error="Backup export failed; partial output may need deletion."}finally{busy=false}}}
+    val importPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)scope.launch{busy=true;try{preview?.discard();preview=withContext(Dispatchers.IO){backup.preview(uri)};error=""}catch(_:Exception){error="Backup invalid or too large."}finally{busy=false}}}
+    fun applyBackup(replace:Boolean){val plan=preview?:return;preview=null;scope.launch{busy=true;try{items=withContext(Dispatchers.IO){backup.apply(plan,replace)};onChanged(items);error="Backup imported. Reopen settings to review restored preferences."}catch(_:Exception){error="Backup import failed."}finally{busy=false}}}
     fun save(next:List<Preset>){try{store.save(next);items=next;onChanged(next);error=""}catch(_:Exception){error="Invalid preset or storage limit."}}
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
         if(uri!=null)try{
@@ -27,7 +37,9 @@ import java.util.UUID
         Text("Presets",style=MaterialTheme.typography.headlineSmall)
         Text("Local sound and vibration settings never leave this device.",style=MaterialTheme.typography.bodySmall)
         if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
-        Button(enabled=items.size<128,onClick={edit=Preset(UUID.randomUUID().toString(),"New preset")}){Text("New preset")}
+        Row{OutlinedButton(enabled=!busy,onClick={exportPicker.launch("notifier-presets.zip")}){Text("Export ZIP")};OutlinedButton(enabled=!busy,onClick={importPicker.launch(arrayOf("application/zip","application/octet-stream"))}){Text("Import ZIP")}}
+        preview?.let{plan->AlertDialog(onDismissRequest={plan.discard();preview=null},title={Text("Import preview")},text={Text("Presets: "+plan.presets.size+". Local audio and portable settings only. Pairing, credentials and history are excluded. Merge replaces matching preset IDs.")},confirmButton={TextButton(onClick={applyBackup(false)}){Text("Merge")}},dismissButton={Row{TextButton(onClick={applyBackup(true)}){Text("Replace")};TextButton(onClick={plan.discard();preview=null}){Text("Cancel")}}})}
+        Button(enabled=items.size<128&&!busy,onClick={edit=Preset(UUID.randomUUID().toString(),"New preset")}){Text("New preset")}
         items.forEachIndexed{index,preset->
             Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
                 Text(preset.name,style=MaterialTheme.typography.titleMedium)

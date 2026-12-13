@@ -8,7 +8,7 @@ data class Preset(val id:String,val name:String,val description:String="",val ta
     val showBody:Boolean=true,val ttlMode:String="inherit",val ttlSeconds:Int=300,val repeatCount:Int=1,val repeatPauseMs:Int=1000) {
     fun valid():Boolean = id.length in 1..128 && name.isNotBlank() && name.length<=100 && description.length<=300 &&
         tags.size<=12 && tags.all{it.length in 1..40} && sound in setOf("off","system","custom") &&
-        (sound!="custom"||audioUri?.startsWith("content://")==true) && startMs in 0..600000 && durationMs in 100..30000 &&
+        (sound!="custom"||BackupPolicy.validAudioSource(audioUri)) && startMs in 0..600000 && durationMs in 100..30000 &&
         volume in 0..100 && vibration in setOf("off","default","custom") && pattern.size in 1..16 &&
         pattern.all{it in 0..5000} && pattern.sum()<=15000 && importance in 2..4 && ttlMode in setOf("inherit","fixed","agent") && ttlSeconds in 15..86400 && repeatCount in 1..5 && repeatPauseMs in 250..5000
     fun duplicate()=copy(id=UUID.randomUUID().toString(),name=(name+" copy").take(100))

@@ -48,7 +48,8 @@ object AlertPlayer {
                         if(number>=preset.repeatCount||delay==null)finish(true)else schedule(delay){clip(number+1)}
                     }
                     media.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
-                    media.setDataSource(context,Uri.parse(preset.audioUri))
+                    if(BackupPolicy.validPrivateRef(preset.audioUri))media.setDataSource(java.io.File(java.io.File(context.filesDir,"preset-audio"),BackupPolicy.localFileName(preset.audioUri)).absolutePath)
+                    else media.setDataSource(context,Uri.parse(preset.audioUri))
                     media.setOnErrorListener{m,_,_->if(player===m)finish(false);true}
                     media.setOnCompletionListener{completed()}
                     schedule(minOf(10000L,deadline-System.currentTimeMillis())){finish(false)}
