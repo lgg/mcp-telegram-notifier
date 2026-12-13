@@ -59,7 +59,10 @@ class DirectService:Service(){
     }
     private fun applied(e:Event):Preset{
         val prefs=vault.prefs
-        return PresetPolicy.choose(PresetStore(this).list(),prefs.getString("fixedPreset",null),prefs.getBoolean("remotePreset",true),e.presetId,e.status,prefs.getString("fallbackPreset","info"))
+        val fixed=prefs.getString("fixedPreset",null)
+        val mode=PresetPolicy.migrateMode(prefs.getString("presetMode",null),fixed,prefs.getBoolean("remotePreset",true))
+        val mapping=PresetPolicy.statuses.associateWith{prefs.getString("statusPreset_"+it,PresetPolicy.defaultMapping(it))?:PresetPolicy.defaultMapping(it)}
+        return PresetPolicy.choose(PresetStore(this).list(),mode,fixed,e.presetId,e.status,prefs.getString("fallbackPreset","info"),mapping)
     }
     private fun localAction(kind:String,id:String){
         val e=RuntimeState.events.value.firstOrNull{it.id==id}?:return

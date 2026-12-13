@@ -49,7 +49,8 @@ class MainActivity:ComponentActivity(){
         var quiet by remember{mutableStateOf(prefs.getBoolean("quiet",false))}
         var quietStart by remember{mutableIntStateOf(prefs.getInt("quietStart",22))}
         var quietEnd by remember{mutableIntStateOf(prefs.getInt("quietEnd",7))}
-        var remote by remember{mutableStateOf(prefs.getBoolean("remotePreset",true))}
+        var presetMode by remember{mutableStateOf(PresetPolicy.migrateMode(prefs.getString("presetMode",null),prefs.getString("fixedPreset",null),prefs.getBoolean("remotePreset",true)))}
+        var mapping by remember{mutableStateOf(PresetPolicy.statuses.associateWith{prefs.getString("statusPreset_"+it,PresetPolicy.defaultMapping(it))?:PresetPolicy.defaultMapping(it)})}
         var fixed by remember{mutableStateOf(prefs.getString("fixedPreset","")?:"")}
         var startAfterBoot by remember{mutableStateOf(prefs.getBoolean("startAfterBoot",false))}
         var vibrationEnabled by remember{mutableStateOf(prefs.getBoolean("vibrationEnabled",true))}
@@ -141,9 +142,21 @@ class MainActivity:ComponentActivity(){
                                 Setting(L10n.t("quiet"),mute){mute=it;prefs.edit().putBoolean("mute",it).apply();if(it)AlertPlayer.stop()}
                                 Text(L10n.t("ui.snooze")+snoozeSeconds+" seconds");Slider(snoozeSeconds.toFloat(),{snoozeSeconds=it.toInt();prefs.edit().putInt("snoozeSeconds",snoozeSeconds).apply()},valueRange=15f..600f)
                                 Text(L10n.t("ui.fallback.preset"));PresetStore(this@MainActivity).list().forEach{p->FilterChip(selected=fallback==p.id,onClick={fallback=p.id;prefs.edit().putString("fallbackPreset",fallback).apply()},label={Text(p.name)})}
-                                Setting(L10n.t("ui.allow.remote.preset.selection"),remote){remote=it;prefs.edit().putBoolean("remotePreset",it).apply()}
-                                Text(L10n.t("ui.fixed.preset.takes.precedence"))
-                                listOf(Preset("","Automatic")) .plus(PresetStore(this@MainActivity).list()).forEach{p->FilterChip(selected=fixed==p.id,onClick={fixed=p.id;prefs.edit().putString("fixedPreset",fixed).apply()},label={Text(p.name)})}
+                                Text(L10n.t("routing.mode"))
+                                Row(Modifier.horizontalScroll(rememberScrollState())){listOf("fixed","status","agent").forEach{mode->FilterChip(selected=presetMode==mode,onClick={presetMode=mode;prefs.edit().putString("presetMode",mode).apply()},label={Text(L10n.t("routing."+mode))})}}
+                                val presets=PresetStore(this@MainActivity).list()
+                                if(presetMode=="fixed"){
+                                    presets.forEach{p->FilterChip(selected=fixed==p.id,onClick={fixed=p.id;prefs.edit().putString("fixedPreset",fixed).apply()},label={Text(p.name)})}
+                                }else{
+                                    Text(L10n.t("routing.mapping"))
+                                    PresetPolicy.statuses.forEach{status->
+                                        Text(L10n.t("routing.status."+status))
+                                        Row(Modifier.horizontalScroll(rememberScrollState())){
+                                            FilterChip(selected=mapping[status].isNullOrEmpty(),onClick={mapping=mapping+(status to "");prefs.edit().putString("statusPreset_"+status,"").apply()},label={Text(L10n.t("routing.fallback"))})
+                                            presets.forEach{p->FilterChip(selected=mapping[status]==p.id,onClick={mapping=mapping+(status to p.id);prefs.edit().putString("statusPreset_"+status,p.id).apply()},label={Text(p.name)})}
+                                        }
+                                    }
+                                }
                                 Setting(L10n.t("ui.quiet.hours"),quiet){quiet=it;prefs.edit().putBoolean("quiet",it).apply()}
                                 if(quiet){Text(L10n.t("ui.from")+quietStart+":00");Slider(quietStart.toFloat(),{quietStart=it.toInt();prefs.edit().putInt("quietStart",quietStart).apply()},valueRange=0f..23f,steps=22);Text(L10n.t("ui.until")+quietEnd+":00");Slider(quietEnd.toFloat(),{quietEnd=it.toInt();prefs.edit().putInt("quietEnd",quietEnd).apply()},valueRange=0f..23f,steps=22)}
                                 OutlinedButton(onClick={RuntimeState.stopPlayback?.invoke()?:AlertPlayer.stop()}){Text(L10n.t("ui.stop.active.sound"))}

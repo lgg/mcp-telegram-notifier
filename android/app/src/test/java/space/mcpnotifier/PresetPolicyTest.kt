@@ -4,10 +4,16 @@ import org.junit.Test
 class PresetPolicyTest {
     @Test fun precedence(){
         val p=PresetPolicy.defaults
-        assertEquals("warning",PresetPolicy.choose(p,"warning",true,"error","ok","info").id)
-        assertEquals("error",PresetPolicy.choose(p,null,true,"error","ok","info").id)
-        assertEquals("success",PresetPolicy.choose(p,null,true,"deleted","ok","info").id)
-        assertEquals("info",PresetPolicy.choose(p,null,false,"error","ok","info").id)
+        val mapping=mapOf("ok" to "success","error" to "error")
+        assertEquals("warning",PresetPolicy.choose(p,"fixed","warning","error","ok","info",mapping).id)
+        assertEquals("error",PresetPolicy.choose(p,"agent",null,"error","ok","info",mapping).id)
+        assertEquals("info",PresetPolicy.choose(p,"agent",null,"deleted","ok","info",mapping).id)
+        assertEquals("success",PresetPolicy.choose(p,"status",null,"error","ok","info",mapping).id)
+        assertEquals("info",PresetPolicy.choose(p,"status",null,"error","warning","info",mapping).id)
+        assertEquals("info",PresetPolicy.choose(p,"fixed","deleted","error","ok","info",mapping).id)
+        assertEquals("fixed",PresetPolicy.migrateMode(null,"warning",true))
+        assertEquals("status",PresetPolicy.migrateMode(null,null,false))
+        assertEquals("agent",PresetPolicy.migrateMode(null,null,true))
     }
     @Test fun ranges(){
         assertTrue(PresetPolicy.quiet(23,22,7));assertTrue(PresetPolicy.quiet(6,22,7))

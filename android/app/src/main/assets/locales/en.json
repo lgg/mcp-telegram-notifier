@@ -170,5 +170,15 @@
   "history.observed": "Received locally: {time}",
   "history.applied": "Applied preset: {preset}",
   "history.receipt": "Delivery: {state}",
-  "history.pending": "Pending · {seconds}s remaining"
+  "history.pending": "Pending · {seconds}s remaining",
+  "routing.mode": "Preset routing",
+  "routing.fixed": "Fixed preset",
+  "routing.status": "Status mapping",
+  "routing.agent": "Agent selection",
+  "routing.mapping": "Status-to-preset mapping",
+  "routing.fallback": "Use fallback",
+  "routing.status.ok": "Success",
+  "routing.status.warning": "Warning",
+  "routing.status.error": "Error",
+  "routing.status.info": "Information"
 }

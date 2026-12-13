@@ -19,11 +19,19 @@ object PresetPolicy {
         Preset("warning","Warning","Needs attention",listOf("warning"),importance=4),
         Preset("error","Error","Failure or urgent problem",listOf("error"),importance=4),
         Preset("info","Info","General information",listOf("info")))
-    fun choose(presets:List<Preset>,fixed:String?,remote:Boolean,requested:String?,status:String?,fallback:String?):Preset {
-        val byId=presets.associateBy{it.id}
-        return byId[fixed] ?: (if(remote)byId[requested] else null) ?:
-            (if(remote)presets.firstOrNull{status!=null&&status in it.tags} else null) ?: byId[fallback] ?:
-            presets.firstOrNull() ?: defaults.last()
+    val statuses=listOf("ok","warning","error","info")
+    fun migrateMode(mode:String?,fixed:String?,remote:Boolean):String =
+        mode?.takeIf{it in setOf("fixed","status","agent")} ?: if(!fixed.isNullOrBlank()) "fixed" else if(remote) "agent" else "status"
+    fun defaultMapping(status:String):String=if(status=="ok") "success" else status
+    fun choose(presets:List<Preset>,mode:String,fixed:String?,requested:String?,status:String?,fallback:String?,mapping:Map<String,String>):Preset {
+        val byId=presets.filter{it.valid()}.associateBy{it.id}
+        val selected=when(mode){
+            "fixed"->fixed
+            "status"->status?.let{mapping[it]}
+            "agent"->if(!requested.isNullOrBlank())requested else status?.let{mapping[it]}
+            else->null
+        }
+        return byId[selected] ?: byId[fallback] ?: defaults.last()
     }
     fun deadline(e:Event,p:Preset,defaultTtl:Int=300):Long = if(e.interactive)e.expiresAt else minOf(e.expiresAt,e.createdAt+1000L*when(p.ttlMode){"fixed"->p.ttlSeconds;"agent"->86400;else->defaultTtl.coerceIn(15,86400)})
     fun snooze(now:Long,deadline:Long,seconds:Int):Long? = (now+seconds.coerceIn(15,3600)*1000L).takeIf{it<deadline}
