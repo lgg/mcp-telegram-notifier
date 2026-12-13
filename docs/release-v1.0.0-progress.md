@@ -142,3 +142,6 @@ Remaining gates (do not repeat completed implementation or unchanged successful 
 
 ## Legacy compatibility checkpoint
 - Compared the actual prior Control Bot request/result contract. Added legacy question-style Telegram default, risk/key/link constraints, legacy result aliases and ISO timestamps for legacy calls, compatibility inventory fields, and bounded explicit historical import with preview, owner scoping and immutable imported IDs. Imported decisions are never current authorization; active records require explicit cancelled historical import. Old webhook, credentials and idempotency hashes are deliberately not transferred. Three pure tests added; pending execution.
+
+## Android playback and presentation checkpoint
+- Added bounded priority/FIFO custom playback queue, higher-priority interruption without stale resumption, cancellation on acknowledgement/opt-out/disconnect and maximum-duration until-ack mode. Added local title/icon/accent, notification privacy visibility and OS-aware vibration preview. Pure queue test added; full Android integration/compile remains unverified. Local server domain+legacy suite 17/17 passed on exact blobs dba7755, 617313b, d94b6fe, 46b6543 and 2857306. Kotlin pairing parser 7/7 standalone assertions passed (005a294, 2f65ffb). Registry metadata fetch still unavailable, no lockfile fabricated.

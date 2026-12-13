@@ -13,11 +13,13 @@ object AlertPlayer {
     private val main=Handler(Looper.getMainLooper())
     private var player:MediaPlayer?=null
     private var timer:Runnable?=null
+    private var watchdog:Runnable?=null
     private var generation=0L
     private var completion:((Boolean)->Unit)?=null
-    fun stop(){main.post{finish(false)}}
+    fun stop(){if(Looper.myLooper()==Looper.getMainLooper())finish(false)else main.post{finish(false)}}
     private fun release(){
         timer?.let(main::removeCallbacks);timer=null
+        watchdog?.let(main::removeCallbacks);watchdog=null
         val p=player;player=null;runCatching{p?.release()}
     }
     private fun finish(ok:Boolean){
@@ -34,25 +36,26 @@ object AlertPlayer {
             finish(false)
             if(!allowed(context)||preset.sound!="custom"||preset.audioUri==null||deadline<=System.currentTimeMillis()){done(false);return@post}
             completion=done;val token=generation
+            val end=minOf(deadline,System.currentTimeMillis()+preset.maxPlaybackSeconds*1000L)
             fun schedule(delay:Long,action:()->Unit){timer?.let(main::removeCallbacks);timer=Runnable{if(token==generation)action()}.also{main.postDelayed(it,delay.coerceAtLeast(1))}}
             fun clip(number:Int){
                 if(token!=generation)return
-                if(!allowed(context)||deadline<=System.currentTimeMillis()){finish(false);return}
+                if(!allowed(context)||end<=System.currentTimeMillis()){finish(false);return}
                 release()
                 try{
                     val media=MediaPlayer();player=media
                     fun completed(){
                         if(player!==media||token!=generation)return
                         release()
-                        val delay=PresetPolicy.repeatDelay(System.currentTimeMillis(),deadline,preset.repeatPauseMs)
-                        if(number>=preset.repeatCount||delay==null)finish(true)else schedule(delay){clip(number+1)}
+                        val delay=PresetPolicy.repeatDelay(System.currentTimeMillis(),end,preset.repeatPauseMs)
+                        if((preset.repeatMode=="count"&&number>=preset.repeatCount)||delay==null)finish(true)else schedule(delay){clip(number+1)}
                     }
                     media.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
                     if(BackupPolicy.validPrivateRef(preset.audioUri))media.setDataSource(java.io.File(java.io.File(context.filesDir,"preset-audio"),BackupPolicy.localFileName(preset.audioUri)).absolutePath)
                     else media.setDataSource(context,Uri.parse(preset.audioUri))
                     media.setOnErrorListener{m,_,_->if(player===m)finish(false);true}
                     media.setOnCompletionListener{completed()}
-                    schedule(minOf(10000L,deadline-System.currentTimeMillis())){finish(false)}
+                    schedule(minOf(10000L,end-System.currentTimeMillis())){finish(false)}
                     media.setOnPreparedListener{m->
                         if(player!==m||token!=generation)return@setOnPreparedListener
                         val range=PresetPolicy.clip(preset.startMs,preset.durationMs,m.duration)
@@ -60,14 +63,14 @@ object AlertPlayer {
                         val v=preset.volume/100f;m.setVolume(v,v)
                         fun start(){
                             if(player!==m||token!=generation)return
-                            val duration=minOf(range.second.toLong(),deadline-System.currentTimeMillis())
+                            val duration=minOf(range.second.toLong(),end-System.currentTimeMillis())
                             if(duration<=0||!allowed(context)){finish(false);return}
-                            try{m.start();schedule(duration){completed()}}catch(_:Exception){finish(false)}
+                            try{m.start();schedule(duration){completed()};watchdog=object:Runnable{override fun run(){if(player!==m||token!=generation)return;if(!allowed(context)){finish(false);return};main.postDelayed(this,500)}}.also{main.postDelayed(it,500)}}catch(_:Exception){finish(false)}
                         }
                         if(range.first==0)start()
                         else{
                             m.setOnSeekCompleteListener{start()}
-                            schedule(minOf(5000L,deadline-System.currentTimeMillis())){finish(false)}
+                            schedule(minOf(5000L,end-System.currentTimeMillis())){finish(false)}
                             m.seekTo(range.first.toLong(),MediaPlayer.SEEK_CLOSEST)
                         }
                     }

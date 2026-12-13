@@ -19,6 +19,7 @@ object RuntimeState {
     val history=MutableStateFlow<List<Event>>(emptyList())
     val admin=MutableStateFlow(false)
     val status=MutableStateFlow("Disconnected")
+    @Volatile var stopPlayback:(()->Unit)?=null
 }
 class DirectService:Service(){
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
@@ -32,17 +33,17 @@ class DirectService:Service(){
     }
     private val displayedRevisions=mutableMapOf<String,Int>()
     private var lastSoundAt=0L
-    @Volatile private var playingId:String?=null
+    private val audio by lazy{AudioScheduler(this){id,state->RuntimeState.events.value.firstOrNull{it.id==id}?.let{reportLocal(it,state)}}}
     private val snoozeJobs=java.util.concurrent.ConcurrentHashMap<String,Job>()
     private val localActions by lazy{LocalActions(this)}
     private val manager get()=getSystemService(NotificationManager::class.java)
     private val prefListener=android.content.SharedPreferences.OnSharedPreferenceChangeListener{_,key->
-        if(key=="mute"&&vault.prefs.getBoolean("mute",false)){AlertPlayer.stop();playingId=null}
-        if(key=="notifications"&&!vault.prefs.getBoolean("notifications",true)){AlertPlayer.stop();playingId=null;manager.activeNotifications.filter{it.id==2}.forEach{manager.cancel(it.tag,it.id)}}
-        if(key=="interactive"&&!vault.prefs.getBoolean("interactive",false)){RuntimeState.events.value.filter{it.interactive}.forEach{manager.cancel(it.id,2);if(playingId==it.id){AlertPlayer.stop();playingId=null}}}
+        if(key=="mute"&&vault.prefs.getBoolean("mute",false)){audio.clear()}
+        if(key=="notifications"&&!vault.prefs.getBoolean("notifications",true)){audio.clear();manager.activeNotifications.filter{it.id==2}.forEach{manager.cancel(it.tag,it.id)}}
+        if(key=="interactive"&&!vault.prefs.getBoolean("interactive",false)){RuntimeState.events.value.filter{it.interactive}.forEach{manager.cancel(it.id,2);audio.stop(it.id)}}
     }
     override fun onBind(intent:Intent?):IBinder?=null
-    override fun onCreate(){super.onCreate();vault=Vault(this);vault.prefs.registerOnSharedPreferenceChangeListener(prefListener)
+    override fun onCreate(){super.onCreate();vault=Vault(this);RuntimeState.stopPlayback={audio.clear();AlertPlayer.stop()};vault.prefs.registerOnSharedPreferenceChangeListener(prefListener)
         RuntimeState.history.value=HistoryStore(this).list()
         runCatching{connectivity.registerDefaultNetworkCallback(networkCallback)}
         manager.createNotificationChannel(NotificationChannel("connection","Direct connection",NotificationManager.IMPORTANCE_LOW))
@@ -60,8 +61,8 @@ class DirectService:Service(){
     }
     private fun localAction(kind:String,id:String){
         val e=RuntimeState.events.value.firstOrNull{it.id==id}?:return
-        if(playingId==id){AlertPlayer.stop();playingId=null}
-        if(kind=="stop"){reportLocal(e,"playback_stopped");return}
+        audio.stop(id)
+        if(kind=="stop")return
         val now=System.currentTimeMillis();val deadline=PresetPolicy.deadline(e,applied(e))
         if(!e.active(now)||deadline<=now){manager.cancel(id,2);return}
         if(kind=="ack"&&!e.interactive){localActions.set(id,-1,deadline);manager.cancel(id,2);snoozeJobs.remove(id)?.cancel();reportLocal(e,"acknowledged")}
@@ -104,7 +105,7 @@ class DirectService:Service(){
                     RuntimeState.events.value=snapshot.events;RuntimeState.admin.value=snapshot.admin
                     runCatching{RuntimeState.history.value=HistoryStore(this).merge(snapshot.events,vault.prefs.getInt("historyDays",2))}
                     val liveIds=snapshot.events.map{it.id}.toSet()
-                    if(playingId!=null&&snapshot.events.none{it.id==playingId&&it.active(System.currentTimeMillis())&&it.type in snapshot.types&&(!it.interactive||vault.prefs.getBoolean("interactive",false))&&snapshot.pause!=-1L&&snapshot.pause<=System.currentTimeMillis()}){AlertPlayer.stop();playingId=null}
+                    audio.retain(snapshot.events.filter{it.active(System.currentTimeMillis())&&it.receipt!="acknowledged"&&it.type in snapshot.types&&(!it.interactive||vault.prefs.getBoolean("interactive",false))&&snapshot.pause!=-1L&&snapshot.pause<=System.currentTimeMillis()}.map{it.id}.toSet())
                     displayedRevisions.keys.filter{it !in liveIds}.forEach{manager.cancel(it,2);displayedRevisions.remove(it)}
                     val seen=vault.prefs.getStringSet("seen",emptySet())!!.toMutableSet()
                     val now=System.currentTimeMillis()
@@ -126,7 +127,7 @@ class DirectService:Service(){
                         if(deadline<=now||!prefs.getBoolean("notifications",true)){manager.cancel(e.id,2);continue}
                         if(replay)localActions.remove(e.id)
                         val quiet=prefs.getBoolean("quiet",false)&&PresetPolicy.quiet(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY),prefs.getInt("quietStart",22),prefs.getInt("quietEnd",7))
-                        val silent=update||quiet||prefs.getBoolean("mute",false)||now-lastSoundAt<1000
+                        val silent=update||quiet||prefs.getBoolean("mute",false)||(preset.sound!="custom"&&now-lastSoundAt<1000)
                         val channel=if(update)manager.activeNotifications.firstOrNull{it.tag==e.id&&it.id==2}?.notification?.channelId?:"silent" else if(silent)"silent" else channelFor(preset)
                         val osChannel=manager.getNotificationChannel(channel)
                         if(osChannel.importance==NotificationManager.IMPORTANCE_NONE)continue
@@ -134,7 +135,7 @@ class DirectService:Service(){
                             seen.add(e.id);prefs.edit().putStringSet("seen",seen.takeLastSafe(2048)).apply()
                             runCatching{api.post("receipt",JSONObject().put("event_id",e.id).put("state","received"))}
                         }
-                        val builder=Notification.Builder(this,channel).setContentTitle(e.title).setSmallIcon(android.R.drawable.ic_dialog_info).setContentIntent(launchIntent()).setAutoCancel(true).setOnlyAlertOnce(true).setTimeoutAfter((deadline-now).coerceAtLeast(1))
+                        val builder=Notification.Builder(this,channel).setContentTitle(if(e.interactive||preset.titleOverride.isBlank())e.title else preset.titleOverride).setSmallIcon(icon(preset.icon)).setColor(android.graphics.Color.parseColor(preset.accent)).setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(launchIntent()).setAutoCancel(true).setOnlyAlertOnce(true).setTimeoutAfter((deadline-now).coerceAtLeast(1))
                         builder.addAction(Notification.Action.Builder(null,"Stop sound",actionIntent("stop",e)).build())
                         builder.addAction(Notification.Action.Builder(null,"Snooze",actionIntent("snooze",e)).build())
                         if(!e.interactive)builder.addAction(Notification.Action.Builder(null,"Acknowledge",actionIntent("ack",e)).build())
@@ -144,33 +145,33 @@ class DirectService:Service(){
                         if(!update&&!replay)runCatching{api.post("receipt",JSONObject().put("event_id",e.id).put("state","displayed"))}
                         if(!silent){
                             lastSoundAt=now
-                            if(preset.sound=="custom"&&osChannel.importance>=NotificationManager.IMPORTANCE_DEFAULT){playingId=e.id;AlertPlayer.play(this,preset,deadline){ok->
-                                scope.launch{runCatching{api.post("receipt",JSONObject().put("event_id",e.id).put("state",if(ok)"playback_completed" else "playback_failed"))}}
-                            }}
+                            if(preset.sound=="custom"&&osChannel.importance>=NotificationManager.IMPORTANCE_DEFAULT)audio.submit(AudioJob(e.id,preset,deadline))
                         }
                     }
                 },{RuntimeState.status.value="Connected";delaySeconds=1;QuickControls.refresh(this)})
             }catch(e:CancellationException){throw e}
             catch(e:HttpFailure){if(e.status==401){RuntimeState.admin.value=false;RuntimeState.events.value=emptyList();RuntimeState.status.value="Pairing revoked";vault.prefs.edit().putBoolean("directEnabled",false).apply();stopSelf();return}else RuntimeState.status.value="Disconnected · reconnecting"}
             catch(_:Exception){RuntimeState.status.value="Disconnected · reconnecting"}
-            finally{currentApi=null;AlertPlayer.stop();playingId=null}
+            finally{currentApi=null;audio.clear()}
             delay(delaySeconds*1000+Random.nextLong(250));delaySeconds=(delaySeconds*2).coerceAtMost(30)
         }
     }
+    private fun icon(name:String)=when(name){"success"->R.drawable.ic_success;"warning"->R.drawable.ic_warning;"error"->R.drawable.ic_error;else->R.drawable.ic_info}
     private fun channelFor(p:Preset):String {
-        val signature=listOf(p.id,p.sound,p.vibration,p.pattern,p.importance).joinToString("|").hashCode().toUInt().toString(16)
+        val vibrationEnabled=vault.prefs.getBoolean("vibrationEnabled",true)
+        val signature=listOf(p.id,p.sound,p.vibration,p.pattern,p.importance,vibrationEnabled).joinToString("|").hashCode().toUInt().toString(16)
         val id="preset-"+signature
         if(manager.getNotificationChannel(id)==null){
             // Never silently change an existing user-controlled channel.
             if(manager.notificationChannels.count{it.id.startsWith("preset-")}>=256)return "silent"
             val channel=NotificationChannel(id,p.name,p.importance)
             if(p.sound!="system")channel.setSound(null,null)
-            channel.enableVibration(p.vibration!="off")
-            if(p.vibration=="custom")channel.vibrationPattern=p.pattern.toLongArray()
+            channel.enableVibration(vibrationEnabled&&p.vibration!="off")
+            if(vibrationEnabled&&p.vibration=="custom")channel.vibrationPattern=p.pattern.toLongArray()
             manager.createNotificationChannel(channel)
         }
         return id
     }
-    override fun onDestroy(){vault.prefs.unregisterOnSharedPreferenceChangeListener(prefListener);AlertPlayer.stop();currentApi?.disconnectStream();runCatching{connectivity.unregisterNetworkCallback(networkCallback)};connection?.cancel();scope.cancel();RuntimeState.admin.value=false;RuntimeState.events.value=emptyList();manager.activeNotifications.filter{it.id==2}.forEach{manager.cancel(it.tag,it.id)};if(RuntimeState.status.value!="Pairing revoked")RuntimeState.status.value="Disconnected";QuickControls.refresh(this);super.onDestroy()}
+    override fun onDestroy(){vault.prefs.unregisterOnSharedPreferenceChangeListener(prefListener);RuntimeState.stopPlayback=null;audio.clear();AlertPlayer.stop();currentApi?.disconnectStream();runCatching{connectivity.unregisterNetworkCallback(networkCallback)};connection?.cancel();scope.cancel();RuntimeState.admin.value=false;RuntimeState.events.value=emptyList();manager.activeNotifications.filter{it.id==2}.forEach{manager.cancel(it.tag,it.id)};if(RuntimeState.status.value!="Pairing revoked")RuntimeState.status.value="Disconnected";QuickControls.refresh(this);super.onDestroy()}
     private fun Set<String>.takeLastSafe(n:Int)=toList().takeLast(n).toSet()
 }

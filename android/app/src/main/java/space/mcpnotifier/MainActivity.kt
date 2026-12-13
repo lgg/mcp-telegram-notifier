@@ -47,6 +47,7 @@ class MainActivity:ComponentActivity(){
         var remote by remember{mutableStateOf(prefs.getBoolean("remotePreset",true))}
         var fixed by remember{mutableStateOf(prefs.getString("fixedPreset","")?:"")}
         var startAfterBoot by remember{mutableStateOf(prefs.getBoolean("startAfterBoot",false))}
+        var vibrationEnabled by remember{mutableStateOf(prefs.getBoolean("vibrationEnabled",true))}
         var notifications by remember{mutableStateOf(prefs.getBoolean("notifications",true))}
         var snoozeSeconds by remember{mutableIntStateOf(prefs.getInt("snoozeSeconds",60))}
         var fallback by remember{mutableStateOf(prefs.getString("fallbackPreset","info")?:"info")}
@@ -119,6 +120,7 @@ class MainActivity:ComponentActivity(){
                                 Setting("Receive interactive requests",interactive,::changeSubscription)
                                 Setting("Reconnect after reboot (when Android permits)",startAfterBoot){startAfterBoot=it;prefs.edit().putBoolean("startAfterBoot",it).apply()}
                                 Setting("Show notifications",notifications){notifications=it;prefs.edit().putBoolean("notifications",it).apply();if(!it)AlertPlayer.stop()}
+                                Setting("Allow vibration",vibrationEnabled){vibrationEnabled=it;prefs.edit().putBoolean("vibrationEnabled",it).apply()}
                                 Setting("Mute sound",mute){mute=it;prefs.edit().putBoolean("mute",it).apply();if(it)AlertPlayer.stop()}
                                 Text("Snooze: "+snoozeSeconds+" seconds");Slider(snoozeSeconds.toFloat(),{snoozeSeconds=it.toInt();prefs.edit().putInt("snoozeSeconds",snoozeSeconds).apply()},valueRange=15f..600f)
                                 Text("Fallback preset");PresetStore(this@MainActivity).list().forEach{p->FilterChip(selected=fallback==p.id,onClick={fallback=p.id;prefs.edit().putString("fallbackPreset",fallback).apply()},label={Text(p.name)})}
@@ -127,7 +129,7 @@ class MainActivity:ComponentActivity(){
                                 listOf(Preset("","Automatic")) .plus(PresetStore(this@MainActivity).list()).forEach{p->FilterChip(selected=fixed==p.id,onClick={fixed=p.id;prefs.edit().putString("fixedPreset",fixed).apply()},label={Text(p.name)})}
                                 Setting("Quiet hours",quiet){quiet=it;prefs.edit().putBoolean("quiet",it).apply()}
                                 if(quiet){Text("From "+quietStart+":00");Slider(quietStart.toFloat(),{quietStart=it.toInt();prefs.edit().putInt("quietStart",quietStart).apply()},valueRange=0f..23f,steps=22);Text("Until "+quietEnd+":00");Slider(quietEnd.toFloat(),{quietEnd=it.toInt();prefs.edit().putInt("quietEnd",quietEnd).apply()},valueRange=0f..23f,steps=22)}
-                                OutlinedButton(onClick={AlertPlayer.stop()}){Text("Stop active sound")}
+                                OutlinedButton(onClick={RuntimeState.stopPlayback?.invoke()?:AlertPlayer.stop()}){Text("Stop active sound")}
                                 Setting("Dark appearance",dark){dark=it;prefs.edit().putBoolean("dark",it).apply()}
                                 Text("History retention: "+historyDays+" days (0 disables storage)")
                                 Slider(historyDays.toFloat(),{historyDays=it.toInt();prefs.edit().putInt("historyDays",historyDays).apply();scope.launch{RuntimeState.history.value=historyStore.merge(emptyList(),historyDays)}},valueRange=0f..30f,steps=29)

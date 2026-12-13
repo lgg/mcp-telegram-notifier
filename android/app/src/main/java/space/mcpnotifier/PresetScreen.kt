@@ -65,7 +65,7 @@ import kotlinx.coroutines.CancellationException
                 Slider(p.durationMs.toFloat(),{edit=p.copy(durationMs=it.toInt())},valueRange=100f..30000f)
                 Text("Volume limit: "+p.volume+"%")
                 Slider(p.volume.toFloat(),{edit=p.copy(volume=it.toInt())},valueRange=0f..100f)
-                Row{OutlinedButton(enabled=p.valid(),onClick={AlertPlayer.play(context,p)}){Text("Preview")};TextButton(onClick={AlertPlayer.stop()}){Text("Stop")}}
+                Row{OutlinedButton(enabled=p.valid(),onClick={RuntimeState.stopPlayback?.invoke();AlertPlayer.play(context,p)}){Text("Preview")};TextButton(onClick={AlertPlayer.stop()}){Text("Stop")}}
             }
             Text("Vibration")
             Row{listOf("off","default","custom").forEach{mode->FilterChip(selected=p.vibration==mode,onClick={edit=p.copy(vibration=mode)},label={Text(mode)})}}
@@ -74,11 +74,17 @@ import kotlinx.coroutines.CancellationException
             Row{listOf("inherit","fixed","agent").forEach{mode->FilterChip(selected=p.ttlMode==mode,onClick={edit=p.copy(ttlMode=mode)},label={Text(mode)})}}
             if(p.ttlMode=="fixed"){Text("Fixed lifetime: "+p.ttlSeconds+" seconds");Slider(p.ttlSeconds.toFloat(),{edit=p.copy(ttlSeconds=it.toInt())},valueRange=15f..3600f)}
             if(p.sound=="custom"){
+                Row{listOf("count","until_ack").forEach{mode->FilterChip(selected=p.repeatMode==mode,onClick={edit=p.copy(repeatMode=mode)},label={Text(if(mode=="count")"Count"else"Until acknowledged")})}}
+                Text("Maximum playback: "+p.maxPlaybackSeconds+" s");Slider(p.maxPlaybackSeconds.toFloat(),{edit=p.copy(maxPlaybackSeconds=it.toInt())},valueRange=5f..120f)
                 Text("Clip repetitions: "+p.repeatCount)
                 Slider(p.repeatCount.toFloat(),{edit=p.copy(repeatCount=it.toInt())},valueRange=1f..5f,steps=3)
                 Text("Pause: "+p.repeatPauseMs+" ms")
                 Slider(p.repeatPauseMs.toFloat(),{edit=p.copy(repeatPauseMs=it.toInt())},valueRange=250f..5000f)
             }
+            OutlinedTextField(p.titleOverride,{edit=p.copy(titleOverride=it.take(100))},label={Text("Informational title override (optional)")})
+            OutlinedTextField(p.accent,{edit=p.copy(accent=it.take(7))},label={Text("Accent #RRGGBB")})
+            Row{listOf("info","success","warning","error").forEach{kind->FilterChip(selected=p.icon==kind,onClick={edit=p.copy(icon=kind)},label={Text(kind)})}}
+            OutlinedButton(enabled=p.valid()&&p.vibration!="off",onClick={if(!VibrationPreview.play(context,p))error="Vibration unavailable under current settings."}){Text("Preview vibration")}
             Text("Notification importance")
             Row{listOf(2,3,4).forEach{n->FilterChip(selected=p.importance==n,onClick={edit=p.copy(importance=n)},label={Text(listOf("Low","Normal","High")[n-2])})}}
             Row{Text("Show body",Modifier.weight(1f));Switch(p.showBody,{edit=p.copy(showBody=it)})}
