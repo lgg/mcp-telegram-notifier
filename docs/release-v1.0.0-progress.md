@@ -223,3 +223,6 @@ Remaining gates (do not repeat completed implementation or unchanged successful 
 
 ## Signing provisioning fixture checkpoint
 - Added fully paginated secret-name enumeration, dedicated recovery directory checks, symlink rejection and deterministic fake-GitHub/fake-keystore tests for initial provisioning, idempotent rerun, missing-only recovery and refusal of unknown partial state. No live credentials are used by tests. One designated recovery directory is required; local lock is not distributed. Execution pending.
+
+## Overlay DPI and persistence checkpoint
+- Added testable physical work-area geometry with target-monitor DPI, negative coordinate support, oversized window clamping and invalid saved-coordinate fallback. Move HWND before measuring per-window DPI; bound actual window to selected work area. Debounce drag persistence and flush on close. .NET geometry tests added, not executed here. Actual mixed-DPI WPF runtime validation remains pending.

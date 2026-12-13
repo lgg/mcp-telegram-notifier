@@ -28,6 +28,7 @@ public partial class MainWindow:Window {
     bool catalogSynced;
     readonly Forms.NotifyIcon tray=new(){Icon=System.Drawing.SystemIcons.Information,Visible=true,Text=Strings.Get("app")};
     readonly DispatcherTimer timer=new(){Interval=TimeSpan.FromSeconds(1)};
+    readonly DispatcherTimer positionSave=new(){Interval=TimeSpan.FromMilliseconds(350)};
     readonly Dictionary<string,Event> events=new();
     HashSet<string> seen=Vault.Read("seen.json",new HashSet<string>());
     LocalHistory localHistory=Vault.ReadPrivate("history.bin",new LocalHistory());
@@ -41,7 +42,7 @@ public partial class MainWindow:Window {
         InitializeComponent();ServerUrl.Text=prefs.Server;DeviceName.Text=prefs.Name;Mute.IsChecked=prefs.Mute;Appearance.SelectedIndex=AppearanceIndex();Interactive.IsChecked=prefs.Interactive;OverlayEnabled.IsChecked=prefs.Overlay;ClickThrough.IsChecked=prefs.ClickThrough;Quiet.IsChecked=prefs.Quiet;QuietStart.Text=prefs.QuietStart.ToString();QuietEnd.Text=prefs.QuietEnd.ToString();HistoryDays.Text=prefs.HistoryDays.ToString();Autostart.IsChecked=prefs.Autostart;SuppressFullscreen.IsChecked=prefs.SuppressFullscreen;Hotkeys.IsChecked=prefs.Hotkeys;ApplyTheme();RenderPresets();
         SourceInitialized+=(_,_)=>ApplyHotkeys();SystemEvents.UserPreferenceChanged+=SystemThemeChanged;
         var menu=new Forms.ContextMenuStrip();menu.Items.Add("Open inbox",null,(_,_)=>Dispatcher.Invoke(()=>{Show();Activate();}));menu.Items.Add("Quit",null,(_,_)=>Dispatcher.Invoke(Quit));tray.ContextMenuStrip=menu;tray.DoubleClick+=(_,_)=>Dispatcher.Invoke(()=>{Show();Activate();});
-        timer.Tick+=(_,_)=>Tick();timer.Start();initialized=true;
+        timer.Tick+=(_,_)=>Tick();timer.Start();positionSave.Tick+=(_,_)=>FlushPosition();initialized=true;
         var token=Vault.Token();if(token!=null&&!string.IsNullOrEmpty(prefs.Server))Start(token);Render();
     }
     void Start(string token){
@@ -170,10 +171,16 @@ public partial class MainWindow:Window {
         return new Border{Child=p,Background=(Brush)FindResource("Surface"),Padding=new Thickness(14),CornerRadius=new CornerRadius(10),Margin=new Thickness(0,0,0,10)};
     }
     async Task<bool> Answer(Event e,string kind,string? value){if(!connected||!e.Active(now)||!prefs.Interactive)return false;try{await connection.Post("answer",value is null?new Dictionary<string,object>{{"event_id",e.Id},{"kind",kind}}:new Dictionary<string,object>{{"event_id",e.Id},{"kind",kind},{"value",value}},session?.Token??CancellationToken.None);Status.Text=Strings.Get("ui.response.recorded");return true;}catch{Status.Text=Strings.Get("ui.response.not.confirmed.synchronize.before.retrying");return false;}}
+    void FlushPosition(){if(!positionSave.IsEnabled)return;positionSave.Stop();try{Save();}catch{Status.Text=Strings.Get("ui.local.actions.save.failed");}}
     void ShowOverlay(Event e){
-        overlay?.Close();var area=SystemParameters.WorkArea;var w=new Window{Title=Strings.Get("app"),Width=360,SizeToContent=SizeToContent.Height,MaxHeight=area.Height,Topmost=true,ShowInTaskbar=false,ShowActivated=false,WindowStyle=WindowStyle.ToolWindow,ResizeMode=ResizeMode.NoResize,Background=(Brush)FindResource("Panel"),Foreground=(Brush)FindResource("Ink"),Tag=e.Id};
-        w.Content=new ScrollViewer{Content=Card(e,e.Interactive,true),VerticalScrollBarVisibility=ScrollBarVisibility.Auto};w.Loaded+=(_,_)=>OverlayPlacement.Place(w,prefs,e.Interactive);
-        w.Closed+=(_,_)=>{if(overlay==w)overlay=null;};w.LocationChanged+=(_,_)=>{if(w.IsLoaded){prefs=OverlayPlacement.Capture(w,prefs);Save();}};overlay=w;overlayRevision=e.Revision;w.Show();
+        overlay?.Close();var w=new Window{Title=Strings.Get("app"),Width=360,SizeToContent=SizeToContent.Height,Topmost=true,ShowInTaskbar=false,ShowActivated=false,WindowStyle=WindowStyle.ToolWindow,ResizeMode=ResizeMode.NoResize,Background=(Brush)FindResource("Panel"),Foreground=(Brush)FindResource("Ink"),Tag=e.Id};
+        bool placed=false;
+        void Capture(){var next=OverlayPlacement.Capture(w,prefs);if(next==prefs)return;prefs=next;positionSave.Stop();positionSave.Start();}
+        w.Content=new ScrollViewer{Content=Card(e,e.Interactive,true),VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+        w.SourceInitialized+=(_,_)=>OverlayPlacement.Prepare(w,prefs,e.Interactive);
+        w.Loaded+=(_,_)=>{OverlayPlacement.Place(w,prefs);placed=true;Capture();};
+        w.Closed+=(_,_)=>{FlushPosition();if(overlay==w)overlay=null;};w.LocationChanged+=(_,_)=>{if(placed&&w.IsLoaded)Capture();};
+        overlay=w;overlayRevision=e.Revision;w.Show();
     }
     int AppearanceIndex()=>prefs.Appearance=="system"?0:prefs.Appearance=="light"?1:prefs.Appearance=="dark"?2:prefs.Dark?2:1;
     bool SystemDark(){try{return (int?)Registry.GetValue(@"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize","AppsUseLightTheme",1)==0;}catch{return false;}}
@@ -183,7 +190,7 @@ public partial class MainWindow:Window {
     void Save()=>Vault.Write("local-settings-v1.json",new LocalSettings(prefs,presets));
     void SnoozeClick(object sender,RoutedEventArgs e){StopAudio();prefs=prefs with{SnoozeUntil=now+1800000};Save();overlay?.Close();Status.Text=Strings.Get("ui.alerts.snoozed.for.30.minutes");}
     void ResumeClick(object sender,RoutedEventArgs e){prefs=prefs with{SnoozeUntil=0};Save();Status.Text=Strings.Get("ui.alerts.resumed");}
-    void ResetPositionClick(object sender,RoutedEventArgs e){prefs=prefs with{Left=null,Top=null,Monitor=null};Save();}
+    void ResetPositionClick(object sender,RoutedEventArgs e){positionSave.Stop();prefs=prefs with{Left=null,Top=null,Monitor=null};Save();}
     void SetAutostart(bool enabled){using var key=Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run");if(enabled)key.SetValue("McpNotifier","\""+Environment.ProcessPath+"\"");else key.DeleteValue("McpNotifier",false);}
     async void SettingsChanged(object sender,RoutedEventArgs e){if(!initialized)return;if(!int.TryParse(QuietStart.Text,out var start)||start<0||start>23||!int.TryParse(QuietEnd.Text,out var end)||end<0||end>23||!int.TryParse(HistoryDays.Text,out var days)||days<0||days>30){Status.Text=Strings.Get("ui.enter.valid.quiet.hours.and.history.retention");return;}
         var auto=Autostart.IsChecked==true;try{if(auto!=prefs.Autostart)SetAutostart(auto);}catch{Status.Text=Strings.Get("ui.could.not.update.autostart");auto=prefs.Autostart;Autostart.IsChecked=auto;}
@@ -312,5 +319,5 @@ public partial class MainWindow:Window {
         }catch{Status.Text=Strings.Get("ui.backup.validation.failed");}
     }
     protected override void OnClosing(CancelEventArgs e){if(!quitting){e.Cancel=true;Hide();}base.OnClosing(e);}
-    void Quit(){quitting=true;SystemEvents.UserPreferenceChanged-=SystemThemeChanged;integration?.Dispose();audio.Dispose();timer.Stop();session?.Cancel();overlay?.Close();tray.Visible=false;tray.Dispose();connection.Dispose();Application.Current.Shutdown();}
+    void Quit(){quitting=true;SystemEvents.UserPreferenceChanged-=SystemThemeChanged;integration?.Dispose();audio.Dispose();timer.Stop();session?.Cancel();overlay?.Close();FlushPosition();tray.Visible=false;tray.Dispose();connection.Dispose();Application.Current.Shutdown();}
 }
