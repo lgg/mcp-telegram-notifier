@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/readme-mark.svg" width="88" alt="Telegram Notifier MCP">
+<img src="docs/assets/readme-mark.svg" width="88" alt="MCP Notifier">
 
 # MCP Notifier
 
