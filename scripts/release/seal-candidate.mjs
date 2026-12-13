@@ -35,5 +35,5 @@ for(const name of ["server","android","windows"]){
   }
   components[name]=data;
 }
-const manifest={schema:1,source_sha:sha,run_id:process.env.GITHUB_RUN_ID,components};
+const manifest={schema:1,source_sha:sha,source_tree:execFileSync("git",["rev-parse","HEAD^{tree}"],{encoding:"utf8"}).trim(),run_id:process.env.GITHUB_RUN_ID,previous_source_sha:previous?.source_sha??null,components};
 writeFileSync(join(root,"component-manifest.json"),JSON.stringify(manifest,null,2)+"\n");

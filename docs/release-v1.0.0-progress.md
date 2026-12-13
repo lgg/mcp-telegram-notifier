@@ -98,3 +98,6 @@ Final local checkpoint: after feature-flag guard, all 11 companion domain/CAS te
 
 ## Routed notification reconciliation checkpoint
 - Added serialized Telegram edit claims and revision tracking on the original message, idempotent edit recovery, owner-scoped correlation status and provider no-change handling. Added a domain regression test. Provider fixture execution is still required; no live bot action or CI.
+
+## Independent component publication checkpoint
+- Added explicit component release policy, monotonic changed component versions, exact unchanged artifact provenance and fixed signing certificate, latest stable baseline check, exact server merge tree gate, explicit deployed server compatibility prerequisite for native-only publication, and stable download aliases. Added pure release policy tests. Publication remains unexecuted; no credentials or CI were used. The changed domain suite at 5ae8f12 passed 12/12 locally with exact blobs 374d33c, fc8f43a and cc9072f; the repository read-only correlation optimization changes its blob and needs the affected test again.

@@ -7,9 +7,9 @@ const candidate=process.env.CANDIDATE_SHA;
 if(candidate&&candidate!==sha)throw Error("Candidate checkout does not match requested SHA.");
 if(git("status","--porcelain","--untracked-files=no"))throw Error("Candidate tracked tree is dirty.");
 const files=execFileSync("git",["ls-tree","-r","-z","HEAD"],{encoding:"utf8",maxBuffer:32*1024*1024}).split("\0").filter(Boolean).map(line=>{const [entry,path]=line.split("\t");return {entry,path};});
-const shared=p=>p.startsWith("protocol/")||p===".github/workflows/smoke.yml"||p.startsWith("scripts/release/")||p==="scripts/component-digests.mjs";
+const shared=p=>p.startsWith("protocol/")||p===".github/workflows/smoke.yml"||(p.startsWith("scripts/release/")&&!["scripts/release/publish-candidate.sh","scripts/release/publication-policy.mjs","scripts/release/server-inputs.txt"].includes(p))||p==="scripts/component-digests.mjs";
 const selects={
-  server:p=>shared(p)||p.startsWith("src/")||p.startsWith("tests/")||p.startsWith("scripts/")||["package.json","package-lock.json","app.js","main.js","Dockerfile",".dockerignore",".env.example","docker-compose.yml","docker-compose.coolify.yml","docker-compose.local.yml"].includes(p),
+  server:p=>shared(p)||p.startsWith("src/")||p.startsWith("tests/")||(p.startsWith("scripts/")&&!p.startsWith("scripts/release/"))||["package.json","package-lock.json","app.js","main.js","Dockerfile",".dockerignore",".env.example","docker-compose.yml","docker-compose.coolify.yml","docker-compose.local.yml"].includes(p),
   android:p=>shared(p)||p.startsWith("android/"),
   windows:p=>shared(p)||p.startsWith("desktop/windows/")
 };

@@ -260,3 +260,14 @@ Retain the existing Redis volume, `STATE_PREFIX`, canonical public URL and MCP p
 `send_routed_notification` explicitly targets Telegram, companion, or both. Existing Telegram-only send tools remain independent. Companion group pause and direct device pause are independent; queued alerts suppressed during a pause are not replayed when it expires. For interactive requests, optional escalation can select a different eligible device set or an explicitly configured Telegram chat; it never creates another decision or extends the original expiry. The server distinguishes queued/accepted/received/displayed and suppressed states.
 
 </details>
+
+<details>
+<summary><strong>Native downloads and updates (after stable v1.0.0 is published)</strong></summary>
+
+- [Android APK](https://github.com/lgg/mcp-telegram-notifier/releases/latest/download/MCP-Notifier-Android.apk)
+- [Windows x64 Portable ZIP](https://github.com/lgg/mcp-telegram-notifier/releases/latest/download/MCP-Notifier-Windows-x64-Portable.zip)
+- [Component version and checksum manifest](https://github.com/lgg/mcp-telegram-notifier/releases/latest/download/component-manifest.json)
+
+Extract the Windows ZIP into its own folder and launch McpNotifier.exe. Android updates retain the same package and signing certificate. In Obtainium, add `https://github.com/lgg/mcp-telegram-notifier`, select the Android APK asset and use the installed APK version rather than the repository release tag as the component version. The latest stable release always carries both verified packages, even when only one changes. These URLs are intentionally inactive until the initial stable release exists.
+
+</details>
