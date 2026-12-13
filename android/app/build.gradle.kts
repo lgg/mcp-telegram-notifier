@@ -45,3 +45,8 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     testImplementation("junit:junit:4.13.2")
 }
+
+// The common delivery contract is a test-only resource; never package it in the APK.
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    systemProperty("notifier.protocol.fixture", rootProject.file("../protocol/fixtures/v1-delivery.tsv").absolutePath)
+}

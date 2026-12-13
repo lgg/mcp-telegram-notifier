@@ -80,7 +80,7 @@ class MainActivity:ComponentActivity(){
             interactive=enabled;prefs.edit().putBoolean("interactive",enabled).apply()
             if(paired&&status!="Connected")message=L10n.t("reception.pending")
         }
-        MaterialTheme(colorScheme=if(dark)darkColorScheme(background=Color.Black,surface=Color.Black,surfaceVariant=Color(0xFF202124),primary=Color(0xFFE0E0E0),onPrimary=Color.Black,secondary=Color(0xFFBDBDBD),onBackground=Color.White,onSurface=Color.White)else lightColorScheme(background=Color.White,surface=Color.White,surfaceVariant=Color(0xFFF0F0F0),primary=Color(0xFF303030),onPrimary=Color.White,secondary=Color(0xFF555555),onBackground=Color(0xFF151515),onSurface=Color(0xFF151515))){
+        MaterialTheme(colorScheme=notifierColorScheme(dark)){
             Scaffold(topBar={TopAppBar(title={Column{Text(L10n.t("app"));Text(L10n.connectionStatus(status),style=MaterialTheme.typography.labelMedium)}})},
                 bottomBar={NavigationBar{(listOf("inbox","history","connection","presets","settings")+if(admin)listOf("devices")else emptyList()).forEachIndexed{i,label->NavigationBarItem(selected=tab==i,onClick={tab=i},icon={Text(listOf("▤","◷","↔","♫","⚙","▦")[i])},label={Text(L10n.t(label))})}}}){padding->
                 LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(vertical=12.dp)){

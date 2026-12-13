@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import {readFileSync} from "node:fs";
 import { transition, initialState } from "../src/companion-domain.js";
 import { CompanionRepository } from "../src/companion-repository.js";
 const admin={kind:"admin",id:"fixture-admin"};
@@ -333,4 +334,18 @@ test("configuration audit emits only metadata after successful commit",async()=>
   assert.deepEqual(logs,[{operation:"pair",actor_role:"anonymous",revision:1}]);
   await assert.rejects(repo.execute({op:"group",input:{revision:0}},admin),/revision/);
   assert.equal(logs.length,1);
+});
+
+test("shared delivery vectors agree with authoritative server decisions",()=>{
+  const rows=readFileSync(new URL("../protocol/fixtures/v1-delivery.tsv",import.meta.url),"utf8").trimEnd().split("\n").slice(1);
+  assert.equal(rows.length,11);
+  for(const line of rows){
+    const [label,type,eventState,receipt,subscribed,interactive,pause,at,expires,expected]=line.split("\t");
+    const {run,pair,state}=fixture();const p=pair();const deviceId=p.device.id;
+    const event=run("create",{type,title:"Fixture",body:"Body",...(type==="confirmation"?{action:"Fixture"}:{}),request_key:"shared-"+label,all:true}).event;
+    const s=structuredClone(state());const e=s.events[event.id];e.created_at=100;e.expires_at=Number(expires);e.state=eventState;e.receipts[deviceId]={state:receipt,at:100};
+    const d=s.devices[deviceId];d.paused_until=Number(pause);d.types=subscribed==="true"&&(type==="notification"||interactive==="true")?[type]:[];
+    const attempt=()=>transition(s,{op:"answer",input:{event_id:event.id,kind:"approve"}},{kind:"device",token:p.token},Number(at));
+    if(expected==="true")assert.equal(attempt().result.state,"answered",label);else assert.throws(attempt,undefined,label);
+  }
 });

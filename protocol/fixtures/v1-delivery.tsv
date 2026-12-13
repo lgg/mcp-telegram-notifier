@@ -1,0 +1,12 @@
+case	type	state	receipt	subscribed	interactive	pause	now	expires	answer	present
+active	confirmation	pending	queued	true	true	0	150	200	true	true
+expired	confirmation	pending	queued	true	true	0	200	200	false	false
+terminal	confirmation	answered	displayed	true	true	0	150	200	false	false
+suppressed	confirmation	pending	suppressed	true	true	0	150	200	false	false
+optout	confirmation	pending	received	false	true	0	150	200	false	false
+local-interactive-off	confirmation	pending	received	true	false	0	150	200	false	false
+paused-inbox	confirmation	pending	received	true	true	-1	150	200	true	false
+timed-pause	confirmation	pending	received	true	true	175	150	200	true	false
+pause-expired	confirmation	pending	received	true	true	150	150	200	true	true
+informational	notification	pending	queued	true	false	0	150	200	false	true
+acknowledged	notification	pending	acknowledged	true	false	0	150	200	false	false
