@@ -1,5 +1,5 @@
-export function publicReplyPart({id,text,attachment}){
-  return {id,...(text?{text}:{}),...(attachment?{attachment:{kind:attachment.kind,size:attachment.size,filename:attachment.filename,mime_type:attachment.mime_type,...(attachment.duration_seconds!==undefined?{duration_seconds:attachment.duration_seconds}:{})}}:{})};
+export function publicReplyPart({id,text,attachment,transcript}){
+  return {id,...(text?{text}:{}),...(transcript?{transcription_available:true}:{}),...(attachment?{attachment:{kind:attachment.kind,size:attachment.size,filename:attachment.filename,mime_type:attachment.mime_type,...(attachment.duration_seconds!==undefined?{duration_seconds:attachment.duration_seconds}:{})}}:{})};
 }
 export function collectionPage(event,after=0,limit=10){
   if(event.type!=="text"||event.reply_mode!=="collect")throw Error("Not a collected reply.");

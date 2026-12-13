@@ -459,6 +459,17 @@ export function transition(previous,command,actor,now=Date.now()) {
       const correlation=str(input.correlation_id,128,"correlation ID");const limit=integer(input.limit??50,1,100,"limit");
       result={items:Object.values(s.events).filter(e=>e.owner===actor.id&&e.correlation_id===correlation).sort((a,b)=>b.created_at-a.created_at||(b.order??0)-(a.order??0)).slice(0,limit).map(e=>({id:e.id,type:e.type,state:e.state,revision:e.revision,created_at:e.created_at,expires_at:e.expires_at,receipts:e.receipts,telegram_delivery:e.telegram?{state:e.telegram.state}:undefined}))};
     }
+    else if(command.op==="store_reply_transcript") {
+      const e=getEvent(s,input.event_id);if(e.owner!==actor.id||!["pending","answered"].includes(e.state)||e.reply_mode!=="collect")fail(404,"Reply unavailable.");
+      const part=e.telegram?.collection?.parts.find(p=>p.id===input.part_id);
+      if(!part?.attachment||!["voice","audio"].includes(part.attachment.kind))fail(404,"Audio part unavailable.");
+      if(!/^[a-f0-9]{64}$/.test(input.sha256??"")||!/^[-A-Za-z0-9._ ]{1,100}$/.test(input.model??""))fail(400,"Invalid transcription provenance.");
+      const text=typeof input.text==="string"&&input.text.trim()===""?"":checkText(input.text,8000,"transcript");
+      if(hasSecret(text)||/\b\d{6,15}:[A-Za-z0-9_-]{30,}|(?:password|passwd|api[_-]?key|token|secret)\s*[:=]\s*\S+/i.test(text))fail(400,"Transcript contains a secret.");
+      if(input.language!==undefined&&(typeof input.language!=="string"||!/^[A-Za-z -]{2,40}$/.test(input.language)))fail(400,"Invalid transcript language.");
+      if(part.transcript){if(part.transcript.sha256!==input.sha256||part.transcript.model!==input.model)fail(409,"Stored transcription settings differ.");result=part.transcript;}
+      else{part.transcript={text,model:input.model,sha256:input.sha256,...(input.language?{language:input.language}:{})};e.revision++;result=part.transcript;}
+    }
     else if(command.op==="get"||command.op==="cancel"||command.op==="update") {
       const e=getEvent(s,input.event_id);if(e.owner!==actor.id) fail(404,"Event unavailable.");
       if(command.op==="cancel") {if(e.state!=="pending") fail(409,"Already terminal.");e.state="cancelled";if(e.telegram?.collection)delete e.telegram.collection;e.revision++;}

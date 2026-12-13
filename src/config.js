@@ -4,6 +4,7 @@ import { canonicalOrigin, clientAddress, isLoopback, originAllowed, requestOrigi
 import { telegramBase, telegramCapabilities } from "./telegram-transport.js";
 import { defaultPresentation } from "./presentation-preferences.js";
 import { REPLY_LIMITS } from "./reply-limits.js";
+import { asrConfig } from "./reply-asr.js";
 
 export const APP_VERSION = createRequire(import.meta.url)("../package.json").version;
 export const PORT = clamp(numberEnv("PORT", 8787), 1, 65535);
@@ -151,6 +152,7 @@ export function getClientAddress(req) {
 
 export function validateStartupAuth() {
   defaultPresentation();
+  asrConfig();
   if(REPLY_LIMITS.max_total_bytes<REPLY_LIMITS.max_file_bytes)throw Error("Invalid reply collection limits.");
   if (MCP_AUTH_MODE === "noauth" && (!LOCAL_DEBUG_NOAUTH || !isLoopback(HOST))) {
     throw new Error("noauth requires LOCAL_DEBUG_NOAUTH=true and a loopback HOST.");

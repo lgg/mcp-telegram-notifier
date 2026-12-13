@@ -127,3 +127,23 @@ test("cache releases failed reservations and aborts only the last waiting consum
   finish({bytes:Buffer.from("abc")});await second;assert.equal(cache.used,3);cache.drop("x");assert.equal(cache.used,0);
   await assert.rejects(cache.get("y",3,async()=>{throw Error("failed");}),/failed/);assert.equal(cache.used,0);
 });
+
+import {asrConfig,createPrivateAsr} from "../src/reply-asr.js";
+test("private recognition disabled by default and does not inspect endpoint or contact service",()=>{
+  assert.deepEqual(asrConfig({REPLY_ASR_URL:"not a URL"}),{enabled:false});
+  let calls=0;assert.equal(createPrivateAsr(asrConfig({}),()=>{calls++;throw Error();}),null);assert.equal(calls,0);
+  assert.throws(()=>asrConfig({REPLY_ASR_ENABLED:"true",REPLY_ASR_URL:"http://whisper:8080/inference"}),/requires/);
+});
+test("private recognizer accepts only configured endpoint and bounded valid response",async()=>{
+  const config=asrConfig({REPLY_ASR_ENABLED:"true",REPLY_ASR_URL:"http://whisper:8080/inference",REPLY_ASR_ALLOW_HTTP:"true",REPLY_ASR_MODEL:"small",REPLY_ASR_LANGUAGE:"auto"});
+  let calls=0;
+  const adapter=createPrivateAsr(config,async(url,request)=>{calls++;assert.equal(url,config.endpoint);assert.equal(request.redirect,"error");assert.equal(request.body.get("language"),"auto");assert.equal(request.body.get("response_format"),"json");assert.equal(request.body.get("file").size,3);return new Response(JSON.stringify({text:"Привет",language:"Russian"}));});
+  assert.deepEqual(await adapter.transcribe({mime_type:"audio/ogg",bytes:Buffer.from("abc")}),{text:"Привет",model:"small",language:"Russian"});assert.equal(calls,1);
+  const a=fixture();a.part({value:undefined,attachment:{kind:"voice",file_id:"voice",size:3,duration_seconds:1}});
+  const part=collectionPage(a.status()).parts[0],args={event_id:a.e.id,part_id:part.id,sha256:"f".repeat(64),model:"small",text:"Привет",language:"Russian"};
+  assert.equal(a.run("store_reply_transcript",args).text,"Привет");
+  assert.equal(collectionPage(a.status()).parts[0].transcription_available,true);
+  assert.throws(()=>a.run("store_reply_transcript",args,{kind:"admin",id:"other"}),/unavailable/);
+  assert.equal(a.run("store_reply_transcript",{...args,text:"ignored duplicate"}).text,"Привет");
+  a.run("cancel",{event_id:a.e.id});assert.throws(()=>a.run("store_reply_transcript",args),/unavailable/);
+});
