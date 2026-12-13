@@ -1,0 +1,47 @@
+name: Roadmap 27 isolated integration
+on:
+  push:
+    branches: ['feature/telegram-presentation-27']
+    paths: ['.github/workflows/roadmap-27-integration.yml']
+permissions:
+  contents: read
+concurrency:
+  group: roadmap-27-integration
+  cancel-in-progress: false
+jobs:
+  integration:
+    if: github.repository == 'lgg/mcp-telegram-notifier'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: [6379:6379]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 10s
+          --health-timeout 3s
+          --health-retries 5
+    env:
+      REDIS_URL: redis://127.0.0.1:6379/0
+      REPLY_ASR_ENABLED: 'false'
+      CANDIDATE_SHA: e34f77ac7be52f9cc14da3498678636d906361f2
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: e34f77ac7be52f9cc14da3498678636d906361f2
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - name: Verify immutable source and install locked dependencies
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CANDIDATE_SHA"
+          node scripts/release/validate-lockfile.mjs
+          npm ci --no-audit --no-fund
+      - name: Run companion integration
+        run: node scripts/smoke-companions.mjs
+      - name: Run legacy integration
+        if: success() || failure()
+        run: node scripts/release/verify-legacy-tools.mjs
