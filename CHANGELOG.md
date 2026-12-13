@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## Unreleased — v1.0.0 candidate
 
-- Separate native local reception from central subscriptions, add revision-checked administrator subscription editing, preserve opt-outs across reconnect, and implement independent Android routing modes and quiet-hour exceptions. Native acceptance tests remain pending. — v1.0.0 candidate
+- Separate native local reception from central subscriptions, add revision-checked administrator subscription editing, preserve opt-outs across reconnect, and implement independent Android routing modes and quiet-hour exceptions. Native acceptance tests remain pending.
 
 - Harden OAuth and request admission; add optional Telegram-only streamed document delivery.
 - Add versioned companion protocol, pairing, direct SSE, routing groups, presence profiles, receipts and atomic interactive decisions.
