@@ -3,7 +3,7 @@ name: Final candidate
 on:
   push:
     branches: ['release/v*']
-    paths: [.github/prepare-lockfile-request.json, .github/final-candidate-request.json, .github/signing-preflight-request.json]
+    paths: [.github/prepare-lockfile-request.json, .github/final-candidate-request.json, .github/signing-preflight-request.json, .github/android-apk-request.json]
   workflow_dispatch:
     inputs:
       operation:
@@ -320,13 +320,14 @@ jobs:
 
   android_apk:
     name: Android installable APK (no signing secrets)
-    if: inputs.operation == 'android-apk' && github.actor == github.repository_owner && startsWith(github.ref, 'refs/heads/release/')
+    if: ((github.event_name == 'push' && github.event.head_commit.message == 'Request installable Android test APK') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'android-apk')) && github.actor == github.repository_owner && startsWith(github.ref, 'refs/heads/release/')
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           ref: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
+          fetch-depth: 2
           persist-credentials: false
       - name: Confirm exact source
         env:
@@ -335,6 +336,10 @@ jobs:
           set -euo pipefail
           [[ "$CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ ]]
           [[ "$CANDIDATE_SHA" == "$GITHUB_SHA" && "$CANDIDATE_SHA" == "$(git rev-parse HEAD)" ]]
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            [[ "$(git diff-tree --no-commit-id --name-only -r HEAD)" == .github/android-apk-request.json ]]
+            node --input-type=module -e 'import {readFileSync} from "node:fs";import {execFileSync} from "node:child_process";const x=JSON.parse(readFileSync(".github/android-apk-request.json","utf8"));if(x.schema!==1||x.operation!=="android-apk"||x.sourceSha!==execFileSync("git",["rev-parse","HEAD^"],{encoding:"utf8"}).trim())throw Error("Invalid Android APK request")'
+          fi
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
         with:
           distribution: temurin
