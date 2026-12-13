@@ -84,3 +84,22 @@ test("backup contains no token or device identity and import preview cannot muta
   const preview=run("import",{backup:exported,mode:"replace",preview:true,revision:before.revision});
   assert.equal(preview.preview,true);assert.equal(run("config").revision,before.revision);
 });
+
+test("admin grant is explicit and native device cannot escalate its own privilege",()=>{
+  const {run,pair}=fixture();const p=pair();
+  assert.throws(()=>run("manage",{operation:"config"},{kind:"device",token:p.token}),/administrator grant/);
+  const c=run("config");run("grant_admin",{device_id:p.device.id,admin:true,confirmed:true,revision:c.revision});
+  const view=run("manage",{operation:"config"},{kind:"device",token:p.token});
+  assert.equal(view.devices[0].admin,true);
+  assert.throws(()=>run("manage",{operation:"grant_admin",confirmed:true,arguments:{}},{kind:"device",token:p.token}),/not allowed/);
+});
+test("escalation adds only eligible devices once and never decides",()=>{
+  const {run,pair}=fixture();const p=pair(),q=pair("windows");
+  const e=run("create",{type:"confirmation",title:"Fixture",body:"Approve?",action:"Fixture",request_key:"fixture-06",device_ids:[p.device.id],ttl_seconds:60,escalation:{delay_seconds:10,device_ids:[q.device.id]}}).event;
+  assert.equal(run("snapshot",{}, {kind:"device",token:q.token}).events.length,0);
+  now+=10001;
+  const first=run("snapshot",{}, {kind:"device",token:q.token}).events[0];
+  assert.equal(first.id,e.id);assert.equal(first.state,"pending");
+  assert.equal(run("get",{event_id:e.id}).recipients.length,2);
+  assert.equal(run("get",{event_id:e.id}).recipients.length,2);
+});

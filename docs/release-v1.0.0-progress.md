@@ -54,3 +54,6 @@ Node 22.16.0: 17 dependency-free tests passed (security 5, login session 3, admi
 
 ## Candidate seal and integration audit checkpoint
 - Verified action pins via upstream GitHub; replaced two invalid setup action SHAs. Added exact-artifact seal, prior artifact checksum/certificate checks, version manifest and no-rebuild coordinated publishing script. Fixed provider stale sending/result handling, terminal update maintenance, revocation history quota and pairing rate ordering; durable companion/interaction now requires Redis. Added Telegram binding and backup tests. These new server tests remain unexecuted; no remote CI or publication.
+
+## Compatibility, escalation and management checkpoint
+- Seven dependency-free server domain/CAS tests executed locally against exact Git blobs 6550430 / cc9072f / b941094; all passed. Added further explicit admin grant, device management/rotation, timed companion escalation, legacy question/source/request_id aliases, combined wait and disconnect-bound wait. New tests for admin/escalation added; these changes require a fresh affected-domain test run. Legacy import and full result schema compatibility still require validation. No CI.

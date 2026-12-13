@@ -46,6 +46,11 @@ function expire(s,now) {
   for(const [k,v] of Object.entries(s.keys)) if(v.until<=now) delete s.keys[k];
   for(const [k,e] of Object.entries(s.events)) {
     if(e.telegram?.state==="sending"&&e.telegram.started_at+30000<=now)e.telegram.state="uncertain";
+    if(e.escalation&&!e.escalation.used&&e.state==="pending"&&e.escalation.at<=now&&e.expires_at>now){
+      e.escalation.used=true;
+      for(const i of e.escalation.device_ids){const d=own(s.devices,i);if(!d||d.revoked||!d.types.includes(e.type)||d.paused_until===-1||d.paused_until>now||e.recipients.includes(i))continue;e.recipients.push(i);e.receipts[i]={state:"queued",at:now};}
+      e.revision++;
+    }
     if(e.expires_at<=now && e.state==="pending") { e.state="expired"; e.revision++; }
     if(e.expires_at+2*DAY<=now) delete s.events[k];
   }
@@ -90,7 +95,7 @@ function eventInput(input) {
   if(type==="choice") {
     if(!Array.isArray(input.choices)||input.choices.length<2||input.choices.length>6) fail(400,"Invalid choices.");
     e.choices=input.choices.map(c=>({id:str(c.id,64,"choice ID"),label:checkText(c.label,200,"choice label")}));
-    if(new Set(e.choices.map(c=>c.id)).size!==e.choices.length) fail(400,"Duplicate choice ID.");
+    if(new Set(e.choices.map(c=>c.id)).size!==e.choices.length||new Set(e.choices.map(c=>c.label)).size!==e.choices.length) fail(400,"Duplicate choice ID.");
   }
   e.ttl_seconds=integer(input.ttl_seconds??(type==="notification"?300:900),15,86400,"TTL");
   return e;
@@ -99,7 +104,7 @@ function createEvent(s,input,now,owner) {
   const payload=eventInput(input);
   const key=str(input.request_key,128,"request key",8);
   const scope=hash(owner+":"+key);
-  const fingerprint=hash(JSON.stringify([payload,input.device_ids??null,input.group_ids??null,input.profile_id??null,input.all===true,input.companions!==false,input.telegram??null]));
+  const fingerprint=hash(JSON.stringify([payload,input.device_ids??null,input.group_ids??null,input.profile_id??null,input.all===true,input.companions!==false,input.telegram??null,input.escalation??null]));
   const previous=own(s.keys,scope);
   if(previous) {
     if(previous.fingerprint!==fingerprint) fail(409,"Request key already used with different content.");
@@ -112,12 +117,14 @@ function createEvent(s,input,now,owner) {
   if(!recipients.length&&!input.telegram) fail(409,"No eligible delivery destinations.");
   if(input.telegram&&(payload.type==="notification"||!Array.isArray(input.telegram.sender_ids)||!input.telegram.sender_ids.length))fail(400,"Invalid Telegram interactive destination.");
   const e={...payload,id:id(),owner,revision:1,created_at:now,expires_at:now+payload.ttl_seconds*1000,state:"pending",recipients,receipts:Object.fromEntries(recipients.map(i=>[i,{state:"queued",at:now}]))};
+  e.order=Math.max(-1,...Object.values(s.events).filter(x=>x.created_at===now).map(x=>x.order??0))+1;
+  if(input.escalation!==undefined){const delay=integer(input.escalation.delay_seconds,1,payload.ttl_seconds-1,"escalation delay");const ids=input.escalation.device_ids;if(payload.type==="notification"||!Array.isArray(ids)||ids.length===0||ids.length>MAX_DEVICES)fail(400,"Invalid escalation targets.");ids.forEach(i=>getDevice(s,i));e.escalation={at:now+delay*1000,device_ids:[...new Set(ids)],used:false};}
   if(input.telegram)e.telegram={chat_id:input.telegram.chat_id,sender_ids:input.telegram.sender_ids,bot_id:input.telegram.bot_id,nonce:randomBytes(6).toString("hex"),state:"queued"};
   s.events[e.id]=e; s.keys[scope]={event_id:e.id,fingerprint,until:now+3*DAY+60000};
   return {event:e,reused:false};
 }
 function visibleEvent(e,d) {
-  const {owner,recipients,receipts,decision,telegram,...event}=e;
+  const {owner,recipients,receipts,decision,telegram,escalation,order,...event}=e;
   return {...event,receipt:receipts[d.id],...(decision?{decision:{kind:decision.kind,at:decision.at}}:{})};
 }
 function applyDecision(e,input,now,identity) {
@@ -156,7 +163,7 @@ export function transition(previous,command,actor,now=Date.now()) {
     if(Object.values(s.devices).filter(d=>!d.revoked).length>=MAX_DEVICES) fail(429,"Device quota exhausted.");
     if(!["android","windows"].includes(input.platform)) fail(400,"Unsupported platform.");
     const token="ndv_"+randomBytes(32).toString("hex");
-    const d={id:id(),name:str(input.name,100,"device name"),platform:input.platform,types:subset(input.types??["notification"],TYPES,"subscriptions"),token_hash:hash(token),created_at:now,last_seen:now,paused_until:0,revoked:false,presets:[]};
+    const d={id:id(),name:str(input.name,100,"device name"),platform:input.platform,types:subset(input.types??["notification"],TYPES,"subscriptions"),token_hash:hash(token),created_at:now,last_seen:now,paused_until:0,revoked:false,presets:[],admin:invitation.admin===true};
     for(const [key,value] of Object.entries(s.devices))if(value.revoked)delete s.devices[key];
     delete s.invites[invitation.id];s.devices[d.id]=d;s.config_revision++;
     result={protocol_version:PROTOCOL_VERSION,device:deviceView(d),token};
@@ -180,7 +187,15 @@ export function transition(previous,command,actor,now=Date.now()) {
     } else fail(403,"Unauthorized Telegram operation.");
   } else if(actor.kind==="device") {
     const d=auth(s,actor.token);
-    if(command.op==="snapshot") {
+    if(command.op==="manage") {
+      if(!d.admin)fail(403,"Explicit device administrator grant required.");
+      const op=input.operation;
+      if(!["config","preview","export","import","group","profile","activate","pause","rename","revoke"].includes(op))fail(403,"Management operation not allowed.");
+      if(!["config","preview","export"].includes(op)&&input.confirmed!==true)fail(400,"Explicit confirmation required.");
+      return transition(s,{op,input:input.arguments??{}},{kind:"admin",id:"device:"+d.id},now);
+    } else if(command.op==="rotate") {
+      const token="ndv_"+randomBytes(32).toString("hex");d.token_hash=hash(token);result={token,device:deviceView(d)};
+    } else if(command.op==="snapshot") {
       if(now-d.last_seen>=30000) d.last_seen=now;
       result={protocol_version:PROTOCOL_VERSION,server_time:now,device:deviceView(d),events:Object.values(s.events).filter(e=>e.recipients.includes(d.id)).map(e=>visibleEvent(e,d))};
     } else if(command.op==="subscriptions") {
@@ -209,7 +224,8 @@ export function transition(previous,command,actor,now=Date.now()) {
     if(command.op==="invite") {
       if(Object.keys(s.invites).length>=MAX_INVITES) fail(429,"Invitation quota exhausted.");
       let code; do {code=String(randomInt(100000000)).padStart(8,"0");} while(Object.values(s.invites).some(x=>x.code_hash===hash(code)));
-      const invitation={id:id(),code_hash:hash(code),expires_at:now+300000};s.invites[invitation.id]=invitation;
+      if(input.admin===true&&input.confirmed!==true)fail(400,"Explicit admin grant confirmation required.");
+      const invitation={id:id(),code_hash:hash(code),expires_at:now+300000,admin:input.admin===true};s.invites[invitation.id]=invitation;
       result={code,expires_at:invitation.expires_at,protocol_version:PROTOCOL_VERSION};
     } else if(command.op==="config") result=config(s);
     else if(command.op==="export") {
@@ -227,6 +243,12 @@ export function transition(previous,command,actor,now=Date.now()) {
       if(!own(profiles,active)||Object.keys(groups).length>MAX_GROUPS||Object.keys(profiles).length>MAX_PROFILES)fail(400,"Invalid profile or quota.");
       if(input.preview!==true){bumpConfig(s,input.revision);s.groups=groups;s.profiles=profiles;s.active_profile=active;}
       result={preview:input.preview===true,unresolved:[...new Set(unresolved)],group_count:Object.keys(groups).length,profile_count:Object.keys(profiles).length,revision:s.config_revision};
+    }
+    else if(command.op==="rename"||command.op==="grant_admin") {
+      bumpConfig(s,input.revision);const d=getDevice(s,input.device_id);
+      if(command.op==="rename")d.name=str(input.name,100,"device name");
+      else {if(input.confirmed!==true||typeof input.admin!=="boolean")fail(400,"Explicit administrator grant confirmation required.");d.admin=input.admin;}
+      result=config(s);
     }
     else if(command.op==="revoke") {
       bumpConfig(s,input.revision);const d=getDevice(s,input.device_id);d.revoked=true;delete d.token_hash;
@@ -266,9 +288,10 @@ export function transition(previous,command,actor,now=Date.now()) {
         e.revision++;
       }result=e;
     } else if(command.op==="pending") {
-      const limit=integer(input.limit??50,1,100,"limit"),cursor=input.cursor??"";
-      const all=Object.values(s.events).filter(e=>e.owner===actor.id&&e.state==="pending"&&e.type!=="notification"&&e.id>cursor&&(input.source===undefined||e.source===input.source)).sort((a,b)=>a.id.localeCompare(b.id));
-      result={items:all.slice(0,limit).map(e=>({id:e.id,type:e.type,state:e.state,expires_at:e.expires_at,source:e.source,project:e.project})),next_cursor:all.length>limit?all[limit-1].id:null};
+      const limit=integer(input.limit??50,1,100,"limit"),cursor=input.cursor??"0:0";
+      if(!/^\d{1,20}:\d{1,7}$/.test(cursor))fail(400,"Invalid cursor.");const [time,order]=cursor.split(":").map(Number);
+      const all=Object.values(s.events).filter(e=>e.owner===actor.id&&e.state==="pending"&&e.type!=="notification"&&(e.created_at>time||e.created_at===time&&(e.order??0)>order)&&(input.source===undefined||e.source===input.source)&&(input.task===undefined||e.task===input.task)).sort((a,b)=>a.created_at-b.created_at||(a.order??0)-(b.order??0));
+      const last=all[limit-1];result={items:all.slice(0,limit).map(e=>({id:e.id,request_id:e.id.replaceAll("-",""),type:e.type,state:e.state,expires_at:e.expires_at,source:e.source,project:e.project,task:e.task})),next_cursor:all.length>limit?last.created_at+":"+(last.order??0):null};
     } else fail(400,"Unknown operation.");
   } else fail(403,"Unauthorized operation.");
   s.revision++;

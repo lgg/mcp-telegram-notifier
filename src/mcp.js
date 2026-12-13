@@ -126,7 +126,7 @@ function toolMeta(invoking, invoked) {
   return { securitySchemes, _meta: { securitySchemes, "openai/toolInvocation/invoking": invoking, "openai/toolInvocation/invoked": invoked } };
 }
 
-function createMcpServer(principal, req) {
+function createMcpServer(principal, req, disconnectSignal) {
   const server = new McpServer({ name: APP_NAME, version: APP_VERSION });
 
   server.registerTool("get_config_status", {
@@ -252,19 +252,27 @@ function createMcpServer(principal, req) {
     const types=z.array(z.enum(["notification","confirmation","choice","text"])).max(4);
     const route={device_ids:z.array(uid).max(32).optional(),group_ids:z.array(uid).max(32).optional(),profile_id:uid.optional(),all:z.boolean().optional()};
     const common={...route,request_key:z.string().min(8).max(128),title:z.string().max(200),body:z.string().max(4000),ttl_seconds:z.number().int().min(15).max(86400).optional(),source:uid.optional(),project:uid.optional(),task:uid.optional(),correlation_id:uid.optional(),context:z.string().max(2000).optional(),resource_url:z.string().max(2048).optional(),chat_url:z.string().max(2048).optional(),preset_id:uid.optional()};
+    const wait=async(eventId,seconds,signal)=>{
+      const deadline=Date.now()+seconds*1000;
+      while(true){const result=await companions.execute({op:"get",input:{event_id:eventId}},actor);const view=publicRequest(result);if(view.state!=="pending"||Date.now()>=deadline||signal.aborted)return result;
+        await new Promise(resolve=>{let timer;const done=()=>{clearTimeout(timer);signal.removeEventListener("abort",done);resolve();};timer=setTimeout(done,Math.min(1000,Math.max(1,deadline-Date.now())));signal.addEventListener("abort",done,{once:true});if(signal.aborted)done();});}
+    };
+    const requestId=x=>{const v=x.request_id??x.event_id;if(!v)throw new DomainError(400,"Request ID required.");if(x.request_id&&x.event_id&&x.request_id!==x.event_id.replaceAll("-",""))throw new DomainError(400,"Request IDs conflict.");return /^[a-f0-9]{32}$/.test(v)?v.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/,"$1-$2-$3-$4-$5"):v;};
     const register=(name,description,schema,op,map=x=>x,readOnly=false)=>{
-      server.registerTool(name,{title:name.replaceAll("_"," "),description,inputSchema:schema,annotations:{readOnlyHint:readOnly,destructiveHint:!readOnly},...toolMeta("Processing companion request…","Companion operation completed")},async args=>{
+      server.registerTool(name,{title:name.replaceAll("_"," "),description,inputSchema:schema,annotations:{readOnlyHint:readOnly,destructiveHint:!readOnly},...toolMeta("Processing companion request…","Companion operation completed")},async(args,extra)=>{
         try { let input=map(args);
           if(op==="create"&&input.type!=="notification"){const route=input.channel??(COMPANION_ENABLED?"companion":"telegram");if(route!=="companion")input.telegram=await telegramRoute(input.chat_id);input.companions=COMPANION_ENABLED&&route!=="telegram";if(route==="companion"&&!COMPANION_ENABLED)throw new DomainError(409,"Companion channel disabled.");}
           let result=await companions.execute({op,input},actor);
-          if(op==="create"&&result.event){const event=await dispatchInteractive(result.event);result={...result,event:publicRequest(event)};}
+          if(op==="create"&&result.event){let event=await dispatchInteractive(result.event);if(input.wait_seconds>0&&input.type!=="notification")event=await wait(event.id,input.wait_seconds,extra?.signal?AbortSignal.any([disconnectSignal,extra.signal]):disconnectSignal);const view=publicRequest(event);result={ok:true,request_id:view.request_id,state:view.state,decision_current:view.decision_current,...result,event:view};}
           if(op==="get"||op==="cancel"||op==="update"){if(op==="cancel")await terminalTelegram(result);result=publicRequest(result);}
           return toolResponse("Companion operation completed.",result); }
         catch(error){const message=error instanceof DomainError?error.message:"Companion state unavailable.";return toolResponse(message,{ok:false,error:message},true);}
       });
     };
     if(COMPANION_ENABLED){
-    register("create_pairing_invitation","Create a single-use 8-digit native device invitation, valid for five minutes. Share only with the intended device owner.",{},"invite");
+    register("create_pairing_invitation","Create a single-use 8-digit native device invitation, valid for five minutes. Admin grants require explicit confirmation.",{admin:z.boolean().optional(),confirmed:z.boolean().optional()},"invite");
+    register("rename_companion_device","Rename a paired device with a configuration revision.",{device_id:uid,name:z.string().max(100),revision:rev},"rename");
+    register("grant_companion_admin","Grant or remove native management permission; requires explicit user confirmation.",{device_id:uid,admin:z.boolean(),confirmed:z.literal(true),revision:rev},"grant_admin");
     register("list_companion_configuration","Read devices, presets, groups, profiles and revision; no credentials.",{},"config",x=>x,true);
     register("revoke_companion_device","Revoke a paired device and its credential.",{device_id:uid,revision:rev},"revoke");
     register("pause_companion_reception","Pause device or group reception only. Null seconds means indefinite, zero restores.",{device_id:uid.optional(),group_id:uid.optional(),seconds:z.number().int().min(0).max(604800).nullable(),revision:rev},"pause");
@@ -279,20 +287,29 @@ function createMcpServer(principal, req) {
     register("get_companion_event","Read event and delivery receipts by exact ID.",{event_id:uid},"get",x=>x,true);
     }
     if(INTERACTIVE_ENABLED){
-      const interactive={...common,channel:z.enum(["companion","telegram","both"]).optional(),chat_id:z.string().optional()};
+      const interactive={...common,title:common.title.optional(),body:common.body.optional(),question:z.string().min(1).max(1500).optional(),source_service:z.string().max(100).optional(),source_workflow_id:z.string().max(200).optional(),resource_link:z.string().max(500).optional(),risk_level:z.enum(["low","medium","high"]).optional(),channel:z.enum(["companion","telegram","both"]).optional(),chat_id:z.string().optional(),wait_seconds:z.number().int().min(0).max(210).default(0),escalation:z.object({delay_seconds:z.number().int().positive(),device_ids:z.array(uid).min(1).max(32)}).optional()};
+      const normalizeInteractive=(x,type)=>{
+        const title=x.title??(type==="confirmation"?"Confirmation required":type==="choice"?"Choose an option":"Clarification required");
+        const body=x.body??x.question;
+        if(!body)throw new DomainError(400,"Question or body required.");
+        const normalized={...x,type,title,body,source:x.source??x.source_service,task:x.task??x.source_workflow_id,resource_url:x.resource_url??x.resource_link};
+        if(type==="confirmation"){normalized.action=x.action??x.question;if(!normalized.action)throw new DomainError(400,"Exact action required.");normalized.risk=x.risk??x.risk_level;}
+        if(type==="choice"){normalized.choices=x.choices.map((c,i)=>typeof c==="string"?{id:String(i),label:c}:c);}
+        return normalized;
+      };
+      const requestSchema={request_id:z.string().regex(/^[a-f0-9]{32}$/).optional(),event_id:uid.optional()};
       server.registerTool("health_check",{title:"Interactive health",description:"Read interactive transport readiness without secrets.",inputSchema:{},annotations:{readOnlyHint:true},...toolMeta("Checking health…","Health status")},async()=>toolResponse("Interactive health.",{...await interactiveHealth(req),...stateStoreStatus()}));
       server.registerTool("set_webhook",{title:"Set Telegram webhook",description:"Explicitly register this server webhook; refuses unrelated existing URL.",inputSchema:{},annotations:{readOnlyHint:false,destructiveHint:true},...toolMeta("Registering webhook…","Webhook status")},async()=>{try{return toolResponse("Webhook status.",await setInteractiveWebhook(req));}catch(error){return toolResponse("Webhook setup failed.",{ok:false,error:error instanceof DomainError?error.message:"Provider unavailable."},true);}});
-      register("create_confirmation_request","Queue explicit approval/rejection/clarification for a precisely described action. Explicitly choose Telegram, companion or both.",{...interactive,action:z.string().max(2000),risk:z.string().max(1000).optional()},"create",x=>({...x,type:"confirmation"}));
-      register("create_choice_request","Queue a 2–6 choice request for explicitly selected channels.",{...interactive,choices:z.array(z.object({id:uid,label:z.string().max(200)})).min(2).max(6)},"create",x=>({...x,type:"choice"}));
-      register("create_text_request","Queue a nonsecret text request for selected channels.",interactive,"create",x=>({...x,type:"text"}));
-      register("get_request_status","Read exact decision and expiry; an expired decision is not authorization.",{event_id:uid},"get",x=>x,true);
-      server.registerTool("wait_for_response",{title:"Wait for response",description:"Wait for an existing request up to 240 seconds; no downstream action is authorized by waiting alone. Reuse the same ID after timeout.",inputSchema:{event_id:uid,wait_seconds:z.number().int().min(0).max(240).default(240)},annotations:{readOnlyHint:true},...toolMeta("Waiting for response…","Request status")},async(args,extra)=>{
-        const deadline=Date.now()+args.wait_seconds*1000;
-        try{while(true){const result=await companions.execute({op:"get",input:{event_id:args.event_id}},actor);if(result.state!=="pending"||Date.now()>=deadline||extra?.signal?.aborted)return toolResponse("Request status.",publicRequest(result));await new Promise(resolve=>{let timer;const done=()=>{clearTimeout(timer);extra?.signal?.removeEventListener("abort",done);resolve();};timer=setTimeout(done,Math.min(1000,Math.max(1,deadline-Date.now())));extra?.signal?.addEventListener("abort",done,{once:true});if(extra?.signal?.aborted)done();});}}
+      register("create_confirmation_request","Queue explicit approval/rejection/clarification for a precisely described action. Explicitly choose Telegram, companion or both.",{...interactive,action:z.string().max(2000).optional(),risk:z.string().max(1000).optional()},"create",x=>normalizeInteractive(x,"confirmation"));
+      register("create_choice_request","Queue a 2–6 choice request for explicitly selected channels.",{...interactive,choices:z.array(z.union([z.string().min(1).max(64),z.object({id:uid,label:z.string().max(200)})])).min(2).max(6)},"create",x=>normalizeInteractive(x,"choice"));
+      register("create_text_request","Queue a nonsecret text request for selected channels.",interactive,"create",x=>normalizeInteractive(x,"text"));
+      register("get_request_status","Read exact decision and expiry; an expired decision is not authorization.",requestSchema,"get",x=>({event_id:requestId(x)}),true);
+      server.registerTool("wait_for_response",{title:"Wait for response",description:"Wait for an existing request up to 240 seconds; no downstream action is authorized by waiting alone. Reuse the same request ID after timeout.",inputSchema:{...requestSchema,wait_seconds:z.number().int().min(0).max(240).default(240)},annotations:{readOnlyHint:true},...toolMeta("Waiting for response…","Request status")},async(args,extra)=>{
+        try{const signal=extra?.signal?AbortSignal.any([disconnectSignal,extra.signal]):disconnectSignal;return toolResponse("Request status.",publicRequest(await wait(requestId(args),args.wait_seconds,signal)));}
         catch(error){const message=error instanceof DomainError?error.message:"Companion state unavailable.";return toolResponse(message,{ok:false,error:message},true);}
       });
-      register("cancel_request","Cancel an unresolved request.",{event_id:uid},"cancel");
-      register("list_pending_requests","List bounded pending request metadata, without question or answer content.",{limit:z.number().int().min(1).max(100).optional(),cursor:uid.optional(),source:uid.optional()},"pending",x=>x,true);
+      register("cancel_request","Cancel an unresolved request.",requestSchema,"cancel",x=>({event_id:requestId(x)}));
+      register("list_pending_requests","List bounded pending request metadata, without question or answer content.",{limit:z.number().int().min(1).max(100).optional(),cursor:uid.optional(),source:uid.optional(),source_service:uid.optional(),source_workflow_id:z.string().max(200).optional()},"pending",x=>({...x,source:x.source??x.source_service,task:x.source_workflow_id}),true);
     }
   }
   return server;
@@ -341,7 +358,8 @@ export async function handleMcpRequest(req, res) {
     }
   }
   if (res.destroyed) return;
-  const server = createMcpServer(principal, req);
+  const disconnect=new AbortController();res.once("close",()=>disconnect.abort());
+  const server = createMcpServer(principal, req, disconnect.signal);
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on("close", () => { transport.close(); server.close(); });
   try {

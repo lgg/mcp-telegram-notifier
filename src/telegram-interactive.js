@@ -1,5 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
-import { INTERACTIVE_ENABLED, TELEGRAM_WEBHOOK_SECRET, TELEGRAM_DECISION_MAKER_IDS, getExternalBaseUrl } from "./config.js";
+import { INTERACTIVE_ENABLED, COMPANION_ENABLED, TELEGRAM_WEBHOOK_SECRET, TELEGRAM_DECISION_MAKER_IDS, getExternalBaseUrl } from "./config.js";
 import { telegramInteraction, sanitizeAndAuthorizeChatId } from "./telegram.js";
 import { companions } from "./companion-service.js";
 import { DomainError } from "./companion-domain.js";
@@ -55,7 +55,10 @@ export async function dispatchInteractive(e){
   return completed;
 }
 export function publicRequest(e){
-  const {telegram,...rest}=e;
+  const {telegram,escalation,order,...rest}=e;
+  rest.request_id=e.id.replaceAll("-","");
+  rest.decision_current=e.state==="answered"&&e.expires_at>Date.now();
+  if(e.state==="pending"&&telegram?.state==="delivery_failed"&&!e.recipients.length&&!escalation)rest.state="delivery_failed";
   if(telegram)rest.telegram_delivery={state:telegram.state};
   if(rest.decision){const {sender_id,...decision}=rest.decision;rest.decision=decision;}
   return rest;
@@ -72,7 +75,7 @@ export async function terminalTelegram(e){
   }catch{}
 }
 export function startInteractiveMaintenance(){
-  if(!INTERACTIVE_ENABLED)return ()=>{};
+  if(!INTERACTIVE_ENABLED&&!COMPANION_ENABLED)return ()=>{};
   let busy=false;
   const timer=setInterval(async()=>{if(busy)return;busy=true;try{const events=await companions.execute({op:"sweep"},{kind:"maintenance"});for(const e of events)await terminalTelegram(e);}catch{}finally{busy=false;}},30000);
   timer.unref();return ()=>clearInterval(timer);
