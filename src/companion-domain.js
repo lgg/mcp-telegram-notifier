@@ -370,7 +370,11 @@ export function transition(previous,command,actor,now=Date.now()) {
       if(input.update_id!==undefined){
         if(!Number.isSafeInteger(input.update_id)||input.update_id<0)fail(400,"Invalid update ID.");
         updateKey=hash(t.bot_id+":"+input.update_id);
-        binding=hash(JSON.stringify([e.id,input.chat_id,input.sender_id,input.message_id,callback?"callback":"reply",callback?input.index:input.part_message_id]));
+        // A single-step callback replay may carry a different button index:
+        // return the first committed decision, never apply another action.
+        // Collected callbacks additionally bind the exact action so a retired
+        // acknowledgement cannot be reused for a different Finish/Continue.
+        binding=hash(JSON.stringify([e.id,input.chat_id,input.sender_id,input.message_id,callback?"callback":"reply",callback?(e.reply_mode==="collect"?input.index:null):input.part_message_id]));
         const previous=own(s.telegram_updates,updateKey);
         if(previous){
           if(previous.event_id!==e.id)fail(409,"Telegram update already processed.");

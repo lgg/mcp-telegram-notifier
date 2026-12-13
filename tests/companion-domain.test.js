@@ -189,7 +189,12 @@ test("Telegram update replay cannot change the first decision",()=>{
   run("telegram_outcome",{event_id:e.id,state:"accepted",message_id:7},tg);
   const input={event_id:e.id,chat_id:"123",sender_id:"42",bot_id:"99",message_id:7,nonce:claim.telegram.nonce,index:0,update_id:42};
   assert.equal(run("telegram_answer",input,tg).decision.kind,"approve");
-  assert.equal(run("telegram_answer",{...input,index:1},tg).decision.kind,"approve");
+  const first=run("get",{event_id:e.id});
+  const replay=run("telegram_answer",{...input,index:1},tg);
+  assert.deepEqual(replay.decision,first.decision);
+  assert.equal(replay.revision,first.revision);
+  assert.throws(()=>run("telegram_answer",{...input,sender_id:"43"},tg),/Unauthorized/);
+  assert.throws(()=>run("telegram_answer",{...input,message_id:8},tg),/Unauthorized/);
   assert.throws(()=>run("telegram_answer",{...input,update_id:43},tg),/no longer/);
 });
 test("one-time reminder reaches only existing eligible recipients without changing TTL",()=>{
