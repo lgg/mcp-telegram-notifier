@@ -59,7 +59,7 @@ public partial class MainWindow:Window {
     }
     void SaveActions(){try{Vault.WritePrivate("local-actions.bin",localActions);}catch{Status.Text=Strings.Get("ui.local.actions.save.failed");}}
     void ResetActions(){localActions.Clear();acknowledgementsInFlight.Clear();SaveActions();}
-    bool Eligible(Event e)=>connected&&device is Device target&&e.Active(now)&&target.Accepts(e.Type)&&target.PausedUntil!=-1&&target.PausedUntil<=now&&(!e.Interactive||prefs.Interactive);
+    bool Eligible(Event e)=>connected&&device is Device target&&Protocol.CanPresent(e,target,now,prefs.Interactive);
     void Tick(){
         if(playingId!=null&&playingDeadline<=now)StopAudio();
         if(localActions.Prune(now))SaveActions();
@@ -126,7 +126,7 @@ public partial class MainWindow:Window {
                 }
             }
         }
-        if(playingId!=null&&(!events.TryGetValue(playingId,out var playing)||!playing.Active(now)||!s.Device.Accepts(playing.Type)||s.Device.PausedUntil==-1||s.Device.PausedUntil>now))StopAudio();
+        if(playingId!=null&&(!events.TryGetValue(playingId,out var playing)||!Protocol.CanPresent(playing,s.Device,now,prefs.Interactive)))StopAudio();
         if(localActions.Prune(now))SaveActions();
         Vault.WritePrivate("history.bin",localHistory);
         Render();
@@ -144,7 +144,7 @@ public partial class MainWindow:Window {
                 foreach(var e in group)panel.Children.Add(Card(e,inbox&&connected,false,!inbox));
             }
         }
-        Fill(Inbox,events.Values.Where(x=>x.Interactive&&x.Active(now)&&prefs.Interactive&&(device?.Accepts(x.Type)??!connected)&&LocalHistory.Matches(x,InboxFilter.Text)).OrderBy(x=>x.ExpiresAt),GroupMode(InboxGrouping.SelectedIndex),true);
+        Fill(Inbox,events.Values.Where(x=>x.Interactive&&x.Active(now)&&x.Receipt.State!="suppressed"&&prefs.Interactive&&(device?.Accepts(x.Type)??!connected)&&LocalHistory.Matches(x,InboxFilter.Text)).OrderBy(x=>x.ExpiresAt),GroupMode(InboxGrouping.SelectedIndex),true);
         Fill(History,localHistory.Items.Values.Where(x=>LocalHistory.Matches(x,Filter.Text)).OrderByDescending(x=>x.ObservedAt??x.CreatedAt),GroupMode(HistoryGrouping.SelectedIndex),false);
         if(Inbox.Children.Count==0)Inbox.Children.Add(new TextBlock{Text=Strings.Get("ui.no.pending.requests")});if(History.Children.Count==0)History.Children.Add(new TextBlock{Text=Strings.Get("ui.no.notifications.yet")});
     }
@@ -180,7 +180,7 @@ public partial class MainWindow:Window {
         }
         return new Border{Child=p,Background=(Brush)FindResource("Surface"),Padding=new Thickness(14),CornerRadius=new CornerRadius(10),Margin=new Thickness(0,0,0,10)};
     }
-    async Task<bool> Answer(Event e,string kind,string? value){if(!connected||!e.Active(now)||!prefs.Interactive||device?.Accepts(e.Type)!=true)return false;try{await connection.Post("answer",value is null?new Dictionary<string,object>{{"event_id",e.Id},{"kind",kind}}:new Dictionary<string,object>{{"event_id",e.Id},{"kind",kind},{"value",value}},session?.Token??CancellationToken.None);Status.Text=Strings.Get("ui.response.recorded");return true;}catch{Status.Text=Strings.Get("ui.response.not.confirmed.synchronize.before.retrying");return false;}}
+    async Task<bool> Answer(Event e,string kind,string? value){if(!connected||device==null||!events.TryGetValue(e.Id,out var current)||!Protocol.CanAnswer(current,device,now,prefs.Interactive))return false;try{await connection.Post("answer",value is null?new Dictionary<string,object>{{"event_id",e.Id},{"kind",kind}}:new Dictionary<string,object>{{"event_id",e.Id},{"kind",kind},{"value",value}},session?.Token??CancellationToken.None);Status.Text=Strings.Get("ui.response.recorded");return true;}catch{Status.Text=Strings.Get("ui.response.not.confirmed.synchronize.before.retrying");return false;}}
     void FlushPosition(){if(!positionSave.IsEnabled)return;positionSave.Stop();try{Save();}catch{Status.Text=Strings.Get("ui.local.actions.save.failed");}}
     void ShowOverlay(Event e){
         overlay?.Close();var w=new Window{Title=Strings.Get("app"),Width=360,SizeToContent=SizeToContent.Height,Topmost=true,ShowInTaskbar=false,ShowActivated=false,WindowStyle=WindowStyle.ToolWindow,ResizeMode=ResizeMode.NoResize,Background=(Brush)FindResource("Panel"),Foreground=(Brush)FindResource("Ink"),Tag=e.Id};

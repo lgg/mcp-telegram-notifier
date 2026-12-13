@@ -91,15 +91,16 @@ class MainActivity:ComponentActivity(){
                                 OutlinedTextField(filter,{filter=it},label={Text(L10n.t("history.search"))},modifier=Modifier.fillMaxWidth())
                                 Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){listOf("none","project","task","source").forEach{mode->FilterChip(selected=grouping==mode,onClick={grouping=mode},label={Text(L10n.t("history.group."+mode))})}}
                             }}
-                            val selected=(if(tab==0)events else history).filter{(tab!=0||it.interactive&&it.active(now)&&interactive)&&HistoryPolicy.matches(it,filter)}.sortedByDescending{it.observedAt?:it.createdAt}
+                            val selected=(if(tab==0)events else history).filter{(tab!=0||it.receipt!="suppressed"&&it.interactive&&it.active(now)&&interactive)&&HistoryPolicy.matches(it,filter)}.sortedByDescending{it.observedAt?:it.createdAt}
                             if(selected.isEmpty())item{Text(L10n.t(if(tab==0)"history.empty.inbox" else "history.empty.history"))}
                             val groups=selected.groupBy{HistoryPolicy.group(it,grouping)}
                             groups.forEach{(group,records)->
                                 if(grouping!="none")item{Text(group?:L10n.t("history.unassigned"),style=MaterialTheme.typography.titleMedium)}
                                 items(records,key={it.id}){e->
                                     val delete: (()->Unit)? = if(tab==1) { { scope.launch { try{RuntimeState.history.value=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){historyStore.delete(e.id)}}catch(_:Exception){message=L10n.t("history.delete.failed")} }; Unit } } else null
-                                    EventCard(e,now,tab==0&&status=="Connected"&&e.type in effectiveTypes,delete){kind,value->
-                                    try{api().post("answer",JSONObject().put("event_id",e.id).put("kind",kind).apply{value?.let{put("value",it)}});message=L10n.t("ui.response.recorded");true}catch(_:Exception){message=L10n.t("ui.response.not.confirmed.wait.for.synchronization");false}
+                                    EventCard(e,now,tab==0&&status=="Connected"&&Policy.canAnswer(e,now,effectiveTypes,interactive),delete){kind,value->
+                                    val latest=RuntimeState.events.value.firstOrNull{it.id==e.id}
+                                    if(latest==null||RuntimeState.status.value!="Connected"||!Policy.canAnswer(latest,System.currentTimeMillis(),RuntimeState.effectiveTypes.value,prefs.getBoolean("interactive",false)))false else try{api().post("answer",JSONObject().put("event_id",e.id).put("kind",kind).apply{value?.let{put("value",it)}});message=L10n.t("ui.response.recorded");true}catch(_:Exception){message=L10n.t("ui.response.not.confirmed.wait.for.synchronization");false}
                                 }}
                             }
                         }

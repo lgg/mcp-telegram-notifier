@@ -272,6 +272,8 @@ test("local reception opt-outs intersect central subscriptions and do not replay
   const recovered=run("reception",{enabled:true,types:["notification","confirmation"]},actor);
   assert.deepEqual(recovered.effective_types,["confirmation"]);
   assert.deepEqual(recovered.types,["confirmation"]);
+  assert.throws(()=>run("answer",{event_id:e.id,kind:"approve"},actor),/not an eligible/);
+  assert.equal(run("answer",{event_id:e.id,kind:"approve"},{kind:"device",token:q.token}).state,"answered");
 });
 
 test("admin edits central subscriptions without overriding local opt-outs",()=>{

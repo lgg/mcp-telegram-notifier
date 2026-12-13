@@ -13,6 +13,8 @@ object Policy {
         return u.toString().trimEnd('/')
     }
     fun link(s:String?):String?=try{s?.let{val u=URI(it);if(u.scheme in listOf("https","http")&&u.host!=null&&u.userInfo==null)u.toString() else null}}catch(_:Exception){null}
+    fun canAnswer(e:Event,now:Long,types:Set<String>,interactive:Boolean)=e.interactive&&e.active(now)&&e.receipt!="suppressed"&&e.type in types&&interactive
+    fun canPresent(e:Event,now:Long,types:Set<String>,pause:Long,interactive:Boolean)=e.active(now)&&e.receipt!="suppressed"&&e.receipt!="acknowledged"&&e.type in types&&pause!=-1L&&pause<=now&&(!e.interactive||interactive)
     fun reminder(e:Event,now:Long,seen:Boolean,types:Set<String>,pause:Long,interactive:Boolean)=
         !seen&&e.interactive&&e.reminderAt!=null&&e.reminderAt<=now&&e.active(now)&&e.receipt!="suppressed"&&e.type in types&&pause!=-1L&&pause<=now&&interactive
     fun alert(e:Event,now:Long,seen:Boolean,types:Set<String>,pause:Long,interactive:Boolean)=

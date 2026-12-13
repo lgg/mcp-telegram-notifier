@@ -78,7 +78,7 @@ class DirectService:Service(){
         audio.stop(id)
         if(kind=="stop")return
         val now=System.currentTimeMillis();val deadline=PresetPolicy.deadline(e,applied(e))
-        if(!e.active(now)||deadline<=now){manager.cancel(id,2);return}
+        if(!Policy.canPresent(e,now,RuntimeState.effectiveTypes.value,0,vault.prefs.getBoolean("interactive",false))||deadline<=now){manager.cancel(id,2);return}
         if(kind=="ack"&&!e.interactive){if(runCatching{localActions.set(id,-1,e.expiresAt)}.isFailure){RuntimeState.status.value="Local action could not be saved";return};manager.cancel(id,2);snoozeJobs.remove(id)?.cancel();reconcileAck(e)}
         if(kind=="snooze"){
             snoozeJobs.remove(id)?.cancel()
@@ -155,7 +155,7 @@ class DirectService:Service(){
                     if(RuntimeState.status.value!="Connected"){RuntimeState.status.value="Connected";delaySeconds=1;QuickControls.refresh(this)}
                     runCatching{RuntimeState.history.value=HistoryStore(this).merge(snapshot.events,vault.prefs.getInt("historyDays",2))}
                     val liveIds=snapshot.events.map{it.id}.toSet()
-                    audio.retain(snapshot.events.filter{it.active(System.currentTimeMillis())&&it.receipt!="acknowledged"&&it.type in snapshot.types&&(!it.interactive||vault.prefs.getBoolean("interactive",false))&&snapshot.pause!=-1L&&snapshot.pause<=System.currentTimeMillis()}.map{it.id}.toSet())
+                    audio.retain(snapshot.events.filter{Policy.canPresent(it,System.currentTimeMillis(),snapshot.types,snapshot.pause,vault.prefs.getBoolean("interactive",false))}.map{it.id}.toSet())
                     displayedRevisions.keys.filter{it !in liveIds}.forEach{manager.cancel(it,2);displayedRevisions.remove(it)}
                     val seen=vault.prefs.getStringSet("seen",emptySet())!!.filter{it.substringBefore(":") in liveIds}.toMutableSet()
                     val now=System.currentTimeMillis()
@@ -169,7 +169,7 @@ class DirectService:Service(){
                         val reminderKey=e.id+":reminder"
                         val reminder=Policy.reminder(e,now,reminderKey in seen,snapshot.types,snapshot.pause,interactive)
                         val update=!replay&&!reminder&&displayedRevisions[e.id]?.let{e.revision>it}==true
-                        if(e.type !in snapshot.types || (e.interactive&&!interactive) || snapshot.pause==-1L || snapshot.pause>now){manager.cancel(e.id,2);continue}
+                        if(!Policy.canPresent(e,now,snapshot.types,snapshot.pause,interactive)){manager.cancel(e.id,2);audio.stop(e.id);continue}
                         if(!replay&&!reminder&&!update&&!Policy.alert(e,now,e.id in seen,snapshot.types,snapshot.pause,interactive))continue
                         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)continue
                         if(!manager.areNotificationsEnabled())continue

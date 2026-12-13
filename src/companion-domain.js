@@ -165,7 +165,7 @@ function applyDecision(e,input,now,identity) {
 }
 function answer(s,d,input,now) {
   const e=getEvent(s,input.event_id);
-  if(!e.recipients.includes(d.id)||!acceptsType(d,e.type)) fail(403,"Device is not an eligible responder.");
+  if(!e.recipients.includes(d.id)||!acceptsType(d,e.type)||e.receipts[d.id]?.state==="suppressed") fail(403,"Device is not an eligible responder.");
   applyDecision(e,input,now,{device_id:d.id});
   return visibleEvent(e,d);
 }
