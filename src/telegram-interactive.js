@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { legacyView } from "./legacy-compat.js";
 import { publicReplyPart } from "./reply-collection-view.js";
-import { renderTelegram, telegramMarkup, telegramCopy, isCollected } from "./telegram-presentation.js";
+import { renderTelegram, telegramMarkup, telegramCopy, isCollected, renderCollectionAck } from "./telegram-presentation.js";
 import { INTERACTIVE_ENABLED, COMPANION_ENABLED, TELEGRAM_WEBHOOK_SECRET, TELEGRAM_DECISION_MAKER_IDS, getExternalBaseUrl } from "./config.js";
 import { telegramInteraction, sanitizeAndAuthorizeChatId } from "./telegram.js";
 import { companions } from "./companion-service.js";
@@ -43,8 +43,8 @@ export async function telegramNotificationRoute(chatId){
   if(!/^-?\d{1,20}$/.test(id))throw new DomainError(400,"Routed delivery requires a numeric chat ID.");
   return {chat_id:id,sender_ids:[],bot_id:await bot()};
 }
-export async function reconcileNotification(e){
-  if(!(e.type==="notification"?COMPANION_ENABLED:isCollected(e)&&INTERACTIVE_ENABLED)||e.state!=="pending"||e.telegram?.state!=="accepted"||(e.telegram.edited_revision??1)>=e.revision)return e;
+async function reconcileOriginal(e){
+  if(!(e.type==="notification"?COMPANION_ENABLED:isCollected(e)&&INTERACTIVE_ENABLED)||e.state!=="pending"||e.telegram?.state!=="accepted"||(e.telegram.edited_revision??1)>=e.revision||(e.telegram.edit_retry_at??0)>Date.now())return e;
   let claimed;
   try{claimed=await companions.execute({op:"telegram_edit_claim",input:{event_id:e.id}},actor);}catch(error){if(error instanceof DomainError&&error.status===409)return e;throw error;}
   let ok=false;
@@ -57,6 +57,34 @@ export async function reconcileNotification(e){
   const updated=await companions.execute({op:"telegram_edit_outcome",input:{event_id:e.id,claim_id:claimed.telegram.edit_claim.id,ok}},actor);
   if(updated.state!=="pending")await terminalTelegram(updated);
   return updated;
+}
+async function reconcileCollectionAck(event){
+  let e=event;if(!isCollected(e)||!e.telegram?.ack||e.telegram.state!=="accepted")return e;
+  const ack=e.telegram.ack;
+  if(e.state==="pending"&&ack.handled<ack.version&&!ack.claim){
+    let claimed;
+    try{claimed=await companions.execute({op:"telegram_ack_claim",input:{event_id:e.id}},actor);}catch(error){if(!(error instanceof DomainError&&error.status===409))throw error;}
+    if(claimed){
+      const t=claimed.telegram,claim=t.ack.claim;let state="uncertain",message_id;
+      try{
+        const sent=await telegramInteraction("sendMessage",{chat_id:t.chat_id,text:renderCollectionAck(claimed),parse_mode:"HTML",disable_notification:true,link_preview_options:{is_disabled:true},reply_parameters:{message_id:claim.reply_to,allow_sending_without_reply:false},reply_markup:telegramMarkup(claimed)});
+        if(String(sent.chat?.id)===t.chat_id&&Number.isSafeInteger(sent.message_id)&&sent.message_id>0){state="accepted";message_id=sent.message_id;}
+      }catch(error){if(error?.definite===true)state="delivery_failed";}
+      e=await companions.execute({op:"telegram_ack_outcome",input:{event_id:e.id,claim_id:claim.id,state,message_id}},actor);
+    }
+  }
+  const current=e.telegram.ack,retire=[...new Set([...current.retire_ids,...(e.state!=="pending"&&current.latest_id?[current.latest_id]:[])])];
+  for(const message_id of retire){
+    try{
+      await telegramInteraction("editMessageReplyMarkup",{chat_id:e.telegram.chat_id,message_id,reply_markup:{inline_keyboard:[]}});
+    }catch(error){if(error?.code!=="MESSAGE_NOT_MODIFIED")continue;}
+    try{e=await companions.execute({op:"telegram_ack_retired",input:{event_id:e.id,message_id}},actor);}catch(error){if(!(error instanceof DomainError&&error.status===409))throw error;}
+  }
+  return e;
+}
+export async function reconcileNotification(e){
+  const updated=await reconcileOriginal(e);
+  return isCollected(updated)?reconcileCollectionAck(updated):updated;
 }
 export async function dispatchInteractive(e){
   if(!e.telegram||e.telegram.state!=="queued"||(e.type==="notification"?!COMPANION_ENABLED:!INTERACTIVE_ENABLED))return e;
@@ -91,6 +119,7 @@ export function publicRequest(e){
   return rest;
 }
 export async function terminalTelegram(e){
+  if(e?.state!=="pending"&&e?.telegram?.ack)try{e=await reconcileCollectionAck(e);}catch{}
   const t=e?.telegram;if(!t||e.type==="notification"||t.state!=="accepted"||e.state==="pending"||t.terminal_updated||t.edit_claim)return;
   try{
     if(e.type==="text"&&!isCollected(e)){
@@ -114,8 +143,8 @@ export async function terminalTelegram(e){
       }
     }
     else {
-      try{await telegramInteraction("editMessageText",{chat_id:t.chat_id,message_id:t.message_id,text:renderTelegram(e,{terminal:true}),parse_mode:"HTML",link_preview_options:{is_disabled:true},reply_markup:{inline_keyboard:[],...(isCollected(e)?{force_reply:true}:{})}});}
-      catch(error){if(error?.code!=="MESSAGE_NOT_MODIFIED")try{await telegramInteraction("editMessageReplyMarkup",{chat_id:t.chat_id,message_id:t.message_id,reply_markup:{inline_keyboard:[],...(isCollected(e)?{force_reply:true}:{})}});}catch(fallback){if(fallback?.code!=="MESSAGE_NOT_MODIFIED")throw fallback;}}
+      try{await telegramInteraction("editMessageText",{chat_id:t.chat_id,message_id:t.message_id,text:renderTelegram(e,{terminal:true}),parse_mode:"HTML",link_preview_options:{is_disabled:true},reply_markup:{inline_keyboard:[]}});}
+      catch(error){if(error?.code!=="MESSAGE_NOT_MODIFIED")try{await telegramInteraction("editMessageReplyMarkup",{chat_id:t.chat_id,message_id:t.message_id,reply_markup:{inline_keyboard:[]}});}catch(fallback){if(fallback?.code!=="MESSAGE_NOT_MODIFIED")throw fallback;}}
     }
     await companions.execute({op:"telegram_terminal_updated",input:{event_id:e.id}},actor);
   }catch{}

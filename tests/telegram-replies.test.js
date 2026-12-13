@@ -147,3 +147,24 @@ test("private recognizer accepts only configured endpoint and bounded valid resp
   assert.equal(a.run("store_reply_transcript",{...args,text:"ignored duplicate"}).text,"Привет");
   a.run("cancel",{event_id:a.e.id});assert.throws(()=>a.run("store_reply_transcript",args),/unavailable/);
 });
+
+test("collection acknowledgement targets are exact; finish command is explicit and bounded",()=>{
+  const a=fixture();a.part();
+  const claim=a.run("telegram_ack_claim",{event_id:a.e.id},a.telegram).telegram.ack.claim;
+  a.run("telegram_ack_outcome",{event_id:a.e.id,claim_id:claim.id,state:"accepted",message_id:30},a.telegram);
+  assert.throws(()=>a.part({message_id:31,part_message_id:21}),/unavailable/);
+  assert.throws(()=>a.part({message_id:30,part_message_id:21,sender_id:"43"}),/Another authorized/);
+  a.part({message_id:30,part_message_id:21,value:"finish is just a word"});assert.equal(a.status().state,"pending");
+  const next=a.run("telegram_ack_claim",{event_id:a.e.id},a.telegram).telegram.ack.claim;
+  a.run("telegram_ack_outcome",{event_id:a.e.id,claim_id:next.id,state:"accepted",message_id:31},a.telegram);
+  assert.throws(()=>a.action(0,{message_id:30}),/Unauthorized/);
+  a.part({message_id:30,part_message_id:22,value:"/finish"});
+  const before=a.status();assert.equal(before.telegram.collection.parts.length,2);assert.equal(before.state,"pending");
+  a.part({message_id:31,part_message_id:23,value:"/finish"});assert.equal(a.status().telegram.ack.version,before.telegram.ack.version);
+  const finish=a.run("telegram_ack_claim",{event_id:a.e.id},a.telegram).telegram.ack.claim;
+  assert.equal(finish.finish_prompt,true);
+  a.run("telegram_ack_outcome",{event_id:a.e.id,claim_id:finish.id,state:"accepted",message_id:32},a.telegram);
+  assert.equal(a.action(0,{message_id:32}).state,"answered");
+  const cleared=a.run("telegram_ack_retired",{event_id:a.e.id,message_id:32},a.telegram);
+  assert.equal(cleared.telegram.ack.latest_id,undefined);
+});

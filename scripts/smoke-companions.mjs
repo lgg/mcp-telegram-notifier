@@ -128,7 +128,7 @@ try{
   await sendPart(17,114,{photo:[{file_id:"fixture_photo",file_size:photoBytes.length}]});
   let waiting=await status();assert.equal(waiting.state,"pending");assert.equal(waiting.reply_collection.part_count,3);
   assert.equal(waiting.reply_collection.attachment_count,2);assert.equal(waiting.reply_collection.parts,undefined);
-  assert.equal(messages.size,2);
+  assert.equal(messages.size,5);
   assert.ok(messages.get(mid).text.includes("3 / 10"));
   await tool("get_reply_attachment",{request_id:gathered.request_id,part_id:"unknown"},true);
   const firstPage=await tool("get_reply_parts",{request_id:gathered.request_id,limit:2});
@@ -140,12 +140,17 @@ try{
   assert.equal(early.isError??false,false);assert.deepEqual(Buffer.from(early.content[1].resource.blob,"base64"),replyBytes);
   const idle=await tool("get_reply_parts",{request_id:gathered.request_id,after:3,wait_seconds:0});assert.equal(idle.parts.length,0);assert.equal(idle.complete,false);
   const earlyVoiceUpdate=19;
-  await sendPart(earlyVoiceUpdate,115,{voice:{file_id:"fixture_voice",file_size:voiceBytes.length,duration:1,mime_type:"audio/ogg"}});
+  const latestBeforeVoice=seq;
+  await sendPart(earlyVoiceUpdate,115,{voice:{file_id:"fixture_voice",file_size:voiceBytes.length,duration:1,mime_type:"audio/ogg"}},42,latestBeforeVoice);
+  assert.equal(messages.get(latestBeforeVoice).reply_markup.inline_keyboard.length,0);
   const voicePage=await tool("get_reply_parts",{request_id:gathered.request_id,after:3});assert.equal(voicePage.parts.length,1);assert.equal(voicePage.parts[0].attachment.kind,"voice");
   const voice=await call("tools/call",{name:"get_reply_attachment",arguments:{request_id:gathered.request_id,part_id:voicePage.parts[0].id}});assert.equal(voice.content[1].type,"audio");assert.deepEqual(Buffer.from(voice.content[1].data,"base64"),voiceBytes);
+  await sendPart(20,116,{text:"/finish"},42,seq);const finishAck=seq;
+  assert.ok(messages.get(finishAck).text.includes("Завершить ответ?"));assert.equal((await status()).reply_collection.part_count,4);
   await stop();await start();
   assert.equal((await status()).reply_collection.part_count,4);
-  await action(18,0);const final=await status();
+  await post("/telegram/interactive/webhook",{update_id:21,callback_query:{id:"finish-ack",from:{id:42},message:{message_id:finishAck,chat:{id:123},from:{id:99}},data:messages.get(finishAck).reply_markup.inline_keyboard[0][0].callback_data}},null,200,secretHeader);const final=await status();
+  assert.equal(messages.get(finishAck).reply_markup.inline_keyboard.length,0);
   assert.equal(final.state,"answered");assert.equal(final.decision.value,"first\n\nsecond");
   assert.equal(final.reply_collection.parts.length,4);assert.ok(!JSON.stringify(final).includes("fixture_document"));
   assert.equal(messages.get(mid).reply_markup.inline_keyboard.length,0);
@@ -164,7 +169,7 @@ try{
   await db.set(prefix+"oauth:client:"+otherClient,JSON.stringify({clientId:otherClient,clientName:"Other fixture",redirectUris:["https://example.test/redirect"],createdAt:1}));
   await db.set(prefix+"oauth:access:"+sha(otherToken),JSON.stringify({...record,clientId:otherClient}),{EX:3600});
   const priorAccess=access;access=otherToken;try{await tool("get_reply_attachment",{request_id:gathered.request_id,part_id:doc.id},true);}finally{access=priorAccess;}
-  assert.equal(messages.size,2);
+  assert.equal(messages.size,7);
   console.log("Collected reply webhook, durable progress, terminal keyboard and actual attachment bytes verified");
   const payload=Buffer.alloc(128,0x5a);
   const upload=await tool("create_document_upload",{filename:"fixture.bin",size_bytes:payload.length,sha256:sha(payload)});

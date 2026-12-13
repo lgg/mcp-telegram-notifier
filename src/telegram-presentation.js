@@ -4,8 +4,8 @@ import { REPLY_LIMITS, REPLY_MAX_PARTS } from "./reply-limits.js";
 import { formatDeadline } from "./presentation-preferences.js";
 const esc=v=>String(v??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
 const copy={
- en:{approve:"✅ Approve",reject:"❌ Reject",clarify:"🟡 Clarify",finish:"✅ Finish reply",more:"➕ Add more",reply:"Reply directly to this message with text, a photo or a document. Text, photo, document or voice/audio. Select Finish reply only when done.",single:"Reply to this message with your answer.",received:"Received",parts:"parts",deadline:"Until",project:"Project",source:"Source",task:"Task",action:"Action",risk:"Risk",context:"Context",progress:"Progress",link:"Resource",chat:"Chat",answered:"✅ Response recorded",cancelled:"⚪ Request cancelled",expired:"⌛ Request expired",delivery_failed:"❌ Delivery failed",pending:"⏳ Awaiting response",nonsecret:"Nonsecret response",recorded:"Part received.",continue:"Send another reply to the original message.",empty:"Send at least one reply before finishing."},
- ru:{approve:"✅ Подтвердить",reject:"❌ Отклонить",clarify:"🟡 Уточнить",finish:"✅ Завершить ответ",more:"➕ Добавить ещё",reply:"Ответьте именно на это сообщение текстом, фото или документом. Можно прислать голосовое или аудиофайл. Когда всё готово, нажмите «Завершить ответ».",single:"Ответьте на это сообщение.",received:"Получено",parts:"частей",deadline:"До",project:"Проект",source:"Источник",task:"Задача",action:"Действие",risk:"Риск",context:"Контекст",progress:"Прогресс",link:"Ресурс",chat:"Чат",answered:"✅ Ответ принят",cancelled:"⚪ Запрос отменён",expired:"⌛ Срок истёк",delivery_failed:"❌ Ошибка доставки",pending:"⏳ Ожидается ответ",nonsecret:"Ответ без секретов",recorded:"Часть получена.",continue:"Отправьте ещё один ответ на исходное сообщение.",empty:"Сначала отправьте хотя бы один ответ."}
+ en:{approve:"✅ Approve",reject:"❌ Reject",clarify:"🟡 Clarify",finish:"✅ Finish reply",more:"➕ Add more",reply:"Reply directly to this message with text, a photo or a document. Text, photo, document or voice/audio. Select Finish reply only when done.",single:"Reply to this message with your answer.",received:"Received",parts:"parts",deadline:"Until",project:"Project",source:"Source",task:"Task",action:"Action",risk:"Risk",context:"Context",progress:"Progress",link:"Resource",chat:"Chat",answered:"✅ Response recorded",cancelled:"⚪ Request cancelled",expired:"⌛ Request expired",delivery_failed:"❌ Delivery failed",pending:"⏳ Awaiting response",nonsecret:"Nonsecret response",recorded:"Part received.",continue:"Send another reply to this card or the original message.",empty:"Send at least one reply before finishing."},
+ ru:{approve:"✅ Подтвердить",reject:"❌ Отклонить",clarify:"🟡 Уточнить",finish:"✅ Завершить ответ",more:"➕ Добавить ещё",reply:"Ответьте именно на это сообщение текстом, фото или документом. Можно прислать голосовое или аудиофайл. Когда всё готово, нажмите «Завершить ответ».",single:"Ответьте на это сообщение.",received:"Получено",parts:"частей",deadline:"До",project:"Проект",source:"Источник",task:"Задача",action:"Действие",risk:"Риск",context:"Контекст",progress:"Прогресс",link:"Ресурс",chat:"Чат",answered:"✅ Ответ принят",cancelled:"⚪ Запрос отменён",expired:"⌛ Срок истёк",delivery_failed:"❌ Ошибка доставки",pending:"⏳ Ожидается ответ",nonsecret:"Ответ без секретов",recorded:"Часть получена.",continue:"Ответьте ещё раз на это или исходное сообщение.",empty:"Сначала отправьте хотя бы один ответ."}
 };
 export const telegramCopy=e=>e.locale==="ru"?copy.ru:copy.en;
 export function isCollected(e){return e.type==="text"&&e.reply_mode==="collect";}
@@ -36,7 +36,14 @@ export function telegramMarkup(e){
  const c=telegramCopy(e);
  if(e.type==="text"&&!isCollected(e))return {force_reply:true,selective:false,input_field_placeholder:c.nonsecret};
  const button=(text,index,style)=>({text,callback_data:"n:"+e.id+":"+e.telegram.nonce+":"+index,...(style?{style}:{})});
- if(isCollected(e))return {inline_keyboard:[[button(c.finish,0,"success")],[button(c.more,1,"primary")]],force_reply:true};
+ if(isCollected(e))return {inline_keyboard:[[button(c.finish,0,"success")],[button(c.more,1,"primary")]]};
  if(e.type==="confirmation")return {inline_keyboard:[[button(c.approve,0,"success")],[button(c.reject,1,"danger")],[button(c.clarify,2)]]};
  return {inline_keyboard:e.choices.map((x,i)=>[button(x.label,i)])};
+}
+
+export function renderCollectionAck(e){
+  const a=e.telegram.ack.claim,c=telegramCopy(e),ru=e.locale==="ru";
+  const title=a.finish_prompt?(ru?"Завершить ответ?":"Finish this reply?"):(ru?"Часть ответа получена":"Reply part accepted");
+  const count=ru?`${a.part_count} / ${REPLY_MAX_PARTS} частей · ${a.attachment_count} вложений`:`${a.part_count} / ${REPLY_MAX_PARTS} parts · ${a.attachment_count} attachments`;
+  return "<b>"+esc(title)+"</b>\n"+esc(count)+"\n\n"+(ru?"Можно ответить на это сообщение или нажать «Завершить ответ».":"Reply to this message to add more, or choose Finish reply.");
 }
