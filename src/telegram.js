@@ -8,12 +8,16 @@ import {
   MAX_MESSAGE_LENGTH,
   MAX_PHOTO_BYTES,
   TELEGRAM_BOT_TOKEN,
+  TELEGRAM_API_BASE,
+  UPLOAD_SEND_TIMEOUT_MS,
   TELEGRAM_MIN_INTERVAL_MS,
   TELEGRAM_TIMEOUT_MS,
   isValidHttpUrl
 } from "./config.js";
 
 import { BoundedSpacing } from "./admission.js";
+import { createReadStream } from "node:fs";
+import { documentMultipart } from "./telegram-transport.js";
 const spacing = new BoundedSpacing(TELEGRAM_MIN_INTERVAL_MS, 30000);
 
 export function sanitizeAndAuthorizeChatId(chatId) {
@@ -64,10 +68,11 @@ async function telegramJson(method, payload) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), TELEGRAM_TIMEOUT_MS);
   try {
-    const response = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/${method}`, {
+    const response = await fetch(`${TELEGRAM_API_BASE}/bot${TELEGRAM_BOT_TOKEN}/${method}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(payload),
+      redirect: "error",
       signal: controller.signal
     });
     return await parseTelegramResponse(response);
@@ -84,9 +89,10 @@ async function telegramForm(method, form) {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), TELEGRAM_TIMEOUT_MS);
   try {
-    const response = await fetch(`https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/${method}`, {
+    const response = await fetch(`${TELEGRAM_API_BASE}/bot${TELEGRAM_BOT_TOKEN}/${method}`, {
       method: "POST",
       body: form,
+      redirect: "error",
       signal: controller.signal
     });
     return await parseTelegramResponse(response);
@@ -148,6 +154,36 @@ export async function sendTelegramDocument({ chatId, file, caption, parseMode, d
   const form = baseMediaForm({ chatId, fieldName: "document", file, caption: normalizedCaption, parseMode: normalizedParseMode, disableNotification, maxBytes: MAX_FILE_BYTES, limitName: "MAX_FILE_BYTES" });
   const result = await telegramForm("sendDocument", form);
   return buildMessageResult(result, { file_name: normalizeFilename(file.filename), caption_preview: normalizedCaption?.slice(0, 280) });
+}
+
+export async function sendUploadedTelegramDocument({ chatId, upload, caption, parseMode, disableNotification }) {
+  ensureTelegramToken();
+  const normalizedParseMode = normalizeParseMode(parseMode);
+  const fields = { chat_id: chatId, disable_notification: String(Boolean(disableNotification)) };
+  if (caption) fields.caption = prepareText(caption, MAX_CAPTION_LENGTH, normalizedParseMode, "caption");
+  if (normalizedParseMode) fields.parse_mode = normalizedParseMode;
+  await waitForTelegramRateLimit();
+  const signal = AbortSignal.any([upload.signal, AbortSignal.timeout(UPLOAD_SEND_TIMEOUT_MS)]);
+  const source = createReadStream(upload.path, { highWaterMark: 65536, signal });
+  const multipart = documentMultipart({ fields, filename: upload.filename, mimeType: upload.mimeType, size: upload.size, source });
+  try {
+    const response = await fetch(`${TELEGRAM_API_BASE}/bot${TELEGRAM_BOT_TOKEN}/sendDocument`, {
+      method: "POST", headers: { "content-type": multipart.contentType, "content-length": String(multipart.contentLength) },
+      body: multipart.body, duplex: "half", redirect: "error", signal
+    });
+    const result = await parseTelegramResponse(response);
+    return buildMessageResult(result, { file_name: upload.filename, caption_preview: fields.caption?.slice(0, 280) });
+  } catch (error) { throw normalizeTelegramTransportError(error); }
+  finally { multipart.body.destroy(); source.destroy(); }
+}
+
+export async function sendTelegramFileId({ chatId, fileId, kind, caption, parseMode, disableNotification }) {
+  if (!["document", "photo"].includes(kind) || !/^[A-Za-z0-9_-]{1,512}$/.test(fileId)) throw new Error("Invalid Telegram file reference.");
+  const mode = normalizeParseMode(parseMode);
+  const fields = { chat_id: chatId, [kind]: fileId, disable_notification: Boolean(disableNotification) };
+  if (caption) fields.caption = prepareText(caption, MAX_CAPTION_LENGTH, mode, "caption");
+  if (mode) fields.parse_mode = mode;
+  return buildMessageResult(await telegramJson(kind === "document" ? "sendDocument" : "sendPhoto", fields));
 }
 
 export async function sendTelegramPhoto({ chatId, photo, caption, parseMode, disableNotification }) {

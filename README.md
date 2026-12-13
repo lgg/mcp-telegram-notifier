@@ -143,7 +143,18 @@ Default limits in v0.6.1:
 | `MAX_PHOTO_BYTES` | 10 MiB |
 | `MAX_BATCH_ITEMS` | 10 |
 
-The Base64 caps do not guarantee that the MCP client can transfer files of that size; Telegram and client-side limits also apply. Prefer URL delivery when appropriate. For formatted text use Telegram-compatible HTML or escaped MarkdownV2. Oversized formatted content is rejected; plain text may be truncated.
+The Base64 caps do not guarantee that the MCP client can transfer files of that size; Telegram and client-side limits also apply. The aggregate MCP JSON body is bounded by `MCP_MAX_BODY_BYTES` (32 MiB by default). Prefer URL delivery when appropriate. For formatted text use Telegram-compatible HTML or escaped MarkdownV2. Oversized formatted content is rejected; plain text may be truncated.
+
+</details>
+
+<details>
+<summary><strong>Optional streaming document uploads</strong></summary>
+
+The existing Telegram URL/Base64 tools work independently. Streaming is disabled unless `DOCUMENT_UPLOAD_ENABLED=true`. `get_file_transport_capabilities` reports limits; `create_document_upload` reserves an expiring handle bound to the authenticated MCP principal, declared size and SHA-256. PUT original bytes to the returned HTTPS URL with the same authorization and `Content-Type: application/octet-stream`; use `get_document_upload` for progress, then `send_uploaded_document` once. The server deletes the spool after consumption, cancellation or expiry. Do not retry unconfirmed delivery automatically. No arbitrary filesystem or server-side URL fetching is offered. A client that cannot send raw HTTP bytes cannot use this path merely by providing a chat attachment.
+
+Cloud Bot API caps documents at 50 MB. For an explicitly configured local Bot API server, set `TELEGRAM_API_MODE=local` and `TELEGRAM_API_BASE_URL` to its trusted operator-managed origin; presets are `50mb`, `512mib`, `1gib`, or `provider` (maximum 2,000 MB in local mode). Presets are clamped to provider limits. See [Telegram Bot API local mode](https://core.telegram.org/bots/api#using-a-local-bot-api-server) and [migration](https://core.telegram.org/bots/features#local-bot-api): log out of the cloud endpoint before migrating and follow provider rollback guidance. Never switch an active bot automatically. Local API traffic must remain private or use TLS.
+
+Upload metadata and temporary disk spool are single-process and intentionally ephemeral; handles expire on restart and do not alter OAuth state. Ensure sufficient private disk space for `UPLOAD_QUOTA_BYTES`; clean stale temporary directories after abrupt host termination before restarting a direct Node installation. The existing persistent Redis volume must be retained. No companion attachment support is included here.
 
 </details>
 

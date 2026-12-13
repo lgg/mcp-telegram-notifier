@@ -1,6 +1,7 @@
 export const APP_NAME = env("APP_NAME", "telegram-notifier-mcp");
 import { createRequire } from "node:module";
 import { canonicalOrigin, clientAddress, isLoopback, originAllowed, requestOrigin, safeLogFields } from "./security.js";
+import { telegramBase, telegramCapabilities } from "./telegram-transport.js";
 
 export const APP_VERSION = createRequire(import.meta.url)("../package.json").version;
 export const PORT = clamp(numberEnv("PORT", 8787), 1, 65535);
@@ -40,7 +41,14 @@ export const LOCAL_DEBUG_NOAUTH = boolEnv("LOCAL_DEBUG_NOAUTH", false);
 export const MAX_MESSAGE_LENGTH = clamp(numberEnv("MAX_MESSAGE_LENGTH", 3900), 100, 4096);
 export const MAX_CAPTION_LENGTH = clamp(numberEnv("MAX_CAPTION_LENGTH", 1024), 100, 1024);
 export const MAX_FILE_BYTES = clamp(numberEnv("MAX_FILE_BYTES", 15 * MIB), KIB, 50_000_000);
-export const MAX_PHOTO_BYTES = clamp(numberEnv("MAX_PHOTO_BYTES", 10 * MIB), KIB, 10 * MIB);
+export const MAX_PHOTO_BYTES = clamp(numberEnv("MAX_PHOTO_BYTES", 10 * MIB), KIB, 10_000_000);
+export const TELEGRAM_API_MODE = env("TELEGRAM_API_MODE", "cloud");
+export const TELEGRAM_API_BASE = telegramBase(TELEGRAM_API_MODE, env("TELEGRAM_API_BASE_URL", ""));
+export const DOCUMENT_CAPABILITIES = telegramCapabilities(TELEGRAM_API_MODE, env("DOCUMENT_UPLOAD_PRESET", "50mb"));
+export const DOCUMENT_UPLOAD_ENABLED = boolEnv("DOCUMENT_UPLOAD_ENABLED", false);
+export const UPLOAD_QUOTA_BYTES = clamp(numberEnv("UPLOAD_QUOTA_BYTES", DOCUMENT_CAPABILITIES.documentBytes * 2), DOCUMENT_CAPABILITIES.documentBytes, 4_000_000_000);
+export const UPLOAD_TTL_SECONDS = clamp(numberEnv("UPLOAD_TTL_SECONDS", 1800), 60, 1800);
+export const UPLOAD_SEND_TIMEOUT_MS = clamp(numberEnv("UPLOAD_SEND_TIMEOUT_MS", 600000), 10000, 1200000);
 export const MAX_BATCH_ITEMS = clamp(numberEnv("MAX_BATCH_ITEMS", 10), 1, 10);
 export const MCP_MAX_BODY_BYTES = clamp(numberEnv("MCP_MAX_BODY_BYTES", 32 * MIB), 64 * KIB, 128 * MIB);
 export const MCP_MAX_CONCURRENT = clamp(numberEnv("MCP_MAX_CONCURRENT", 4), 1, 16);
@@ -139,6 +147,7 @@ export function validateStartupAuth() {
     throw new Error("noauth requires LOCAL_DEBUG_NOAUTH=true and a loopback HOST.");
   }
   if (!authReady()) throw new Error("Authentication is not configured.");
+  if (DOCUMENT_UPLOAD_ENABLED && MCP_AUTH_MODE === "noauth") throw new Error("Document uploads require authentication.");
 }
 
 export function getResourceUrl(req) {

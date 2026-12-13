@@ -19,6 +19,9 @@ import {
   MCP_MAX_CONCURRENT,
   MCP_MAX_PER_PRINCIPAL,
   TELEGRAM_MAX_PENDING,
+  DOCUMENT_CAPABILITIES,
+  DOCUMENT_UPLOAD_ENABLED,
+  getExternalBaseUrl,
   MCP_PATH,
   OAUTH_ACCESS_TOKEN_TTL_SECONDS,
   OAUTH_ALLOW_CLIENT_RECOVERY,
@@ -37,6 +40,8 @@ import {
 import { readRequestBody, writeJson, writeText } from "./http-utils.js";
 import { authorizedPrincipal, unauthorizedHeaders } from "./oauth.js";
 import { Admission, BodyLimitError } from "./admission.js";
+import { uploads } from "./uploads.js";
+import { UploadError } from "./upload-store.js";
 const mcpAdmission = new Admission(MCP_MAX_CONCURRENT, MCP_MAX_PER_PRINCIPAL);
 const telegramAdmission = new Admission(TELEGRAM_MAX_PENDING);
 import { stateStoreStatus } from "./state-store.js";
@@ -47,7 +52,9 @@ import {
   sendTelegramDocuments,
   sendTelegramMessage,
   sendTelegramPhoto,
-  sendTelegramPhotos
+  sendTelegramPhotos,
+  sendUploadedTelegramDocument,
+  sendTelegramFileId
 } from "./telegram.js";
 
 const parseModeSchema = z.enum(["plain", "MarkdownV2", "Markdown", "HTML", "markdownv2", "markdown", "html", "mdv2"]).optional().describe("Telegram parse mode. Use MarkdownV2 for modern Telegram markdown, HTML for simple tags, plain/omitted for no markup.");
@@ -114,7 +121,7 @@ function toolMeta(invoking, invoked) {
   return { securitySchemes, _meta: { securitySchemes, "openai/toolInvocation/invoking": invoking, "openai/toolInvocation/invoked": invoked } };
 }
 
-function createMcpServer() {
+function createMcpServer(principal, req) {
   const server = new McpServer({ name: APP_NAME, version: APP_VERSION });
 
   server.registerTool("get_config_status", {
@@ -180,6 +187,60 @@ function createMcpServer() {
     ...toolMeta("Sending Telegram photos…", "Telegram photos sent")
   }, async (args) => runTelegramTool("telegram photos", async () => sendTelegramPhotos({ chatId: sanitizeAndAuthorizeChatId(args.chat_id), photos: args.photos, caption: args.caption, parseMode: args.parse_mode, disableNotification: args.disable_notification, continueOnError: args.continue_on_error })));
 
+  server.registerTool("get_file_transport_capabilities", {
+    title: "Get file transport capabilities",
+    description: "Report Telegram provider limits and enabled streaming upload limits. The MCP client may have lower attachment or transport limits.",
+    inputSchema: {},
+    annotations: { readOnlyHint: true },
+    ...toolMeta("Checking file transport…", "File transport capabilities")
+  }, async () => {
+    const result = { mode: DOCUMENT_CAPABILITIES.mode, provider_max_document_bytes: DOCUMENT_CAPABILITIES.providerMaxBytes, max_stream_document_bytes: DOCUMENT_UPLOAD_ENABLED ? DOCUMENT_CAPABILITIES.documentBytes : 0, streaming_enabled: DOCUMENT_UPLOAD_ENABLED, base64_document_bytes: MAX_FILE_BYTES, base64_photo_bytes: MAX_PHOTO_BYTES, aggregate_mcp_body_bytes: MCP_MAX_BODY_BYTES, note: "Streaming requires an authenticated HTTP client that can supply the original bytes; chat attachments are not automatically accessible." };
+    return toolResponse("File transport capabilities.", result);
+  });
+  server.registerTool("send_telegram_file_id", {
+    title: "Send existing Telegram file",
+    description: "Reuse a Telegram file_id previously issued to this same bot. Does not read arbitrary filesystem paths.",
+    inputSchema: { file_id: z.string().regex(/^[A-Za-z0-9_-]{1,512}$/), kind: z.enum(["document", "photo"]), chat_id: z.string().optional(), caption: z.string().max(MAX_CAPTION_LENGTH).optional(), parse_mode: parseModeSchema, disable_notification: z.boolean().optional() },
+    outputSchema: telegramOutputSchema,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    ...toolMeta("Sending existing file…", "File sent")
+  }, async args => runTelegramTool("telegram file reference", () => sendTelegramFileId({ chatId: sanitizeAndAuthorizeChatId(args.chat_id), fileId: args.file_id, kind: args.kind, caption: args.caption, parseMode: args.parse_mode, disableNotification: args.disable_notification })));
+  if (uploads) {
+    const uploadId = z.string().regex(/^[a-f0-9]{48}$/);
+    const uploadCall = async (fn) => {
+      try { return toolResponse("Upload session.", await fn()); }
+      catch (error) { const message = error instanceof UploadError ? error.message : "Upload operation failed."; return toolResponse(message, { ok: false, error: message }, true); }
+    };
+    server.registerTool("create_document_upload", {
+      title: "Create document upload",
+      description: "Reserve an expiring upload session for raw bytes. PUT application/octet-stream to the returned URL with the same authorization; provide the exact size and SHA-256. No chat attachment URL is inferred.",
+      inputSchema: { filename: z.string().min(1).max(180), mime_type: z.string().max(120).optional(), size_bytes: z.number().int().positive().max(DOCUMENT_CAPABILITIES.documentBytes), sha256: z.string().regex(/^[a-fA-F0-9]{64}$/) },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+      ...toolMeta("Reserving upload…", "Upload reserved")
+    }, async args => uploadCall(() => {
+      const origin = getExternalBaseUrl(req);
+      const session = uploads.create(principal, { filename: args.filename, mimeType: args.mime_type, size: args.size_bytes, sha256: args.sha256 });
+      return { ...session, upload_url: `${origin}/uploads/${session.upload_id}`, method: "PUT", content_type: "application/octet-stream" };
+    }));
+    server.registerTool("get_document_upload", {
+      title: "Get upload status", description: "Get progress and state of an authorized upload session.",
+      inputSchema: { upload_id: uploadId }, annotations: { readOnlyHint: true }, ...toolMeta("Checking upload…", "Upload status")
+    }, async args => uploadCall(() => uploads.status(principal, args.upload_id)));
+    server.registerTool("cancel_document_upload", {
+      title: "Cancel upload", description: "Cancel a pending or ready upload. Cannot guarantee cancellation after Telegram delivery starts.",
+      inputSchema: { upload_id: uploadId }, annotations: { readOnlyHint: false, destructiveHint: true }, ...toolMeta("Cancelling upload…", "Upload cancelled")
+    }, async args => uploadCall(() => uploads.cancel(principal, args.upload_id)));
+    server.registerTool("send_uploaded_document", {
+      title: "Send uploaded document", description: "Consume a ready authenticated upload once. On unconfirmed delivery inspect Telegram before creating another upload.",
+      inputSchema: { upload_id: uploadId, chat_id: z.string().optional(), caption: z.string().max(MAX_CAPTION_LENGTH).optional(), parse_mode: parseModeSchema, disable_notification: z.boolean().optional() },
+      outputSchema: telegramOutputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      ...toolMeta("Sending uploaded document…", "Document sent")
+    }, async args => runTelegramTool("telegram streamed document", () => {
+      const chatId = sanitizeAndAuthorizeChatId(args.chat_id);
+      return uploads.send(principal, args.upload_id, upload => sendUploadedTelegramDocument({ chatId, upload, caption: args.caption, parseMode: args.parse_mode, disableNotification: args.disable_notification }));
+    }));
+  }
   return server;
 }
 
@@ -226,7 +287,7 @@ export async function handleMcpRequest(req, res) {
     }
   }
   if (res.destroyed) return;
-  const server = createMcpServer();
+  const server = createMcpServer(principal, req);
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on("close", () => { transport.close(); server.close(); });
   try {

@@ -31,7 +31,7 @@ jobs:
           node-version: 22
       - run: npm install --no-audit --no-fund
       - run: npm run check
-      - run: node --test tests/security.test.js tests/login-session.test.js tests/admission.test.js
+      - run: node --test tests/*.test.js
       - if: ${{ !cancelled() }}
         run: npm run smoke:telegram-helpers
       - if: ${{ !cancelled() }}

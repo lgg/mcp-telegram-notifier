@@ -22,3 +22,7 @@ All other criteria in #9, #10, #13, #14 and #17 remain subject to implementation
 ## Request admission
 - Bounded header/socket limits, HTTP/MCP admission and per-OAuth-client concurrency, aggregate pre-parsed MCP request body limit, bounded JSON-RPC batch, and limited Telegram tool/spacing queues. Default aggregate body cap 32 MiB including Base64 expansion. No arbitrary client payload or provider retries.
 - Login session unit tests: 3 passed locally; blob hashes matched. Admission tests added; server/SDK integration and real container tests pending. Photo and direct document limits remain subject to provider verification and streaming implementation.
+
+## Telegram streaming work
+- Added explicit cloud/local provider configuration and documented migration. Added authenticated expiring upload handles, disk quota/ownership/checksum/progress, bounded streaming multipart send, cancellation, expiry, one-time consumption and explicit unknown delivery status. Existing URL/Base64 remains independent; file_id reuse and capability tools added. No companion attachment features.
+- Admission unit tests: 3 passed locally, source/test blob hashes matched. New streaming tests added; local/provider integration and large-stream load tests still pending, as are crash cleanup across direct Node restarts and persistent multi-process sessions (single-process baseline).
