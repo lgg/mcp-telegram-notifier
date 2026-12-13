@@ -182,3 +182,6 @@ Remaining gates (do not repeat completed implementation or unchanged successful 
 
 ## Durable Windows action and connection checkpoint
 - Added bounded DPAPI-persisted per-event acknowledgement/snooze, retry reconciliation until server snapshot confirms acknowledgement, expiry and pairing isolation, disconnected overlay teardown and fresh-snapshot-only answer UI, clean EOF handling and pairing in-flight guard. Added Windows pure policy/serialization tests; .NET runtime unavailable. Existing prior success checks not repeated.
+
+## Streaming transport and file-reference checkpoint
+- Extracted the production spool-to-provider multipart sender into a shared dependency-free helper and exposed optional Telegram file_id in compatible output schemas. Added synthetic disk-spool + actual loopback HTTP transfers at 15 MiB, 50 MB, 512 MiB and 1 GiB with provider content-length/framing/hash checks, single-use verification and sampled RSS bounds. Locally passed 4/4 (15.6 seconds total; RSS growth 29.6, 19.3, 10.1 and 14.8 MiB respectively). Expected exact tested helper/test blobs 866ec70 / 4939c1b and existing spool/transport fb91737 / 0a549c9. Full SDK/provider smoke remains pending.

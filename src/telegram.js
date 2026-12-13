@@ -16,8 +16,7 @@ import {
 } from "./config.js";
 
 import { BoundedSpacing } from "./admission.js";
-import { createReadStream } from "node:fs";
-import { documentMultipart } from "./telegram-transport.js";
+import { deliverDocument } from "./document-delivery.js";
 const spacing = new BoundedSpacing(TELEGRAM_MIN_INTERVAL_MS, 30000);
 
 export function sanitizeAndAuthorizeChatId(chatId) {
@@ -131,7 +130,8 @@ function ensureTelegramToken() {
 }
 
 function buildMessageResult(result, extra = {}) {
-  return { ok: true, chat_id: result?.chat?.id, message_id: result?.message_id, date: result?.date, ...extra };
+  const fileId=result?.document?.file_id??(Array.isArray(result?.photo)?result.photo.at(-1)?.file_id:undefined);
+  return { ok: true, chat_id: result?.chat?.id, message_id: result?.message_id, date: result?.date, ...(typeof fileId==="string"&&/^[A-Za-z0-9_-]{1,512}$/.test(fileId)?{file_id:fileId}:{}), ...extra };
 }
 
 export async function sendTelegramMessage({ chatId, text, parseMode, disableNotification, disableWebPagePreview }) {
@@ -173,17 +173,10 @@ export async function sendUploadedTelegramDocument({ chatId, upload, caption, pa
   if (normalizedParseMode) fields.parse_mode = normalizedParseMode;
   await waitForTelegramRateLimit();
   const signal = AbortSignal.any([upload.signal, AbortSignal.timeout(UPLOAD_SEND_TIMEOUT_MS)]);
-  const source = createReadStream(upload.path, { highWaterMark: 65536, signal });
-  const multipart = documentMultipart({ fields, filename: upload.filename, mimeType: upload.mimeType, size: upload.size, source });
   try {
-    const response = await fetch(`${TELEGRAM_API_BASE}/bot${TELEGRAM_BOT_TOKEN}/sendDocument`, {
-      method: "POST", headers: { "content-type": multipart.contentType, "content-length": String(multipart.contentLength) },
-      body: multipart.body, duplex: "half", redirect: "error", signal
-    });
-    const result = await parseTelegramResponse(response);
+    const result = await deliverDocument({ endpoint: `${TELEGRAM_API_BASE}/bot${TELEGRAM_BOT_TOKEN}/sendDocument`, upload, fields, signal, parseResponse: parseTelegramResponse });
     return buildMessageResult(result, { file_name: upload.filename, caption_preview: fields.caption?.slice(0, 280) });
   } catch (error) { throw normalizeTelegramTransportError(error); }
-  finally { multipart.body.destroy(); source.destroy(); }
 }
 
 export async function sendTelegramFileId({ chatId, fileId, kind, caption, parseMode, disableNotification }) {
