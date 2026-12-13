@@ -413,3 +413,44 @@ test("idle snapshot and sweep preserve revisions, expiry still commits and no-op
   assert.equal(reads-beforeReads,1);
   await run("config");assert.equal(reads-beforeReads,2);
 });
+
+test("repeated native receipts and configuration commands avoid CAS without bypassing validation",async()=>{
+  let state=null,clock=100000,writes=0;
+  const store={read:async()=>structuredClone(state),compareAndSet:async(expected,next)=>{
+    if((state?.revision??null)!==expected)return false;
+    state=structuredClone(next);writes++;return true;
+  }};
+  const repo=new CompanionRepository(store,()=>clock),run=(op,input={},actor=admin)=>repo.execute({op,input},actor);
+  const invite=await run("invite");
+  const pair=await run("pair",{code:invite.code,protocol_version:1,platform:"android",name:"fixture"},{kind:"anonymous"});
+  const device={kind:"device",token:pair.token};
+  const rev=state.config_revision,baseline=writes;
+  await run("subscriptions",{types:["notification","confirmation","choice","text"]},device);
+  await run("reception",{enabled:true,types:["notification","confirmation","choice","text"]},device);
+  await run("presets",{presets:[]},device);
+  await run("pause",{device_id:pair.device.id,seconds:0,revision:rev});
+  await run("group",{id:"absent",delete:true,revision:rev});
+  assert.equal(writes,baseline);
+  await assert.rejects(run("pause",{device_id:pair.device.id,seconds:0,revision:rev-1}),/revision/);
+  await assert.rejects(run("pause",{device_id:pair.device.id,group_id:"missing",seconds:0,revision:rev}),/Choose one/);
+  await assert.rejects(run("presets",{presets:[{id:"one",name:"One"},{id:"one",name:"Duplicate"}]},device),/Duplicate/);
+  await run("group",{id:"test",name:"Test",device_ids:[pair.device.id],revision:rev});
+  const groupRev=state.config_revision,afterGroup=writes;
+  await run("group",{id:"test",name:"Test",device_ids:[pair.device.id],revision:groupRev});
+  assert.equal(writes,afterGroup);
+  await run("profile",{id:"work",name:"Work",device_ids:[pair.device.id],group_ids:["test"],types:["notification"],revision:groupRev});
+  const profileRev=state.config_revision,afterProfile=writes;
+  await run("profile",{id:"work",name:"Work",device_ids:[pair.device.id],group_ids:["test"],types:["notification"],revision:profileRev});
+  assert.equal(writes,afterProfile);
+  const e=(await run("create",{type:"notification",title:"Fixture",body:"Body",request_key:"repeat-receipt-test",all:true,ttl_seconds:60})).event;
+  const input={event_id:e.id,state:"received"};
+  const first=await run("receipt",input,device),afterReceipt=writes;
+  clock+=1000;
+  assert.deepEqual(await run("receipt",input,device),first);
+  assert.equal(writes,afterReceipt);
+  await run("receipt",{...input,state:"displayed"},device);
+  assert.equal(writes,afterReceipt+1);
+  await run("receipt",input,device);
+  assert.equal(writes,afterReceipt+1);
+  await assert.rejects(run("receipt",{...input,state:"invalid"},device),/Invalid receipt/);
+});

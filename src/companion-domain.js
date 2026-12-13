@@ -414,18 +414,21 @@ export function transition(previous,command,actor,now=Date.now()) {
     } else if(command.op==="subscriptions") {
       // Legacy client endpoint is a local opt-out, not central administration.
       const types=subset(input.types,TYPES,"local subscriptions");
-      if(JSON.stringify(d.local_types??TYPES)!==JSON.stringify(types)){d.local_types=types;s.config_revision++;suppressQueued(s,now);}
+      if(JSON.stringify(d.local_types??TYPES)===JSON.stringify(types))return {state:s,result:deviceView(d,s,now),readOnly:true};
+      d.local_types=types;s.config_revision++;suppressQueued(s,now);
       result=deviceView(d,s,now);
     } else if(command.op==="reception") {
       if(typeof input.enabled!=="boolean")fail(400,"Invalid reception preference.");
       const types=subset(input.types,TYPES,"local subscriptions");
-      if(d.reception_enabled!==input.enabled||JSON.stringify(d.local_types??TYPES)!==JSON.stringify(types)){d.reception_enabled=input.enabled;d.local_types=types;s.config_revision++;suppressQueued(s,now);}
+      if((d.reception_enabled!==false)===input.enabled&&JSON.stringify(d.local_types??TYPES)===JSON.stringify(types))return {state:s,result:deviceView(d,s,now),readOnly:true};
+      d.reception_enabled=input.enabled;d.local_types=types;s.config_revision++;suppressQueued(s,now);
       result=deviceView(d,s,now);
     } else if(command.op==="presets") {
       if(!Array.isArray(input.presets)||input.presets.length>128) fail(400,"Invalid preset catalog.");
-      d.presets=input.presets.map(p=>({id:str(p.id,128,"preset ID"),name:str(p.name,100,"preset name"),description:str(p.description??"",300,"preset description",0),tags:Array.isArray(p.tags)&&p.tags.length<=12?p.tags.map(t=>str(t,40,"tag")):[]}));
-      if(new Set(d.presets.map(p=>p.id)).size!==d.presets.length) fail(400,"Duplicate preset ID.");
-      result=deviceView(d,s,now);
+      const presets=input.presets.map(p=>({id:str(p.id,128,"preset ID"),name:str(p.name,100,"preset name"),description:str(p.description??"",300,"preset description",0),tags:Array.isArray(p.tags)&&p.tags.length<=12?p.tags.map(t=>str(t,40,"tag")):[]}));
+      if(new Set(presets.map(p=>p.id)).size!==presets.length) fail(400,"Duplicate preset ID.");
+      if(JSON.stringify(d.presets)===JSON.stringify(presets))return {state:s,result:deviceView(d,s,now),readOnly:true};
+      d.presets=presets;result=deviceView(d,s,now);
     } else if(command.op==="receipt") {
       const e=getEvent(s,input.event_id);
       if(!e.recipients.includes(d.id)) fail(403,"Event is not assigned to device.");
@@ -450,6 +453,7 @@ export function transition(previous,command,actor,now=Date.now()) {
         if(next>states.indexOf(prior.state)&&states.indexOf(prior.state)<3)e.receipts[d.id]={...prior,state:input.state,at:now};
         result=e.receipts[d.id];
       }
+      if(result===prior)return {state:s,result,readOnly:true};
     } else if(command.op==="answer") result=answer(s,d,input,now);
     else if(command.op==="unpair") {d.revoked=true;delete d.token_hash;for(const x of [...Object.values(s.groups),...Object.values(s.profiles)]) x.device_ids=x.device_ids.filter(i=>i!==d.id);s.config_revision++;result={revoked:true};}
     else fail(403,"Device operation not allowed.");
@@ -522,18 +526,21 @@ export function transition(previous,command,actor,now=Date.now()) {
       for(const x of [...Object.values(s.groups),...Object.values(s.profiles)]) x.device_ids=x.device_ids.filter(i=>i!==d.id);
       result=config(s,now);
     } else if(command.op==="pause") {
-      bumpConfig(s,input.revision);
+      checkConfig(s,input.revision);
       const until=input.seconds===null?-1:input.seconds===0?0:now+integer(input.seconds,1,7*86400,"pause duration")*1000;
       if(Boolean(input.group_id)===Boolean(input.device_id))fail(400,"Choose one device or group.");
-      if(input.group_id){const group=own(s.groups,input.group_id);if(!group)fail(404,"Group unavailable.");group.paused_until=until;}
-      else getDevice(s,input.device_id).paused_until=until;
+      const target=input.group_id?own(s.groups,input.group_id):getDevice(s,input.device_id);
+      if(!target)fail(404,"Group unavailable.");
+      if((target.paused_until??0)===until)return {state:s,result:config(s,now),readOnly:true};
+      target.paused_until=until;s.config_revision++;
       suppressQueued(s,now);
       result=config(s,now);
     } else if(command.op==="group"||command.op==="profile") {
-      bumpConfig(s,input.revision);const profile=command.op==="profile";const collection=profile?s.profiles:s.groups;
+      checkConfig(s,input.revision);const profile=command.op==="profile";const collection=profile?s.profiles:s.groups;
       const key=input.id??id(); if(!/^[a-zA-Z0-9_-]{1,64}$/.test(key)||["__proto__","constructor","prototype"].includes(key)) fail(400,"Invalid configuration ID.");
       if(input.delete===true) {
         if(profile&&key===s.active_profile) fail(409,"Cannot delete active profile.");
+        if(!own(collection,key))return {state:s,result:config(s,now),readOnly:true};
         delete collection[key];if(!profile) for(const p of Object.values(s.profiles)) p.group_ids=p.group_ids.filter(i=>i!==key);
       } else {
         if(!own(collection,key)&&Object.keys(collection).length>=(profile?MAX_PROFILES:MAX_GROUPS)) fail(429,"Configuration quota exhausted.");
@@ -541,8 +548,9 @@ export function transition(previous,command,actor,now=Date.now()) {
         const device_ids=[...new Set(input.device_ids)];device_ids.forEach(i=>getDevice(s,i));
         const v={id:key,name:str(input.name,100,"name"),device_ids,...(!profile?{paused_until:own(collection,key)?.paused_until??0}:{})};
         if(profile){v.types=subset(input.types??TYPES,TYPES,"event types");v.group_ids=subset(input.group_ids??[],Object.keys(s.groups),"groups");}
+        if(JSON.stringify(own(collection,key))===JSON.stringify(v))return {state:s,result:config(s,now),readOnly:true};
         collection[key]=v;
-      } suppressQueued(s,now);result=config(s,now);
+      } s.config_revision++;suppressQueued(s,now);result=config(s,now);
     } else if(command.op==="activate") {
       checkConfig(s,input.revision);if(!own(s.profiles,input.profile_id))fail(404,"Profile unavailable.");
       if(s.active_profile===input.profile_id)return {state:s,result:config(s,now),readOnly:true};
@@ -563,7 +571,7 @@ export function transition(previous,command,actor,now=Date.now()) {
         e.import_fingerprint=fingerprint;s.events[e.id]=e;imported++;
       }
       result={imported,reused,preview:input.preview!==false,historical_only:true};
-      if(input.preview!==false)return {state:previous??initialState(),result,readOnly:true};
+      if(input.preview!==false||imported===0)return {state:previous??initialState(),result,readOnly:true};
     }
     else if(command.op==="create") {result=createEvent(s,input,now,actor.id);if(result.reused)return {state:s,result,readOnly:true};}
     else if(command.op==="correlation"){
