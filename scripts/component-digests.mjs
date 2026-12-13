@@ -38,7 +38,7 @@ const shared=p=>p.startsWith("protocol/")&&!documentation(p);
 const orchestrationTests=new Set(["tests/component-digests.test.js","tests/publication-policy.test.js","tests/component-reuse.test.js"]);
 const selects={
   server:p=>shared(p)||p.startsWith("src/")||(p.startsWith("tests/")&&!orchestrationTests.has(p))||(p.startsWith("scripts/")&&!p.startsWith("scripts/release/")&&p!=="scripts/component-digests.mjs")||["scripts/release/validate-lockfile.mjs","package.json","package-lock.json","app.js","main.js","Dockerfile",".dockerignore",".env.example","docker-compose.yml","docker-compose.coolify.yml","docker-compose.local.yml"].includes(p),
-  android:p=>shared(p)||(p.startsWith("android/")&&!documentation(p))||["scripts/release/signing-bootstrap.sh","scripts/release/verify-android.sh"].includes(p),
+  android:p=>shared(p)||(p.startsWith("android/")&&!documentation(p))||["scripts/release/prepare-sideload-signing.sh","scripts/release/verify-android.sh"].includes(p),
   windows:p=>shared(p)||(p.startsWith("desktop/windows/")&&!documentation(p))
 };
 const digests=Object.fromEntries(Object.entries(selects).map(([name,include])=>{

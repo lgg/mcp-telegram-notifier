@@ -45,3 +45,12 @@ test("native-only publication can precede integration but all other components m
  assert.throws(()=>checkIntegratedInputs(m,{...master,server:"0".repeat(64)},"android"),/Integrated build inputs differ: server/);
  assert.throws(()=>checkIntegratedInputs(m,{...master,windows:"0".repeat(64)},"android"),/Integrated build inputs differ: windows/);
 });
+
+test("disposable sideload certificates may rotate only on a changed, versioned Android component",()=>{
+ const prior=structuredClone(manifest);prior.components.android.signing_policy="disposable-sideload";
+ const m=structuredClone(prior);m.source_sha=next;Object.assign(m.components.android,{version:"1.0.1",source_sha:next,digest:"1".repeat(64),sha256:"2".repeat(64),certificate_sha256:"0".repeat(64)});
+ assert.deepEqual(publicationPolicy(m,prior,"android-v1.0.1").changed,["android"]);
+ assert.throws(()=>publicationPolicy(m,manifest,"android-v1.0.1"),/certificate changed/);
+ const n=structuredClone(prior);n.components.android.certificate_sha256="0".repeat(64);assert.throws(()=>publicationPolicy(n,prior,"windows-v1.0.1"),/provenance differs/);
+ const z=structuredClone(prior);z.components.android.signing_policy="unknown";assert.throws(()=>publicationPolicy(z,null,"v1.0.0"),/Unknown Android signing policy/);
+});

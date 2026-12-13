@@ -11,6 +11,7 @@ export function checkManifest(m){
     if(!c||c.verified!==true||!hex(c.source_sha,40)||!hex(c.digest,64)||!semver(c.version))throw Error("Unverified "+name);
     if(name==="server"){if(!serverImage(c.image))throw Error("Invalid server image proof");continue;}
     const asset=name==="android"?"MCP-Notifier-Android.apk":"MCP-Notifier-Windows-x64-Portable.zip";
+    if(name==="android"&&c.signing_policy!==undefined&&c.signing_policy!=="disposable-sideload")throw Error("Unknown Android signing policy");
     if(c.asset!==asset||!hex(c.sha256,64)||name==="android"&&!hex(c.certificate_sha256,64))throw Error("Invalid asset metadata: "+name);
   }
   return m;
@@ -29,9 +30,9 @@ export function publicationPolicy(m,prior,tag){
       // Publication compares the sealed input digest against the deployment tree.
       if(old&&compare(c.version,old.version)<=0)throw Error("Changed component version must increase: "+name);
     }else{
-      for(const field of ["source_sha","digest","version","asset","sha256","certificate_sha256","image"])if(c[field]!==old[field])throw Error("Unchanged component provenance differs: "+name);
+      for(const field of ["source_sha","digest","version","asset","sha256","certificate_sha256","signing_policy","image"])if(c[field]!==old[field])throw Error("Unchanged component provenance differs: "+name);
     }
-    if(old&&name==="android"&&c.certificate_sha256!==old.certificate_sha256)throw Error("Android certificate changed.");
+    if(old&&name==="android"&&c.certificate_sha256!==old.certificate_sha256&&!(changed.includes(name)&&old.signing_policy==="disposable-sideload"&&c.signing_policy==="disposable-sideload"))throw Error("Android certificate changed.");
   }
   if(component){
     if(!prior||changed.length!==1||changed[0]!==component||m.components[component].version!==version)throw Error("Component-only release requires exactly that changed component and matching version.");

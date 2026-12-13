@@ -28,9 +28,6 @@ jobs:
   prepare_lockfile:
     runs-on: ubuntu-latest
     steps: []
-  signing_preflight:
-    runs-on: ubuntu-latest
-    steps: []
   publish:
     runs-on: ubuntu-latest
     steps: []
@@ -57,7 +54,7 @@ test("independent component inputs and workflow job digests",t=>{
   change("android/README.md","docs",[]);
   change("desktop/windows/README.md","docs",[]);
   change("scripts/release/validate-lockfile.mjs","server-only",["server"]);
-  change("scripts/release/signing-bootstrap.sh","android-only",["android"]);
+  change("scripts/release/prepare-sideload-signing.sh","android-only",["android"]);
   change("desktop/windows/app.cs","changed",["windows"]);
   change("protocol/v1.schema.json",'{"version":1}',["server","android","windows"]);
   change(".github/workflows/smoke.yml",workflow.replace("workflow_dispatch:","workflow_dispatch:\n  push:"),[]);

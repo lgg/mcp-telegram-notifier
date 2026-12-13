@@ -88,6 +88,10 @@ if gh api "repos/$repo/git/ref/tags/$tag" --silent 2>/dev/null; then echo "Tag a
 component="$(node -p 'require("./publication.json").component')"
 target="$integrated_sha"
 if [[ "$component" == android || "$component" == windows ]]; then target="$sha"; fi
-gh release create "$tag" --repo "$repo" --target "$target" --title "MCP Notifier $tag" --draft --notes "Verified candidate $sha; integrated source $integrated_sha; CI run $run. See component-manifest.json for independent component versions." \
+notes="Verified candidate $sha; integrated source $integrated_sha; CI run $run. See component-manifest.json for independent component versions."
+if [[ "$(node -p 'require("./component-manifest.json").components.android.signing_policy')" == disposable-sideload ]]; then
+  notes="$notes Android sideload signing is generated per changed APK. If the certificate differs from your installed APK, export presets/settings first, uninstall, install the new APK from this repository and pair again. Unchanged APKs are republished byte-for-byte. Never install an unverified replacement."
+fi
+gh release create "$tag" --repo "$repo" --target "$target" --title "MCP Notifier $tag" --draft --notes "$notes" \
   MCP-Notifier-Android.apk MCP-Notifier-Android.apk.sha256 MCP-Notifier-Windows-x64-Portable.zip MCP-Notifier-Windows-x64-Portable.zip.sha256 component-manifest.json
 gh release edit "$tag" --repo "$repo" --draft=false --latest

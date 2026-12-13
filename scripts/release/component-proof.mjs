@@ -30,7 +30,7 @@ export async function writeProof(name,digest,dir){
  if(name==="server")c.image=process.env.SERVER_IMAGE;
  if(name!=="server"){
   c.asset=assets[name];c.sha256=await checksum(join(dir,c.asset));
-  if(name==="android")c.certificate_sha256=process.env.ANDROID_CERT_SHA256;
+  if(name==="android"){c.certificate_sha256=process.env.ANDROID_CERT_SHA256;c.signing_policy="disposable-sideload";}
  }
  await verifyProof(c,name,digest,c.version,dir);
  writeFileSync(join(dir,name+"-proof.json"),JSON.stringify(c,null,2)+"\n");

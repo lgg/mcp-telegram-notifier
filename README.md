@@ -269,7 +269,7 @@ Retain the existing Redis volume, effective `STATE_PREFIX`, canonical public URL
 - [Windows x64 Portable ZIP](https://github.com/lgg/mcp-telegram-notifier/releases/latest/download/MCP-Notifier-Windows-x64-Portable.zip)
 - [Component version and checksum manifest](https://github.com/lgg/mcp-telegram-notifier/releases/latest/download/component-manifest.json)
 
-Extract the Windows ZIP into its own folder and launch McpNotifier.exe. Android updates retain the same package and signing certificate. In Obtainium, add `https://github.com/lgg/mcp-telegram-notifier`, select the Android APK asset and use the installed APK version rather than the repository release tag as the component version. The latest stable release always carries both verified packages, even when only one changes. These URLs are intentionally inactive until the initial stable release exists.
+Extract the Windows ZIP into its own folder and launch McpNotifier.exe. Android uses the same application ID, but changed APKs are signed with a fresh disposable certificate generated in hosted CI (no signing secrets or paid account). If the certificate differs, Android requires uninstall/reinstall: export presets/settings first, then pair again; local history may be lost. Unchanged APKs are republished exactly, with no signing or rebuild. Obtainium can track versions/downloads but cannot bypass Android's signature checks. In Obtainium, add `https://github.com/lgg/mcp-telegram-notifier`, select the Android APK asset and use the installed APK version rather than the repository release tag as the component version. The latest stable release always carries both verified packages, even when only one changes. These URLs are intentionally inactive until the initial stable release exists.
 
 </details>
 

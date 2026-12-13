@@ -20,7 +20,7 @@ for(const name of ["server","android","windows"]){
   if(!affected&&(!old||old.digest!==plan.digests[name]||old.version!==versions[name]||old.verified!==true||!/^([a-f0-9]{40})$/.test(old.source_sha)))throw Error("Missing verified provenance for "+name);
   const data=affected?JSON.parse(readFileSync(join(root,name+"-proof.json"),"utf8")):{...old};
   if(affected&&(data.source_sha!==sha||String(data.verified_run_id)!==String(process.env.GITHUB_RUN_ID)))throw Error("New proof provenance mismatch: "+name);
-  await verifyProof(data,name,plan.digests[name],versions[name],root,name==="android"?process.env.ANDROID_CERT_SHA256:undefined);
+  await verifyProof(data,name,plan.digests[name],versions[name],root);
   components[name]=data;
 }
 const manifest={schema:1,source_sha:sha,source_tree:execFileSync("git",["rev-parse","HEAD^{tree}"],{encoding:"utf8"}).trim(),run_id:process.env.GITHUB_RUN_ID,previous_source_sha:previous?.source_sha??null,components};
