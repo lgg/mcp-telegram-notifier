@@ -1,6 +1,6 @@
 // Bounded binary download; only the trusted Telegram transport calls this.
 export async function readReplyFile(response,expected,max){
-  if(!Number.isSafeInteger(expected)||expected<1||expected>max||!response.ok||!response.body)throw Error("Invalid reply file response.");
+  if(!Number.isSafeInteger(expected)||expected<1||expected>max||!response.ok||!response.body){await response.body?.cancel().catch(()=>{});throw Error("Invalid reply file response.");}
   const reader=response.body.getReader(),chunks=[];let total=0;
   try{
     const declared=response.headers.get("content-length");

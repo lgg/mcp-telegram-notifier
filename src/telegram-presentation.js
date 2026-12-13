@@ -17,7 +17,7 @@ export function renderTelegram(e,{terminal=false}={}){
  for(const [label,value] of [[c.link,e.resource_url],[c.chat,e.chat_url]])if(value)lines.push('<a href="'+esc(value)+'">'+label+"</a>");
  if(e.progress!==undefined){const n=Math.max(0,Math.min(10,Math.floor(e.progress/10)));lines.push("<b>"+c.progress+" · "+e.progress+"%</b>\n"+"▰".repeat(n)+"▱".repeat(10-n));}
  if(e.type!=="notification"){
-   if(terminal)lines.push("<b>"+(c[e.state]??esc(e.state))+"</b>");
+   if(terminal){if(isCollected(e)&&e.state==="answered")lines.push(c.received+": "+(e.telegram?.collection?.parts?.length??0)+" / 10 "+c.parts);lines.push("<b>"+(c[e.state]??esc(e.state))+"</b>");}
    else{
      if(isCollected(e)){lines.push(c.reply);lines.push("<b>"+c.received+": "+(e.telegram?.collection?.parts?.length??0)+" / 10 "+c.parts+"</b>");}
      else if(e.type==="text")lines.push(c.single);

@@ -113,8 +113,8 @@ export async function terminalTelegram(e){
       }
     }
     else {
-      try{await telegramInteraction("editMessageText",{chat_id:t.chat_id,message_id:t.message_id,text:renderTelegram(e,{terminal:true}),parse_mode:"HTML",link_preview_options:{is_disabled:true},reply_markup:{inline_keyboard:[]}});}
-      catch(error){if(error?.code!=="MESSAGE_NOT_MODIFIED")try{await telegramInteraction("editMessageReplyMarkup",{chat_id:t.chat_id,message_id:t.message_id,reply_markup:{inline_keyboard:[]}});}catch(fallback){if(fallback?.code!=="MESSAGE_NOT_MODIFIED")throw fallback;}}
+      try{await telegramInteraction("editMessageText",{chat_id:t.chat_id,message_id:t.message_id,text:renderTelegram(e,{terminal:true}),parse_mode:"HTML",link_preview_options:{is_disabled:true},reply_markup:{inline_keyboard:[],...(isCollected(e)?{force_reply:true}:{})}});}
+      catch(error){if(error?.code!=="MESSAGE_NOT_MODIFIED")try{await telegramInteraction("editMessageReplyMarkup",{chat_id:t.chat_id,message_id:t.message_id,reply_markup:{inline_keyboard:[],...(isCollected(e)?{force_reply:true}:{})}});}catch(fallback){if(fallback?.code!=="MESSAGE_NOT_MODIFIED")throw fallback;}}
     }
     await companions.execute({op:"telegram_terminal_updated",input:{event_id:e.id}},actor);
   }catch{}

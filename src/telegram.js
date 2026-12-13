@@ -9,7 +9,6 @@ import {
   MAX_PHOTO_BYTES,
   TELEGRAM_BOT_TOKEN,
   TELEGRAM_API_BASE,
-  TELEGRAM_API_MODE,
   UPLOAD_SEND_TIMEOUT_MS,
   TELEGRAM_MIN_INTERVAL_MS,
   TELEGRAM_TIMEOUT_MS,
@@ -72,7 +71,7 @@ export async function telegramInteraction(method,payload={}) {
 }
 
 export async function downloadTelegramReplyFile(attachment,signal){
-  if(TELEGRAM_API_MODE!=="cloud")throw Error("Reply attachment retrieval currently requires the cloud Bot API.");
+  if(signal?.aborted)throw Error("Reply attachment retrieval cancelled.");
   const file=await telegramInteraction("getFile",{file_id:attachment.file_id});
   if(file?.file_size!==undefined&&file.file_size!==attachment.size)throw Error("Telegram reply file size changed.");
   const path=file?.file_path;
@@ -83,7 +82,8 @@ export async function downloadTelegramReplyFile(attachment,signal){
     const bytes=await readReplyFile(response,attachment.size,REPLY_MAX_FILE_BYTES);
     const image=detectImageMetadata(bytes);
     if(attachment.kind==="photo"&&!image)throw Error("Telegram photo is not a supported image.");
-    return {bytes,mime_type:image?.mimeType??"application/octet-stream",sha256:createHash("sha256").update(bytes).digest("hex")};
+    const mime_type=image?.mimeType??(bytes.subarray(0,5).toString("ascii")==="%PDF-"?"application/pdf":"application/octet-stream");
+    return {bytes,mime_type,sha256:createHash("sha256").update(bytes).digest("hex")};
   }catch{throw Error("Telegram reply file could not be retrieved or verified.");}
 }
 async function telegramJson(method, payload) {

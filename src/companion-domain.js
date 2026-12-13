@@ -185,6 +185,7 @@ function collectedPart(e,input){
   if(parts.some(p=>p.message_id===message_id))return false;
   if(parts.length>=REPLY_MAX_PARTS)fail(429,"Reply part limit reached. Finish this response.");
   const text=input.value===undefined?undefined:checkText(input.value,2000,"reply text or caption");
+  if(text&&/\b\d{6,15}:[A-Za-z0-9_-]{30,}|(?:password|passwd|api[_-]?key|token|secret)\s*[:=]\s*\S+/i.test(text))fail(400,"Do not submit secrets.");
   const part={id:id(),message_id,...(text?{text}:{})};
   if(input.attachment!==undefined){
     const a=input.attachment;
@@ -192,6 +193,7 @@ function collectedPart(e,input){
     const size=integer(a.size,1,REPLY_MAX_FILE_BYTES,"attachment size");
     if(parts.reduce((sum,p)=>sum+(p.attachment?.size??0),0)+size>REPLY_MAX_TOTAL_BYTES)fail(429,"Total reply attachment size exceeded.");
     const filename=a.kind==="photo"?"photo.jpg":checkText(a.filename??"document.bin",180,"filename").replace(/[\\/\u0000-\u001f\u007f]/g,"_");
+    if(filename==="."||filename===".."||hasSecret(filename))fail(400,"Invalid attachment filename.");
     const mime_type=a.kind==="photo"?"image/jpeg":typeof a.mime_type==="string"&&/^[a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+-]+$/.test(a.mime_type)&&a.mime_type.length<=120?a.mime_type.toLowerCase():"application/octet-stream";
     part.attachment={kind:a.kind,file_id:a.file_id,size,filename,mime_type};
   }
