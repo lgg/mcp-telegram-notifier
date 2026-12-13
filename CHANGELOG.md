@@ -3,7 +3,8 @@
 ## Server 1.0.4 — 2026-12-13
 
 - Fix OAuth browser form submission in Chromium: the login document uses a same-origin referrer policy so native POST requests retain the expected Origin. Other routes keep their restrictive policy.
-- Keep strict Origin, Fetch Metadata, cookie/session binding and PKCE checks. Add regression coverage for opaque and cross-site origins. Native client inputs and dependencies are unchanged.
+- Permit only the validated registered callback origin in the OAuth login form CSP, so Chromium can follow the authorization redirect to MCPProxy without consuming an unusable login session.
+- Keep strict Origin, Fetch Metadata, cookie/session binding and PKCE checks. Add regression coverage for opaque and cross-site origins and exact callback CSP scope. Native client inputs and dependencies are unchanged.
 
 ## Server 1.0.3 — 2026-12-13
 
