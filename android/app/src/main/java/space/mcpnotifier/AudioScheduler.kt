@@ -14,7 +14,7 @@ class AudioScheduler(private val context:Context,private val report:(String,Stri
         if(active!=null)return
         val job=queue.take(System.currentTimeMillis())?:return
         active=job;val token=++generation
-        AlertPlayer.play(context,job.preset,job.deadline){ok->
+        AlertPlayer.play(context,job.preset,job.deadline,respectPreferences=true){ok->
             if(token!=generation||active?.id!=job.id)return@play
             active=null;report(job.id,if(ok)"playback_completed" else "playback_failed");next()
         }

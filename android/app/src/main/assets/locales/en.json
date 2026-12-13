@@ -180,5 +180,7 @@
   "routing.status.ok": "Success",
   "routing.status.warning": "Warning",
   "routing.status.error": "Error",
-  "routing.status.info": "Information"
+  "routing.status.info": "Information",
+  "preset.quiet.sound.exception": "Allow sound during quiet hours",
+  "preset.quiet.vibration.exception": "Allow vibration during quiet hours"
 }

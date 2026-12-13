@@ -145,8 +145,9 @@ class DirectService:Service(){
                         if(deadline<=now||!prefs.getBoolean("notifications",true)){manager.cancel(e.id,2);continue}
                         if(replay&&runCatching{localActions.remove(e.id)}.isFailure)continue
                         val quiet=prefs.getBoolean("quiet",false)&&PresetPolicy.quiet(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY),prefs.getInt("quietStart",22),prefs.getInt("quietEnd",7))
-                        val silent=update||quiet||prefs.getBoolean("mute",false)||(preset.sound!="custom"&&now-lastSoundAt<1000)
-                        val channel=if(update)manager.activeNotifications.firstOrNull{it.tag==e.id&&it.id==2}?.notification?.channelId?:"silent" else if(silent)"silent" else channelFor(preset)
+                        val presentation=PresetPolicy.presentation(preset,quiet,prefs.getBoolean("mute",false),prefs.getBoolean("vibrationEnabled",true),update)
+                        val playSound=presentation.sound&&(preset.sound=="custom"||now-lastSoundAt>=1000)
+                        val channel=if(update)manager.activeNotifications.firstOrNull{it.tag==e.id&&it.id==2}?.notification?.channelId?:"silent" else if(!playSound&&!presentation.vibration)"silent" else channelFor(preset,playSound,presentation.vibration)
                         val osChannel=manager.getNotificationChannel(channel)
                         if(osChannel.importance==NotificationManager.IMPORTANCE_NONE)continue
                         if(reminder){seen.add(reminderKey);prefs.edit().putStringSet("seen",seen.takeLastSafe(2048)).apply()}
@@ -163,9 +164,9 @@ class DirectService:Service(){
                         manager.notify(e.id,2,builder.build());displayedRevisions[e.id]=e.revision
                         runCatching{RuntimeState.history.value=HistoryStore(this).markPresented(e.id,preset.name)}
                         if(!update&&!replay&&!reminder)runCatching{api.post("receipt",JSONObject().put("event_id",e.id).put("state","displayed"))}
-                        if(!silent){
+                        if(playSound){
                             lastSoundAt=now
-                            if(preset.sound=="custom"&&osChannel.importance>=NotificationManager.IMPORTANCE_DEFAULT)audio.submit(AudioJob(e.id,preset,deadline))
+                            if(preset.sound=="custom"&&channel!="silent"&&osChannel.importance>=NotificationManager.IMPORTANCE_DEFAULT)audio.submit(AudioJob(e.id,preset,deadline))
                         }
                     }
                 },{RuntimeState.status.value="Synchronizing";QuickControls.refresh(this)})
@@ -177,15 +178,14 @@ class DirectService:Service(){
         }
     }
     private fun icon(name:String)=when(name){"success"->R.drawable.ic_success;"warning"->R.drawable.ic_warning;"error"->R.drawable.ic_error;else->R.drawable.ic_info}
-    private fun channelFor(p:Preset):String {
-        val vibrationEnabled=vault.prefs.getBoolean("vibrationEnabled",true)
-        val signature=listOf(p.id,p.sound,p.vibration,p.pattern,p.importance,vibrationEnabled).joinToString("|").hashCode().toUInt().toString(16)
+    private fun channelFor(p:Preset,soundEnabled:Boolean,vibrationEnabled:Boolean):String {
+        val signature=listOf(p.id,p.sound,p.vibration,p.pattern,p.importance,soundEnabled,vibrationEnabled).joinToString("|").hashCode().toUInt().toString(16)
         val id="preset-"+signature
         if(manager.getNotificationChannel(id)==null){
             // Never silently change an existing user-controlled channel.
             if(manager.notificationChannels.count{it.id.startsWith("preset-")}>=256)return "silent"
             val channel=NotificationChannel(id,p.name,p.importance)
-            if(p.sound!="system")channel.setSound(null,null)
+            if(p.sound!="system"||!soundEnabled)channel.setSound(null,null)
             channel.enableVibration(vibrationEnabled&&p.vibration!="off")
             if(vibrationEnabled&&p.vibration=="custom")channel.vibrationPattern=p.pattern.toLongArray()
             manager.createNotificationChannel(channel)

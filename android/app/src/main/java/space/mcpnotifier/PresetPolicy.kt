@@ -5,7 +5,7 @@ import java.util.UUID
 data class Preset(val id:String,val name:String,val description:String="",val tags:List<String> = emptyList(),
     val sound:String="system",val audioUri:String?=null,val startMs:Int=0,val durationMs:Int=3000,val volume:Int=100,
     val vibration:String="default",val pattern:List<Long> = listOf(0,200,100,200),val importance:Int=3,
-    val showBody:Boolean=true,val ttlMode:String="inherit",val ttlSeconds:Int=300,val repeatCount:Int=1,val repeatPauseMs:Int=1000,val repeatMode:String="count",val maxPlaybackSeconds:Int=30,val titleOverride:String="",val icon:String="info",val accent:String="#8A8A8A") {
+    val showBody:Boolean=true,val ttlMode:String="inherit",val ttlSeconds:Int=300,val repeatCount:Int=1,val repeatPauseMs:Int=1000,val repeatMode:String="count",val maxPlaybackSeconds:Int=30,val titleOverride:String="",val icon:String="info",val accent:String="#8A8A8A",val quietSoundException:Boolean=false,val quietVibrationException:Boolean=false) {
     fun valid():Boolean = id.length in 1..128 && name.isNotBlank() && name.length<=100 && description.length<=300 &&
         tags.size<=12 && tags.all{it.length in 1..40} && sound in setOf("off","system","custom") &&
         (sound!="custom"||BackupPolicy.validAudioSource(audioUri)) && startMs in 0..600000 && durationMs in 100..30000 &&
@@ -33,6 +33,10 @@ object PresetPolicy {
         }
         return byId[selected] ?: byId[fallback] ?: defaults.last()
     }
+    data class Presentation(val sound:Boolean,val vibration:Boolean)
+    fun presentation(p:Preset,quiet:Boolean,mute:Boolean,vibrationEnabled:Boolean,update:Boolean):Presentation =
+        Presentation(!update&&!mute&&p.sound!="off"&&(!quiet||p.quietSoundException),
+            !update&&vibrationEnabled&&p.vibration!="off"&&(!quiet||p.quietVibrationException))
     fun deadline(e:Event,p:Preset,defaultTtl:Int=300):Long = if(e.interactive)e.expiresAt else minOf(e.expiresAt,e.createdAt+1000L*when(p.ttlMode){"fixed"->p.ttlSeconds;"agent"->86400;else->defaultTtl.coerceIn(15,86400)})
     fun snooze(now:Long,deadline:Long,seconds:Int):Long? = (now+seconds.coerceIn(15,3600)*1000L).takeIf{it<deadline}
     fun repeatDelay(now:Long,deadline:Long,pause:Int):Long? = pause.toLong().takeIf{now+it<deadline}

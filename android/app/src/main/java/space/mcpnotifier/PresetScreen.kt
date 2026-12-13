@@ -70,6 +70,8 @@ import kotlinx.coroutines.CancellationException
             Text(L10n.t("ui.vibration"))
             Row{listOf("off","default","custom").forEach{mode->FilterChip(selected=p.vibration==mode,onClick={edit=p.copy(vibration=mode)},label={Text(mode)})}}
             if(p.vibration=="custom")OutlinedTextField(p.pattern.joinToString(","),{v->val parsed=v.split(",").mapNotNull{it.trim().toLongOrNull()};edit=p.copy(pattern=parsed)},label={Text(L10n.t("ui.pattern.in.milliseconds"))})
+            Row{Text(L10n.t("preset.quiet.sound.exception"),Modifier.weight(1f));Switch(p.quietSoundException,{edit=p.copy(quietSoundException=it)})}
+            Row{Text(L10n.t("preset.quiet.vibration.exception"),Modifier.weight(1f));Switch(p.quietVibrationException,{edit=p.copy(quietVibrationException=it)})}
             Text(L10n.t("ui.notification.lifetime"))
             Row{listOf("inherit","fixed","agent").forEach{mode->FilterChip(selected=p.ttlMode==mode,onClick={edit=p.copy(ttlMode=mode)},label={Text(mode)})}}
             if(p.ttlMode=="fixed"){Text(L10n.t("ui.fixed.lifetime")+p.ttlSeconds+" seconds");Slider(p.ttlSeconds.toFloat(),{edit=p.copy(ttlSeconds=it.toInt())},valueRange=15f..3600f)}

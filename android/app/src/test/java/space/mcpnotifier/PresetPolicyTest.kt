@@ -15,6 +15,14 @@ class PresetPolicyTest {
         assertEquals("status",PresetPolicy.migrateMode(null,null,false))
         assertEquals("agent",PresetPolicy.migrateMode(null,null,true))
     }
+    @Test fun quietPolicy(){
+        val p=PresetPolicy.defaults.last()
+        assertEquals(PresetPolicy.Presentation(false,false),PresetPolicy.presentation(p,true,false,true,false))
+        assertEquals(PresetPolicy.Presentation(true,false),PresetPolicy.presentation(p.copy(quietSoundException=true),true,false,true,false))
+        assertEquals(PresetPolicy.Presentation(false,true),PresetPolicy.presentation(p.copy(quietSoundException=true,quietVibrationException=true),true,true,true,false))
+        assertEquals(PresetPolicy.Presentation(false,false),PresetPolicy.presentation(p.copy(quietSoundException=true,quietVibrationException=true),true,true,false,false))
+        assertEquals(PresetPolicy.Presentation(false,false),PresetPolicy.presentation(p,false,false,true,true))
+    }
     @Test fun ranges(){
         assertTrue(PresetPolicy.quiet(23,22,7));assertTrue(PresetPolicy.quiet(6,22,7))
         assertFalse(PresetPolicy.quiet(7,22,7));assertFalse(PresetPolicy.quiet(12,22,7))

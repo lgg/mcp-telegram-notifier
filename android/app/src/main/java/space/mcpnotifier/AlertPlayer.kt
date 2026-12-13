@@ -25,22 +25,25 @@ object AlertPlayer {
     private fun finish(ok:Boolean){
         generation++;release();val cb=completion;completion=null;cb?.invoke(ok)
     }
-    private fun allowed(context:Context):Boolean{
+    private fun allowed(context:Context,preset:Preset,respectPreferences:Boolean):Boolean{
         val manager=context.getSystemService(NotificationManager::class.java)
         val audio=context.getSystemService(AudioManager::class.java)
+        if(respectPreferences){val prefs=context.getSharedPreferences("notifier",Context.MODE_PRIVATE);if(!prefs.getBoolean("notifications",true))return false
+            val quiet=prefs.getBoolean("quiet",false)&&PresetPolicy.quiet(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY),prefs.getInt("quietStart",22),prefs.getInt("quietEnd",7))
+            if(!PresetPolicy.presentation(preset,quiet,prefs.getBoolean("mute",false),false,false).sound)return false}
         return manager.areNotificationsEnabled()&&manager.currentInterruptionFilter==NotificationManager.INTERRUPTION_FILTER_ALL&&
             audio.ringerMode==AudioManager.RINGER_MODE_NORMAL&&audio.getStreamVolume(AudioManager.STREAM_NOTIFICATION)>0
     }
-    fun play(context:Context,preset:Preset,deadline:Long=System.currentTimeMillis()+30000,done:(Boolean)->Unit={}){
+    fun play(context:Context,preset:Preset,deadline:Long=System.currentTimeMillis()+30000,respectPreferences:Boolean=false,done:(Boolean)->Unit={}){
         main.post{
             finish(false)
-            if(!allowed(context)||preset.sound!="custom"||preset.audioUri==null||deadline<=System.currentTimeMillis()){done(false);return@post}
+            if(!allowed(context,preset,respectPreferences)||preset.sound!="custom"||preset.audioUri==null||deadline<=System.currentTimeMillis()){done(false);return@post}
             completion=done;val token=generation
             val end=minOf(deadline,System.currentTimeMillis()+preset.maxPlaybackSeconds*1000L)
             fun schedule(delay:Long,action:()->Unit){timer?.let(main::removeCallbacks);timer=Runnable{if(token==generation)action()}.also{main.postDelayed(it,delay.coerceAtLeast(1))}}
             fun clip(number:Int){
                 if(token!=generation)return
-                if(!allowed(context)||end<=System.currentTimeMillis()){finish(false);return}
+                if(!allowed(context,preset,respectPreferences)||end<=System.currentTimeMillis()){finish(false);return}
                 release()
                 try{
                     val media=MediaPlayer();player=media
@@ -64,8 +67,8 @@ object AlertPlayer {
                         fun start(){
                             if(player!==m||token!=generation)return
                             val duration=minOf(range.second.toLong(),end-System.currentTimeMillis())
-                            if(duration<=0||!allowed(context)){finish(false);return}
-                            try{m.start();schedule(duration){completed()};watchdog=object:Runnable{override fun run(){if(player!==m||token!=generation)return;if(!allowed(context)){finish(false);return};main.postDelayed(this,500)}}.also{main.postDelayed(it,500)}}catch(_:Exception){finish(false)}
+                            if(duration<=0||!allowed(context,preset,respectPreferences)){finish(false);return}
+                            try{m.start();schedule(duration){completed()};watchdog=object:Runnable{override fun run(){if(player!==m||token!=generation)return;if(!allowed(context,preset,respectPreferences)){finish(false);return};main.postDelayed(this,500)}}.also{main.postDelayed(it,500)}}catch(_:Exception){finish(false)}
                         }
                         if(range.first==0)start()
                         else{
