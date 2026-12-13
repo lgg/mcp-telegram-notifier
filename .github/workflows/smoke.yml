@@ -3,13 +3,13 @@ name: Final candidate
 on:
   push:
     branches: ['release/v*']
-    paths: [.github/prepare-lockfile-request.json, .github/final-candidate-request.json, .github/signing-preflight-request.json, .github/android-apk-request.json]
+    paths: [.github/prepare-lockfile-request.json, .github/final-candidate-request.json, .github/signing-preflight-request.json, .github/android-apk-request.json, .github/publication-request.json]
   workflow_dispatch:
     inputs:
       operation:
-        description: Final candidate, installable Android test APK or dependency preparation
+        description: Final candidate, Android test APK, preparation or publication
         type: choice
-        options: [final, android-apk, prepare-lockfile, signing-preflight]
+        options: [final, android-apk, prepare-lockfile, signing-preflight, publish]
         default: final
       candidate_sha:
         description: Exact immutable release candidate SHA
@@ -19,6 +19,22 @@ on:
         description: Optional trusted stable tag with verified component manifest
         required: false
         type: string
+      publication_run_id:
+        description: Original successful verification run (publish only)
+        type: string
+        required: false
+      publication_source_sha:
+        description: Original verified SHA (publish only)
+        type: string
+        required: false
+      publication_tag:
+        description: Stable tag (publish only)
+        type: string
+        required: false
+      deployed_server_digest:
+        description: Verified active server digest (native-only publication)
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -92,7 +108,7 @@ jobs:
           path: ${{ runner.temp }}/reuse/
           if-no-files-found: error
       - name: Verify release orchestration policy (no application build)
-        run: node --test tests/component-digests.test.js tests/publication-policy.test.js
+        run: node --test tests/component-digests.test.js tests/publication-policy.test.js tests/component-reuse.test.js
       - name: Scan tracked source and history for secrets
         run: bash scripts/release/check-secrets.sh
 
@@ -469,3 +485,43 @@ jobs:
           name: verified-release-${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
           path: ${{ runner.temp }}/sealed
           if-no-files-found: error
+
+  publish:
+    name: Publish previously verified artifacts (no build)
+    if: ((github.event_name == 'push' && github.event.head_commit.message == 'Request verified release publication') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'publish')) && github.actor == github.repository_owner && startsWith(github.ref, 'refs/heads/release/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - name: Publish exact verified assets without application checks or builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_SHA: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
+          VERIFIED_RUN_ID: ${{ inputs.publication_run_id }}
+          VERIFIED_SOURCE_SHA: ${{ inputs.publication_source_sha }}
+          RELEASE_TAG: ${{ inputs.publication_tag }}
+          DEPLOYED_SERVER_DIGEST: ${{ inputs.deployed_server_digest }}
+        run: |
+          set -euo pipefail
+          [[ "$REQUEST_SHA" =~ ^[a-f0-9]{40}$ && "$REQUEST_SHA" == "$GITHUB_SHA" && "$REQUEST_SHA" == "$(git rev-parse HEAD)" ]]
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            [[ "$(git diff-tree --no-commit-id --name-only -r HEAD)" == .github/publication-request.json ]]
+            request="$(node --input-type=module -e 'import {readFileSync} from "node:fs";import {execFileSync} from "node:child_process";const x=JSON.parse(readFileSync(".github/publication-request.json","utf8"));if(x.schema!==1||x.operation!=="publish"||x.sourceSha!==execFileSync("git",["rev-parse","HEAD^"],{encoding:"utf8"}).trim()||typeof x.runId!=="string"||!/^\d+$/.test(x.runId)||typeof x.verifiedSourceSha!=="string"||! /^[a-f0-9]{40}$/.test(x.verifiedSourceSha)||typeof x.tag!=="string"||! /^(?:(server|android|windows)-)?v\d+\.\d+\.\d+$/.test(x.tag)||typeof (x.deployedServerDigest??"")!=="string"||! /^(?:[a-f0-9]{64})?$/.test(x.deployedServerDigest??""))throw Error("Invalid publication request");console.log([x.runId,x.verifiedSourceSha,x.tag,x.deployedServerDigest??""].join("\n"))')"
+            mapfile -t values <<< "$request"
+            VERIFIED_RUN_ID="${values[0]}"
+            VERIFIED_SOURCE_SHA="${values[1]}"
+            RELEASE_TAG="${values[2]}"
+            DEPLOYED_SERVER_DIGEST="${values[3]:-}"
+          fi
+          export DEPLOYED_SERVER_DIGEST
+          bash scripts/release/publish-candidate.sh "$VERIFIED_RUN_ID" "$VERIFIED_SOURCE_SHA" "$RELEASE_TAG"

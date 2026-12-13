@@ -11,7 +11,15 @@ trap 'rm -rf "$dir"' EXIT
 policy="$(cd "$(dirname "$0")" && pwd)/publication-policy.mjs"
 planner="$(cd "$(dirname "$0")/.." && pwd)/component-digests.mjs"
 gh run view "$run" --repo "$repo" --json conclusion,status,headSha,event,workflowName --jq 'select(.conclusion=="success" and .status=="completed" and (.event=="workflow_dispatch" or .event=="push") and .workflowName=="Final candidate") | .headSha' | grep -Fxq "$sha"
-event="$(gh run view "$run" --repo "$repo" --json event --jq .event)"
+workflow_id="$(gh api "repos/$repo/actions/workflows/smoke.yml" --jq .id)"
+run_metadata="$(gh api "repos/$repo/actions/runs/$run")"
+jq -e --arg repo "$repo" --arg sha "$sha" --argjson workflow "$workflow_id" '
+  .workflow_id==$workflow and .path==".github/workflows/smoke.yml" and .head_repository.full_name==$repo
+  and .head_sha==$sha and .actor.login==($repo|split("/")[0])
+  and ((.triggering_actor.login // .actor.login)==($repo|split("/")[0]))
+  and (.head_branch|startswith("release/")) and .status=="completed" and .conclusion=="success"
+' <<< "$run_metadata" >/dev/null
+event="$(jq -r .event <<< "$run_metadata")"
 if [[ "$event" == push ]]; then
   request="$(gh api "repos/$repo/commits/$sha")"
   [[ "$(jq -r '.commit.message' <<< "$request")" == 'Request final release candidate verification' ]]

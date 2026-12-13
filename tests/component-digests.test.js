@@ -30,6 +30,9 @@ jobs:
   signing_preflight:
     runs-on: ubuntu-latest
     steps: []
+  publish:
+    runs-on: ubuntu-latest
+    steps: []
   seal:
     runs-on: ubuntu-latest
     steps: []
