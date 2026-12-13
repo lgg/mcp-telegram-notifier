@@ -201,3 +201,13 @@ test("private ASR reuses verified audio only within authorized owner scope",asyn
   const [a,b]=await Promise.all([adapter.transcribe(file,undefined,"owner"),adapter.transcribe(file,undefined,"owner")]);assert.deepEqual(a,b);assert.equal(calls,1);
   await adapter.transcribe(file,undefined,"owner");assert.equal(calls,1);await adapter.transcribe(file,undefined,"other");assert.equal(calls,2);
 });
+
+test("20 MB fixture: bounded cache fetches once across all 306 fallback chunks",async()=>{
+  const size=20_000_000,chunk=65536,count=Math.ceil(size/chunk);
+  const cache=new ReplyFileCache({maxBytes:64*1024*1024,ttlMs:120_000});
+  let loads=0,bytes=0,read=0;
+  const load=async()=>{loads++;bytes+=size;return {bytes:Buffer.alloc(size,7)};};
+  for(let i=0;i<count;i++){const f=await cache.get("owner:part",size,load);read+=f.bytes.subarray(i*chunk,(i+1)*chunk).length;}
+  assert.equal(count,306);assert.equal(read,size);assert.equal(loads,1);assert.equal(bytes,size);
+  cache.drop("owner:part");assert.equal(cache.used,0);
+});
