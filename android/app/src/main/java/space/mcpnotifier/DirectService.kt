@@ -52,6 +52,7 @@ class DirectService:Service(){
                         if(!e.active(now)){manager.cancel(e.id,2);displayedRevisions.remove(e.id);continue}
                         val interactive=vault.prefs.getBoolean("interactive",false)
                         val update=displayedRevisions[e.id]?.let{e.revision>it}==true
+                        if(e.type !in snapshot.types || (e.interactive&&!interactive) || snapshot.pause==-1L || snapshot.pause>now){manager.cancel(e.id,2);continue}
                         if(!update&&!Policy.alert(e,now,e.id in seen,snapshot.types,snapshot.pause,interactive))continue
                         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)continue
                         if(!manager.areNotificationsEnabled())continue
@@ -59,7 +60,7 @@ class DirectService:Service(){
                         val preset=PresetPolicy.choose(PresetStore(this).list(),prefs.getString("fixedPreset",null),prefs.getBoolean("remotePreset",true),e.presetId,e.status,prefs.getString("fallbackPreset","info"))
                         val quiet=prefs.getBoolean("quiet",false)&&PresetPolicy.quiet(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY),prefs.getInt("quietStart",22),prefs.getInt("quietEnd",7))
                         val silent=update||quiet||prefs.getBoolean("mute",false)||now-lastSoundAt<1000
-                        val channel=if(silent)"silent" else channelFor(preset)
+                        val channel=if(update)manager.activeNotifications.firstOrNull{it.tag==e.id&&it.id==2}?.notification?.channelId?:"silent" else if(silent)"silent" else channelFor(preset)
                         val osChannel=manager.getNotificationChannel(channel)
                         if(osChannel.importance==NotificationManager.IMPORTANCE_NONE)continue
                         if(!update){

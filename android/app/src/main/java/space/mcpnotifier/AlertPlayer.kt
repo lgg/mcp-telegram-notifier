@@ -42,7 +42,7 @@ object AlertPlayer {
                     if(clip==null){finish(false);return@setOnPreparedListener}
                     stopAction?.let(main::removeCallbacks)
                     val v=preset.volume/100f;m.setVolume(v,v)
-                    m.setOnSeekCompleteListener{q->if(player===q){stopAction?.let(main::removeCallbacks);q.start();stopAction=Runnable{finish(true)}.also{main.postDelayed(it,clip.second.toLong())}}}
+                    m.setOnSeekCompleteListener{q->if(player===q){try{stopAction?.let(main::removeCallbacks);q.start();stopAction=Runnable{finish(true)}.also{main.postDelayed(it,clip.second.toLong())}}catch(_:Exception){finish(false)}}}
                     stopAction=Runnable{finish(false)}.also{main.postDelayed(it,5000)}
                     m.seekTo(clip.first.toLong(),MediaPlayer.SEEK_CLOSEST)
                 }

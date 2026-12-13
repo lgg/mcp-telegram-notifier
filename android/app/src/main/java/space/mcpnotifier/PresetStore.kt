@@ -6,11 +6,11 @@ import org.json.JSONObject
 
 class PresetStore(context:Context){
     private val prefs=context.getSharedPreferences("notifier",Context.MODE_PRIVATE)
-    fun list():List<Preset> = try{
+    fun list():List<Preset> { return try{
         val raw=prefs.getString("presets",null) ?: return PresetPolicy.defaults
         val arr=JSONArray(raw)
         (0 until arr.length()).map{decode(arr.getJSONObject(it))}.filter{it.valid()}.take(128)
-    }catch(_:Exception){PresetPolicy.defaults}
+    }catch(_:Exception){PresetPolicy.defaults} }
     fun save(items:List<Preset>){
         require(items.size<=128&&items.all{it.valid()}&&items.map{it.id}.distinct().size==items.size)
         check(prefs.edit().putString("presets",JSONArray(items.map(::encode)).toString()).commit())

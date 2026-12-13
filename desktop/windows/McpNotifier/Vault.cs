@@ -22,6 +22,8 @@ public static class Vault {
     public static void SaveToken(string token)=>Atomic("credential.bin",Transform(Encoding.UTF8.GetBytes(token),true));
     public static string? Token(){try{return Encoding.UTF8.GetString(Transform(File.ReadAllBytes(FilePath("credential.bin")),false));}catch{return null;}}
     public static void ClearToken(){File.Delete(FilePath("credential.bin"));}
+    public static T ReadPrivate<T>(string name,T fallback) where T:class {try{return JsonSerializer.Deserialize<T>(Transform(File.ReadAllBytes(FilePath(name)),false),Protocol.Json)??fallback;}catch{return fallback;}}
+    public static void WritePrivate<T>(string name,T value)=>Atomic(name,Transform(JsonSerializer.SerializeToUtf8Bytes(value,Protocol.Json),true));
     public static T Read<T>(string name,T fallback) where T:class {try{return JsonSerializer.Deserialize<T>(File.ReadAllBytes(FilePath(name)),Protocol.Json)??fallback;}catch{return fallback;}}
     public static void Write<T>(string name,T value)=>Atomic(name,JsonSerializer.SerializeToUtf8Bytes(value,Protocol.Json));
 }

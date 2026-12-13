@@ -22,7 +22,9 @@ public sealed class Connection:IDisposable {
         origin=Protocol.Server(url);using var req=Request(HttpMethod.Post,"/companion/v1/pair",new{code,name,platform="windows",protocol_version=1,types=interactive?new[]{"notification","confirmation","choice","text"}:new[]{"notification"}},false);
         using var r=await http.SendAsync(req,ct);r.EnsureSuccessStatusCode();return await r.Content.ReadFromJsonAsync<PairResult>(Protocol.Json,ct)??throw new IOException("Empty response.");
     }
-    public async Task Post(string route,object body,CancellationToken ct){using var req=Request(HttpMethod.Post,"/companion/v1/"+route,body);using var r=await http.SendAsync(req,ct);r.EnsureSuccessStatusCode();}
+    public async Task<JsonElement> PostResult(string route,object body,CancellationToken ct){using var req=Request(HttpMethod.Post,"/companion/v1/"+route,body);using var r=await http.SendAsync(req,ct);r.EnsureSuccessStatusCode();return await r.Content.ReadFromJsonAsync<JsonElement>(Protocol.Json,ct);}
+    public async Task Post(string route,object body,CancellationToken ct){await PostResult(route,body,ct);}
+    public async Task<JsonElement> Manage(string op,object arguments,bool confirmed,CancellationToken ct)=>await PostResult("manage",new{operation=op,arguments,confirmed},ct);
     public async Task Run(Action<Snapshot> snapshot,Action<string> status,CancellationToken ct){
         int delay=1;
         while(!ct.IsCancellationRequested){

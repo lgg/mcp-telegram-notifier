@@ -64,3 +64,6 @@ Node 22.16.0: 17 dependency-free tests passed (security 5, login session 3, admi
 
 ## Android preset and local policy checkpoint
 - Added editable local preset catalog, semantic routing/fallback, fixed preset precedence, private document URI audio, clipped MediaPlayer playback respecting OS ringer/DND policy, bounded channels and vibration patterns, quiet hours, stop control, catalog sync and notification revision updates without re-alert. Pure Kotlin preset policy tests added. Native compile/lint and runtime verification still pending; remaining Android requirements are not closed.
+
+## Windows overlay and preferences checkpoint
+- Added multi-monitor physical work-area placement, nonactivating/click-through overlays, local quiet hours/snooze, current-user autostart, DPAPI-protected bounded history and clear watermark, revision updates, retryable failed decisions, explicit admin presence/pause/backup UI. Fixed Android preset store expression body and notification update channel/opt-out handling. Native builds remain pending.
