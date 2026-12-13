@@ -54,16 +54,17 @@ function safeEqual(a, b) {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
-export async function isAuthorized(req) {
-  if (MCP_AUTH_MODE === "noauth") return true;
+export async function authorizedPrincipal(req) {
+  if (MCP_AUTH_MODE === "noauth") return "local-debug";
   const token = bearerToken(req);
-  if (!token) return false;
-  if (MCP_AUTH_MODE === "bearer") return Boolean(MCP_AUTH_TOKEN) && safeEqual(token, MCP_AUTH_TOKEN);
-  if (MCP_AUTH_MODE !== "oauth") return false;
+  if (!token || token.length > 1024) return null;
+  if (MCP_AUTH_MODE === "bearer") return Boolean(MCP_AUTH_TOKEN) && safeEqual(token, MCP_AUTH_TOKEN) ? "static-bearer" : null;
+  if (MCP_AUTH_MODE !== "oauth") return null;
   cleanupMemoryState();
   const record = await getAccessToken(token);
-  return Boolean(record && record.expiresAt > Date.now() && isAllowedOAuthResource(req, record.resource));
+  return record && record.expiresAt > Date.now() && record.clientId && isAllowedOAuthResource(req, record.resource) ? `oauth:${record.clientId}` : null;
 }
+export async function isAuthorized(req) { return Boolean(await authorizedPrincipal(req)); }
 
 export function unauthorizedHeaders(req, corsHeaders) {
   const headers = { ...corsHeaders };
@@ -162,7 +163,9 @@ export async function handleOAuthAuthorize(req, res, url) {
   let params;
   try { params = await readParams(req); } catch { return writeJson(res, 400, { error: "invalid_request" }); }
   const postedUrl = new URL(`${getExternalBaseUrl(req)}/oauth/authorize`);
-  for (const [key, value] of Object.entries(authorizationFields(new URLSearchParams(params)))) postedUrl.searchParams.set(key, value);
+  let clean;
+  try { clean = authorizationFields(new URLSearchParams(params)); } catch { return writeJson(res, 400, { error: "invalid_request" }); }
+  for (const [key, value] of Object.entries(clean)) postedUrl.searchParams.set(key, value);
   if (!cookieMatches(req.headers.cookie, params.login_session)) return writeJson(res, 403, { error: "invalid_request", error_description: "Restart authorization from its login page." });
   const session = await consumeLoginSession(params.login_session);
   if (!session || session.fingerprint !== authorizationFingerprint(postedUrl.searchParams)) return writeJson(res, 403, { error: "invalid_request", error_description: "Login session expired or changed." });

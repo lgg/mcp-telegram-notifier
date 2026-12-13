@@ -13,7 +13,8 @@ import {
   isValidHttpUrl
 } from "./config.js";
 
-let nextTelegramSendAt = 0;
+import { BoundedSpacing } from "./admission.js";
+const spacing = new BoundedSpacing(TELEGRAM_MIN_INTERVAL_MS, 30000);
 
 export function sanitizeAndAuthorizeChatId(chatId) {
   const normalized = String(chatId ?? "").trim() || DEFAULT_CHAT_ID;
@@ -52,10 +53,8 @@ function prepareText(text, maxLength, parseMode, fieldName) {
 
 async function waitForTelegramRateLimit() {
   if (TELEGRAM_MIN_INTERVAL_MS <= 0) return;
-  const now = Date.now();
-  const slot = Math.max(now, nextTelegramSendAt);
-  nextTelegramSendAt = slot + TELEGRAM_MIN_INTERVAL_MS;
-  const waitMs = slot - now;
+  const waitMs = spacing.reserve();
+  if (waitMs === null) throw new Error("Telegram queue is busy; retry later.");
   if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
 }
 
@@ -100,12 +99,15 @@ async function telegramForm(method, form) {
 
 async function parseTelegramResponse(response) {
   const data = await response.json().catch(() => ({}));
-  if (!response.ok || data?.ok !== true) throw new Error(`Telegram API error (HTTP ${response.status}).`);
+  if (!response.ok || data?.ok !== true) throw new TelegramProviderError(`Telegram API error (HTTP ${response.status}).`);
   return data.result;
 }
 
+class TelegramProviderError extends Error {}
+
 function normalizeTelegramTransportError(error) {
   if (error?.name === "AbortError") return new Error(`Telegram API timeout after ${TELEGRAM_TIMEOUT_MS}ms.`);
+  if (error instanceof TelegramProviderError) return error;
   return new Error("Telegram API request failed.");
 }
 

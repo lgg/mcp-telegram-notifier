@@ -1,3 +1,4 @@
+import { boundedBody } from "./admission.js";
 export const jsonHeaders = { "content-type": "application/json; charset=utf-8" };
 export const htmlHeaders = { "content-type": "text/html; charset=utf-8" };
 
@@ -17,16 +18,7 @@ export function writeHtml(res, statusCode, body, headers = {}) {
 }
 
 export async function readRequestBody(req, limitBytes = 65536) {
-  const declared = req.headers?.["content-length"];
-  if (declared !== undefined && (!/^\d+$/.test(String(declared)) || Number(declared) > limitBytes)) throw new Error("Request body too large.");
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > limitBytes) throw new Error("Request body too large.");
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks).toString("utf8");
+  return boundedBody(req, limitBytes);
 }
 
 export async function readParams(req) {

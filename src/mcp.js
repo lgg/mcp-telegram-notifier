@@ -15,6 +15,10 @@ import {
   MAX_MESSAGE_LENGTH,
   MAX_PHOTO_BYTES,
   MCP_AUTH_MODE,
+  MCP_MAX_BODY_BYTES,
+  MCP_MAX_CONCURRENT,
+  MCP_MAX_PER_PRINCIPAL,
+  TELEGRAM_MAX_PENDING,
   MCP_PATH,
   OAUTH_ACCESS_TOKEN_TTL_SECONDS,
   OAUTH_ALLOW_CLIENT_RECOVERY,
@@ -30,8 +34,11 @@ import {
   log,
   telegramReady
 } from "./config.js";
-import { writeJson, writeText } from "./http-utils.js";
-import { isAuthorized, unauthorizedHeaders } from "./oauth.js";
+import { readRequestBody, writeJson, writeText } from "./http-utils.js";
+import { authorizedPrincipal, unauthorizedHeaders } from "./oauth.js";
+import { Admission, BodyLimitError } from "./admission.js";
+const mcpAdmission = new Admission(MCP_MAX_CONCURRENT, MCP_MAX_PER_PRINCIPAL);
+const telegramAdmission = new Admission(TELEGRAM_MAX_PENDING);
 import { stateStoreStatus } from "./state-store.js";
 import {
   formatResultSummary,
@@ -178,6 +185,8 @@ function createMcpServer() {
 
 async function runTelegramTool(label, fn) {
   const requestId = randomUUID();
+  const release = telegramAdmission.acquire("telegram");
+  if (!release) return toolResponse("Telegram is busy; retry later.", { ok: false, error: "Telegram is busy; retry later." }, true);
   try {
     const result = await fn();
     log("info", `${label} sent`, { requestId, count: result.count, failed: result.failed, chat_id: result.chat_id, message_id: result.message_id });
@@ -189,22 +198,43 @@ async function runTelegramTool(label, fn) {
     const failure = { ok: false, error: error.message };
     log("error", `${label} failed`, { requestId, error: error.message });
     return toolResponse(`Telegram was not sent: ${error.message}`, failure, true);
-  }
+  } finally { release(); }
 }
 
 export async function handleMcpRequest(req, res) {
   const corsHeaders = getCorsHeaders(req);
   if (!isOriginAllowed(req)) return writeJson(res, 403, { ok: false, error: "Origin is not allowed." }, corsHeaders);
-  if (!(await isAuthorized(req))) return writeJson(res, 401, { ok: false, error: "Unauthorized." }, unauthorizedHeaders(req, corsHeaders));
+  const principal = await authorizedPrincipal(req);
+  if (!principal) return writeJson(res, 401, { ok: false, error: "Unauthorized." }, unauthorizedHeaders(req, corsHeaders));
+  const release = mcpAdmission.acquire(principal);
+  if (!release) return writeJson(res, 429, { ok: false, error: "Request limit reached." }, { ...corsHeaders, "retry-after": "2" });
+  res.once("finish", release);
+  res.once("close", release);
   for (const [name, value] of Object.entries(corsHeaders)) res.setHeader(name, value);
+  let body;
+  if (req.method === "POST") {
+    if (!/^application\/json(?:\s*;|$)/i.test(String(req.headers["content-type"] || ""))) {
+      return writeJson(res, 415, { jsonrpc: "2.0", error: { code: -32600, message: "Expected application/json." }, id: null }, { connection: "close" });
+    }
+    try {
+      body = JSON.parse(await readRequestBody(req, MCP_MAX_BODY_BYTES));
+      if (Array.isArray(body) && body.length > 16) return writeJson(res, 400, { jsonrpc: "2.0", error: { code: -32600, message: "JSON-RPC batch exceeds limit." }, id: null });
+    } catch (error) {
+      if (res.destroyed) return;
+      const tooLarge = error instanceof BodyLimitError;
+      return writeJson(res, tooLarge ? 413 : 400, { jsonrpc: "2.0", error: { code: tooLarge ? -32600 : -32700, message: tooLarge ? "Request body exceeds limit." : "Invalid JSON." }, id: null }, { connection: "close" });
+    }
+  }
+  if (res.destroyed) return;
   const server = createMcpServer();
   const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
   res.on("close", () => { transport.close(); server.close(); });
   try {
     await server.connect(transport);
-    await transport.handleRequest(req, res);
+    await transport.handleRequest(req, res, body);
   } catch (error) {
     log("error", "mcp request failed", { error: error.message });
     if (!res.headersSent) writeText(res, 500, "Internal server error");
+    else if (!res.writableEnded) res.destroy();
   }
 }

@@ -1,6 +1,8 @@
 import { createServer } from "node:http";
 import { APP_NAME, APP_VERSION, HOST, MCP_AUTH_MODE, MCP_PATH, PORT, PUBLIC_BASE_URL, getCorsHeaders, isOriginAllowed, log, validateStartupAuth } from "./src/config.js";
 import { securityHeaders } from "./src/security.js";
+import { Admission } from "./src/admission.js";
+const httpAdmission = new Admission(32);
 import { writeJson, writeText } from "./src/http-utils.js";
 import { configStatus, handleMcpRequest } from "./src/mcp.js";
 import { handleOAuthAuthorize, handleOAuthRegister, handleOAuthToken, oauthMetadata, protectedResourceMetadata } from "./src/oauth.js";
@@ -18,6 +20,10 @@ function oauthDisabledNotFound(res) {
 
 const httpServer = createServer({ maxHeaderSize: 16384, headersTimeout: 15000, requestTimeout: 120000, keepAliveTimeout: 5000 }, async (req, res) => {
   for (const [key, value] of Object.entries(securityHeaders)) res.setHeader(key, value);
+  const release = httpAdmission.acquire("http");
+  if (!release) return writeJson(res, 503, { ok: false, error: "Server busy." }, { "retry-after": "2", connection: "close" });
+  res.once("finish", release);
+  res.once("close", release);
   try {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
     const corsHeaders = getCorsHeaders(req);
@@ -61,6 +67,7 @@ async function shutdown(signal) {
 }
 
 httpServer.maxHeadersCount = 100;
+httpServer.maxConnections = 128;
 validateStartupAuth();
 await initStateStore();
 httpServer.listen(PORT, HOST, () => log("info", "server started", { service: APP_NAME, version: APP_VERSION, url: `http://${HOST}:${PORT}${MCP_PATH}`, auth_mode: MCP_AUTH_MODE, public_base_url_configured: Boolean(PUBLIC_BASE_URL) }));

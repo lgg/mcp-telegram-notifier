@@ -18,3 +18,7 @@ All other criteria in #9, #10, #13, #14 and #17 remain subject to implementation
 - OAuth login now uses a short-lived single-use session bound to the exact authorization parameters and same-site HTTP-only cookie, with explicit replay checks. New refresh grants bind client ID; legacy grant compatibility remains. Global login-page/registration throttles and bounded registration fields added.
 - Redis startup fails closed when configured; offline command queue disabled, queue size bounded, startup deadline. In-memory state has a capacity limit. Permanent registered-client quotas and full legacy migration remain to be verified/implemented.
 - The first security test module passed all five dependency-free local tests; source and test Git blob hashes matched the committed files. No server integration or remote CI has run.
+
+## Request admission
+- Bounded header/socket limits, HTTP/MCP admission and per-OAuth-client concurrency, aggregate pre-parsed MCP request body limit, bounded JSON-RPC batch, and limited Telegram tool/spacing queues. Default aggregate body cap 32 MiB including Base64 expansion. No arbitrary client payload or provider retries.
+- Login session unit tests: 3 passed locally; blob hashes matched. Admission tests added; server/SDK integration and real container tests pending. Photo and direct document limits remain subject to provider verification and streaming implementation.
