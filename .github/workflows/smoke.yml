@@ -147,6 +147,14 @@ jobs:
           docker compose -f docker-compose.coolify.yml -f "$RUNNER_TEMP/compose-ci.yml" config --quiet
           docker compose -f docker-compose.coolify.yml -f "$RUNNER_TEMP/compose-ci.yml" up --no-build --wait --wait-timeout 90
           docker compose -f docker-compose.coolify.yml -f "$RUNNER_TEMP/compose-ci.yml" exec -T telegram-notifier-mcp node --input-type=module -e 'const r = await fetch("http://127.0.0.1:8787/.well-known/oauth-authorization-server"); if (!r.ok || !(await r.json()).token_endpoint) throw new Error("OAuth discovery unavailable"); if(process.env.STATE_PREFIX !== "fixture-compose:") throw new Error("State namespace not forwarded");'
+      - name: Verify the legacy MCP contract on the same tested image
+        env:
+          INPUT_DIGEST: ${{ needs.plan.outputs.server_digest }}
+        run: |
+          set -euo pipefail
+          [[ "$INPUT_DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          image="ghcr.io/lgg/mcp-telegram-notifier:input-$INPUT_DIGEST"
+          docker run --rm --network host --mount "type=bind,src=$PWD/scripts/release/verify-legacy-tools.mjs,dst=/app/scripts/verify-legacy-tools.mjs,readonly" --env REDIS_URL=redis://127.0.0.1:6379/0 "$image" node scripts/verify-legacy-tools.mjs
       - if: always()
         env:
           TELEGRAM_BOT_TOKEN: ci-placeholder
@@ -231,6 +239,22 @@ jobs:
         with:
           name: component-proof-server-${{ needs.plan.outputs.server_digest }}
           path: ${{ runner.temp }}/server-proof/
+          if-no-files-found: error
+          retention-days: 90
+      - name: Record legacy contract proof from the successful server job (no retest)
+        env:
+          INPUT_DIGEST: ${{ needs.plan.outputs.server_digest }}
+        run: |
+          set -euo pipefail
+          [[ "$INPUT_DIGEST" =~ ^[a-f0-9]{64}$ && "$SERVER_IMAGE" =~ ^ghcr\.io/lgg/mcp-telegram-notifier@sha256:[a-f0-9]{64}$ ]]
+          contract="$( (sha256sum < scripts/release/verify-legacy-tools.mjs; sha256sum < .github/workflows/verify-legacy-tools.yml) | sha256sum | cut -d' ' -f1)"
+          mkdir -p "$RUNNER_TEMP/legacy-proof"
+          jq -n --arg digest "$INPUT_DIGEST" --arg image "$SERVER_IMAGE" --arg contract "$contract" --arg run "$GITHUB_RUN_ID" --arg source "$(git rev-parse HEAD)" '{schema:1,verified:true,server_digest:$digest,image:$image,contract_digest:$contract,verified_run_id:$run,sealed_run_id:$run,verified_source_sha:$source,verification_mode:"final_candidate"}' > "$RUNNER_TEMP/legacy-proof/legacy-contract-proof.json"
+          echo "LEGACY_PROOF_NAME=legacy-contract-$INPUT_DIGEST-$contract" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ env.LEGACY_PROOF_NAME }}
+          path: ${{ runner.temp }}/legacy-proof/
           if-no-files-found: error
           retention-days: 90
 
