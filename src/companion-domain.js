@@ -47,29 +47,31 @@ export function initialState() {
   return {version:1,revision:0,config_revision:0,devices:{},invites:{},events:{},keys:{},groups:{},profiles,active_profile:"home",telegram_updates:{}};
 }
 function expire(s,now) {
-  s.telegram_updates??={};
-  for(const [key,value] of Object.entries(s.telegram_updates))if(value.until<=now)delete s.telegram_updates[key];
-  for(const [k,v] of Object.entries(s.invites)) if(v.expires_at<=now) delete s.invites[k];
-  for(const [k,v] of Object.entries(s.keys)) if(v.until<=now) delete s.keys[k];
+  let changed=false;
+  if(s.telegram_updates===undefined){s.telegram_updates={};changed=true;}
+  for(const [key,value] of Object.entries(s.telegram_updates))if(value.until<=now){delete s.telegram_updates[key];changed=true;}
+  for(const [k,v] of Object.entries(s.invites)) if(v.expires_at<=now){delete s.invites[k];changed=true;}
+  for(const [k,v] of Object.entries(s.keys)) if(v.until<=now){delete s.keys[k];changed=true;}
   for(const [k,e] of Object.entries(s.events)) {
-    if(e.telegram?.state==="sending"&&e.telegram.started_at+30000<=now)e.telegram.state="uncertain";
-    if(e.telegram?.edit_claim&&e.telegram.edit_claim.until<=now)delete e.telegram.edit_claim;
-    const ack=e.telegram?.ack;if(ack?.claim&&ack.claim.until<=now){ack.handled=ack.claim.version;ack.last_state="uncertain";delete ack.claim;}
-    if(ack?.retire_claim&&ack.retire_claim.until<=now)delete ack.retire_claim;
-    if(e.telegram?.terminal_claim&&e.telegram.terminal_claim.until<=now)delete e.telegram.terminal_claim;
-    if(e.telegram?.terminal_notice?.state==="sending"&&e.telegram.terminal_notice.until<=now){e.telegram.terminal_notice.state="uncertain";}
+    if(e.telegram?.state==="sending"&&e.telegram.started_at+30000<=now){e.telegram.state="uncertain";changed=true;}
+    if(e.telegram?.edit_claim&&e.telegram.edit_claim.until<=now){delete e.telegram.edit_claim;changed=true;}
+    const ack=e.telegram?.ack;if(ack?.claim&&ack.claim.until<=now){ack.handled=ack.claim.version;ack.last_state="uncertain";delete ack.claim;changed=true;}
+    if(ack?.retire_claim&&ack.retire_claim.until<=now){delete ack.retire_claim;changed=true;}
+    if(e.telegram?.terminal_claim&&e.telegram.terminal_claim.until<=now){delete e.telegram.terminal_claim;changed=true;}
+    if(e.telegram?.terminal_notice?.state==="sending"&&e.telegram.terminal_notice.until<=now){e.telegram.terminal_notice.state="uncertain";changed=true;}
     if(e.escalation&&!e.escalation.used&&e.state==="pending"&&e.escalation.at<=now&&e.expires_at>now){
-      e.escalation.used=true;
+      e.escalation.used=true;changed=true;
       if(e.escalation.remind_existing){e.reminder_devices=e.recipients.filter(i=>{const d=own(s.devices,i);return d&&!d.revoked&&acceptsType(d,e.type)&&effectivePause(s,d,now)===0&&e.receipts[i]?.state!=="suppressed";});if(e.reminder_devices.length)e.reminder_at=now;}
       for(const i of e.escalation.device_ids){const d=own(s.devices,i);if(!d||d.revoked||!acceptsType(d,e.type)||effectivePause(s,d,now)!==0||e.recipients.includes(i))continue;e.recipients.push(i);e.receipts[i]={state:"queued",at:now};}
       if(e.escalation.telegram&&!e.telegram)e.telegram={...e.escalation.telegram,nonce:randomBytes(6).toString("hex"),state:"queued"};
       e.revision++;
     }
-    if(e.expires_at<=now && e.state==="pending") { e.state="expired"; e.revision++; for(const [device,receipt] of Object.entries(e.receipts))if(receipt.state==="queued")e.receipts[device]={state:"expired",at:e.expires_at}; }
-    const waits=e.telegram?.waits;if(waits){const active=Object.keys(waits).length>0;for(const [id,until] of Object.entries(waits))if(until<=now||e.state!=="pending")delete waits[id];if(!Object.keys(waits).length){delete e.telegram.waits;if(active&&e.state==="pending")e.revision++;}}
-    if(e.state!=="pending"&&e.state!=="answered"&&e.telegram?.collection)delete e.telegram.collection;
-    if(e.expires_at+2*DAY<=now) delete s.events[k];
+    if(e.expires_at<=now && e.state==="pending") { e.state="expired"; e.revision++;changed=true; for(const [device,receipt] of Object.entries(e.receipts))if(receipt.state==="queued")e.receipts[device]={state:"expired",at:e.expires_at}; }
+    const waits=e.telegram?.waits;if(waits){const active=Object.keys(waits).length>0;for(const [id,until] of Object.entries(waits))if(until<=now||e.state!=="pending"){delete waits[id];changed=true;}if(!Object.keys(waits).length){delete e.telegram.waits;changed=true;if(active&&e.state==="pending")e.revision++;}}
+    if(e.state!=="pending"&&e.state!=="answered"&&e.telegram?.collection){delete e.telegram.collection;changed=true;}
+    if(e.expires_at+2*DAY<=now){delete s.events[k];changed=true;}
   }
+  return changed;
 }
 function getDevice(s,deviceId) {
   const d=own(s.devices,deviceId);
@@ -102,7 +104,8 @@ function config(s,now) {
   const groups=Object.values(s.groups).map(g=>({...g,paused_until:g.paused_until===-1?-1:Math.max(0,g.paused_until>now?g.paused_until:0)}));
   return {revision:s.config_revision,server_time:now,devices:Object.values(s.devices).filter(d=>!d.revoked).map(d=>deviceView(d,s,now)),groups,profiles,active_profile:s.active_profile};
 }
-function bumpConfig(s,expected) {if(expected!==s.config_revision) fail(409,"Configuration revision changed."); s.config_revision++;}
+function checkConfig(s,expected){if(expected!==s.config_revision)fail(409,"Configuration revision changed.");}
+function bumpConfig(s,expected) {checkConfig(s,expected);s.config_revision++;}
 function targets(s,input,type,now) {
   const profile=own(s.profiles,input.profile_id??s.active_profile);
   if(!profile) fail(404,"Profile unavailable.");
@@ -243,7 +246,7 @@ function collectedPart(e,input){
 }
 export function transition(previous,command,actor,now=Date.now()) {
   const s=structuredClone(previous??initialState());
-  expire(s,now);
+  let changed=expire(s,now);
   const input=structuredClone(command.input??{});
   if(!input||typeof input!=="object"||Array.isArray(input))fail(400,"Invalid command input.");
   let result;
@@ -406,7 +409,7 @@ export function transition(previous,command,actor,now=Date.now()) {
     } else if(command.op==="rotate") {
       const token="ndv_"+randomBytes(32).toString("hex");d.token_hash=hash(token);result={token,device:deviceView(d,s,now)};
     } else if(command.op==="snapshot") {
-      if(now-d.last_seen>=30000) d.last_seen=now;
+      if(now-d.last_seen>=30000){d.last_seen=now;changed=true;}
       result={protocol_version:PROTOCOL_VERSION,server_time:now,device:deviceView(d,s,now),events:Object.values(s.events).filter(e=>e.recipients.includes(d.id)).map(e=>visibleEvent(e,d))};
     } else if(command.op==="subscriptions") {
       // Legacy client endpoint is a local opt-out, not central administration.
@@ -452,7 +455,7 @@ export function transition(previous,command,actor,now=Date.now()) {
     else fail(403,"Device operation not allowed.");
   } else if(actor.kind==="maintenance") {
     if(command.op==="reset_wait_presence"){
-      let reset=0;for(const e of Object.values(s.events))if(e.telegram?.waits){delete e.telegram.waits;if(e.state==="pending")e.revision++;reset++;}result={reset};
+      let reset=0;for(const e of Object.values(s.events))if(e.telegram?.waits){delete e.telegram.waits;if(e.state==="pending")e.revision++;reset++;changed=true;}result={reset};
     }else if(command.op==="sweep")result=Object.values(s.events).filter(e=>(e.type==="notification"?input.notifications!==false:input.interactive!==false)&&(ackWork(e,now)||(e.state==="pending"&&e.telegram?.state==="queued")||((e.type==="notification"||e.reply_mode==="collect")&&e.state==="pending"&&e.telegram?.state==="accepted"&&!e.telegram.edit_claim&&(e.telegram.edit_retry_at??0)<=now&&(e.telegram.edited_revision??1)<e.revision)||terminalWork(e,now))).slice(0,8);
     else fail(403,"Unauthorized maintenance operation.");
   } else if(actor.kind==="admin") {
@@ -497,13 +500,22 @@ export function transition(previous,command,actor,now=Date.now()) {
       result={preview:input.preview===true,unresolved:[...new Set(unresolved)],group_count:Object.keys(groups).length,profile_count:Object.keys(profiles).length,subscription_count:subscriptions.size,revision:s.config_revision};
     }
     else if(command.op==="device_subscriptions") {
-      bumpConfig(s,input.revision);const d=getDevice(s,input.device_id);d.types=subset(input.types,TYPES,"central subscriptions");suppressQueued(s,now);result=config(s,now);
+      checkConfig(s,input.revision);const d=getDevice(s,input.device_id),types=subset(input.types,TYPES,"central subscriptions");
+      if(JSON.stringify(types)===JSON.stringify(d.types))return {state:s,result:config(s,now),readOnly:true};
+      d.types=types;s.config_revision++;suppressQueued(s,now);result=config(s,now);
     }
     else if(command.op==="rename"||command.op==="grant_admin") {
-      bumpConfig(s,input.revision);const d=getDevice(s,input.device_id);
-      if(command.op==="rename")d.name=str(input.name,100,"device name");
-      else {if(input.confirmed!==true||typeof input.admin!=="boolean")fail(400,"Explicit administrator grant confirmation required.");d.admin=input.admin;}
-      result=config(s,now);
+      checkConfig(s,input.revision);const d=getDevice(s,input.device_id);
+      if(command.op==="rename"){
+        const name=str(input.name,100,"device name");
+        if(d.name===name)return {state:s,result:config(s,now),readOnly:true};
+        d.name=name;
+      }else{
+        if(input.confirmed!==true||typeof input.admin!=="boolean")fail(400,"Explicit administrator grant confirmation required.");
+        if(Boolean(d.admin)===input.admin)return {state:s,result:config(s,now),readOnly:true};
+        d.admin=input.admin;
+      }
+      s.config_revision++;result=config(s,now);
     }
     else if(command.op==="revoke") {
       bumpConfig(s,input.revision);const d=getDevice(s,input.device_id);d.revoked=true;delete d.token_hash;
@@ -532,7 +544,9 @@ export function transition(previous,command,actor,now=Date.now()) {
         collection[key]=v;
       } suppressQueued(s,now);result=config(s,now);
     } else if(command.op==="activate") {
-      bumpConfig(s,input.revision);if(!own(s.profiles,input.profile_id)) fail(404,"Profile unavailable.");s.active_profile=input.profile_id;result=config(s,now);
+      checkConfig(s,input.revision);if(!own(s.profiles,input.profile_id))fail(404,"Profile unavailable.");
+      if(s.active_profile===input.profile_id)return {state:s,result:config(s,now),readOnly:true};
+      s.active_profile=input.profile_id;s.config_revision++;result=config(s,now);
     } else if(command.op==="preview") result={device_ids:targets(s,input,input.type??"notification",now)};
     else if(command.op==="import_legacy"){
       if(input.confirmed!==true||!Array.isArray(input.records)||input.records.length<1||input.records.length>50)fail(400,"Explicit historical import and 1–50 records required.");
@@ -566,9 +580,9 @@ export function transition(previous,command,actor,now=Date.now()) {
           const until=integer(input.until,0,now+240000,"wait deadline");
           if(until>now){
             if(!Object.hasOwn(waits,input.lease_id)&&before>=16)fail(429,"Wait lease limit reached.");
-            waits[input.lease_id]=Math.min(until,e.expires_at);
+            const next=Math.min(until,e.expires_at);if(waits[input.lease_id]!==next){waits[input.lease_id]=next;changed=true;}
           }
-        }else delete waits[input.lease_id];
+        }else if(Object.hasOwn(waits,input.lease_id)){delete waits[input.lease_id];changed=true;}
         const after=Object.keys(waits).length;
         if((before===0)!==(after===0))e.revision++;
         if(!after)delete t.waits;
@@ -607,6 +621,7 @@ export function transition(previous,command,actor,now=Date.now()) {
   // A validated read-only projection may observe expiry, but only maintenance or
   // a real mutation persists it. Avoid serializing the entire state for these reads.
   if(["config","get","pending","preview","export","telegram_get","correlation"].includes(command.op)||(command.op==="import"&&input.preview===true))return {state:s,result,readOnly:true};
+  if(!changed&&["snapshot","sweep","reset_wait_presence","wait_begin","wait_end"].includes(command.op))return {state:s,result,readOnly:true};
   s.revision++;
   if(Buffer.byteLength(JSON.stringify(s))>8*1024*1024) fail(429,"State quota exhausted.");
   return {state:s,result};

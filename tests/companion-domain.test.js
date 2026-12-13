@@ -384,3 +384,32 @@ test("validated preview, idempotent create and no-op notification update do not 
   assert.equal(updated.revision,first.revision+1);assert.equal(writes,afterCreate+1);
   await assert.rejects(exec("update",{event_id:first.id,revision:first.revision,progress:50}),/revision/);
 });
+
+test("idle snapshot and sweep preserve revisions, expiry still commits and no-op config checks authorization",async()=>{
+  let state=null,now=100000,writes=0,reads=0;
+  const store={read:async()=>{reads++;return structuredClone(state);},compareAndSet:async(expected,next)=>{if((state?.revision??null)!==expected)return false;writes++;state=structuredClone(next);return true;}};
+  const repo=new CompanionRepository(store,()=>now),actor=admin;
+  const run=(op,input={},who=actor)=>repo.execute({op,input},who);
+  const invite=await run("invite");
+  const pair=await run("pair",{code:invite.code,protocol_version:1,platform:"android",name:"device",types:["notification"]},{kind:"anonymous"});
+  const device={kind:"device",token:pair.token},rev=state.config_revision,initialWrites=writes;
+  await run("snapshot",{},device);await run("sweep",{}, {kind:"maintenance"});
+  assert.equal(writes,initialWrites);
+  await run("rename",{device_id:pair.device.id,name:"device",revision:rev});
+  await run("device_subscriptions",{device_id:pair.device.id,types:["notification"],revision:rev});
+  await run("grant_admin",{device_id:pair.device.id,admin:false,confirmed:true,revision:rev});
+  await run("activate",{profile_id:"home",revision:rev});
+  assert.equal(writes,initialWrites);
+  await assert.rejects(run("rename",{device_id:pair.device.id,name:"device",revision:rev-1}),/revision/);
+  await assert.rejects(run("grant_admin",{device_id:pair.device.id,admin:false,revision:rev}),/confirmation/);
+  const event=(await run("create",{type:"notification",title:"Test",body:"Body",request_key:"expiry-projection-fixture",all:true,ttl_seconds:15})).event;
+  const before=writes;now+=15001;
+  await run("sweep",{}, {kind:"maintenance"});assert.equal(writes,before+1);
+  assert.equal(state.events[event.id].state,"expired");
+  now+=15000;await run("snapshot",{},device);assert.equal(writes,before+2);
+  assert.equal(state.devices[pair.device.id].last_seen,now);
+  const beforeReads=reads;
+  await Promise.all(Array.from({length:16},()=>run("config")));
+  assert.equal(reads-beforeReads,1);
+  await run("config");assert.equal(reads-beforeReads,2);
+});

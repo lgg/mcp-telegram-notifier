@@ -3,7 +3,7 @@ import { initialState, transition, DomainError } from "./companion-domain.js";
 // All writes use a storage-level CAS, not an in-process lock. Redis failure is
 // propagated; there is no fallback to volatile state.
 export class CompanionRepository {
-  constructor(storage, clock=Date.now, audit=()=>{}) { this.storage=storage; this.clock=clock; this.audit=audit; this.generation=0; this.listeners=new Set(); }
+  constructor(storage, clock=Date.now, audit=()=>{}) { this.storage=storage; this.clock=clock; this.audit=audit; this.generation=0; this.listeners=new Set(); this.reading=null; }
   observe(){return this.generation;}
   changed(){this.generation++;for(const listener of [...this.listeners])listener();}
   // Local commits wake immediately; the bounded timeout also covers changes by
@@ -17,14 +17,18 @@ export class CompanionRepository {
       if(signal?.aborted||generation!==this.generation)done();
     });
   }
+  read(){
+    // Coalesce only overlapping reads, never cache an already settled state.
+    if(!this.reading)this.reading=Promise.resolve().then(()=>this.storage.read()).finally(()=>{this.reading=null;});
+    return this.reading;
+  }
   async execute(command,actor) {
     for(let i=0;i<12;i++){
-      const before=await this.storage.read();
+      const before=await this.read();
       const {state,result,readOnly}=transition(before??initialState(),command,actor,this.clock());
       // Read-only commands can return the snapshot observed at read time. Expiry is
       // projected by transition; mutations still use CAS and cannot revive expired events.
       if(readOnly) return result;
-      if(["snapshot","sweep","reset_wait_presence","wait_begin","wait_end"].includes(command.op)&&before){const {revision:_,...old}=before;const {revision:__,...next}=state;if(JSON.stringify(old)===JSON.stringify(next))return result;}
       if(await this.storage.compareAndSet(before?.revision??null,state)){
         this.changed();
         if(state.config_revision!==(before?.config_revision??0)){
