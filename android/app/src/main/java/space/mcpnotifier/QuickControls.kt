@@ -15,15 +15,20 @@ object QuickControls {
     fun state(context:Context):Pair<Boolean,String>{
         val vault=Vault(context)
         val enabled=vault.prefs.getBoolean("directEnabled",false)&&vault.token()!=null
-        return enabled to if(enabled)RuntimeState.status.value else "Disabled"
+        return enabled to if(enabled)RuntimeState.status.value else if(vault.prefs.getBoolean("disablePending",false))L10n.t("reception.pending.disabled") else L10n.t("reception.disabled")
+    }
+    fun disable(context:Context){
+        val vault=Vault(context);vault.prefs.edit().putBoolean("directEnabled",false).putBoolean("disablePending",vault.token()!=null).commit()
+        if(vault.token()!=null)runCatching{context.startForegroundService(Intent(context,DirectService::class.java).setAction("disable"))}.onFailure{context.stopService(Intent(context,DirectService::class.java))}
+        else context.stopService(Intent(context,DirectService::class.java))
+        refresh(context)
     }
     fun toggle(context:Context){
         val vault=Vault(context)
         if(vault.token()==null)return
         val intent=Intent(context,DirectService::class.java)
         if(vault.prefs.getBoolean("directEnabled",false)){
-            vault.prefs.edit().putBoolean("directEnabled",false).apply()
-            context.stopService(intent)
+            disable(context)
         }else{
             // A widget or quick settings interaction is an explicit user action;
             // the OS may still refuse a foreground service start.

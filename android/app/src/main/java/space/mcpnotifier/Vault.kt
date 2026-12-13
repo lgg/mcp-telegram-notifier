@@ -24,7 +24,7 @@ class Vault(context:Context) {
     fun save(server:String,token:String){
         val c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.ENCRYPT_MODE,key())
         val encoded=Base64.encodeToString(c.iv+c.doFinal(token.toByteArray(Charsets.UTF_8)),Base64.NO_WRAP)
-        check(prefs.edit().putString("server",server).putString("credential",encoded).commit())
+        check(prefs.edit().putString("server",server).putString("credential",encoded).remove("disablePending").commit())
     }
     fun token():String?=try{
         prefs.getString("credential",null)?.let{
@@ -39,5 +39,5 @@ class Vault(context:Context) {
     fun openHistory(bytes:ByteArray):ByteArray{
         require(bytes.size>=28);val c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.DECRYPT_MODE,key(),GCMParameterSpec(128,bytes.copyOfRange(0,12)));c.updateAAD("history-v1".toByteArray());return c.doFinal(bytes.copyOfRange(12,bytes.size))
     }
-    fun clear(){prefs.edit().remove("credential").remove("server").remove("seen").apply()}
+    fun clear(){prefs.edit().remove("credential").remove("server").remove("seen").remove("disablePending").apply()}
 }

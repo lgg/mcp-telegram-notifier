@@ -11,6 +11,7 @@ import android.net.ConnectivityManager
 import android.net.Network
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONObject
 import kotlin.random.Random
 
@@ -25,6 +26,8 @@ class DirectService:Service(){
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
     private lateinit var vault:Vault
     private var connection:Job?=null
+    private var disableJob:Job?=null
+    private val receptionMutex=kotlinx.coroutines.sync.Mutex()
     @Volatile private var currentApi:Api?=null
     private val connectivity get()=getSystemService(ConnectivityManager::class.java)
     private val networkCallback=object:ConnectivityManager.NetworkCallback(){
@@ -41,7 +44,7 @@ class DirectService:Service(){
     private val prefListener=android.content.SharedPreferences.OnSharedPreferenceChangeListener{_,key->
         if(key=="mute"&&vault.prefs.getBoolean("mute",false)){audio.clear()}
         if(key=="notifications"&&!vault.prefs.getBoolean("notifications",true)){audio.clear();manager.activeNotifications.filter{it.id==2}.forEach{manager.cancel(it.tag,it.id)}}
-        if(key=="interactive"&&!vault.prefs.getBoolean("interactive",false)){RuntimeState.events.value.filter{it.interactive}.forEach{manager.cancel(it.id,2);audio.stop(it.id)}}
+        if(key=="interactive"){if(!vault.prefs.getBoolean("interactive",false))RuntimeState.events.value.filter{it.interactive}.forEach{manager.cancel(it.id,2);audio.stop(it.id)};currentApi?.disconnectStream()}
     }
     override fun onBind(intent:Intent?):IBinder?=null
     override fun onCreate(){super.onCreate();vault=Vault(this);RuntimeState.stopPlayback={audio.clear();AlertPlayer.stop()};vault.prefs.registerOnSharedPreferenceChangeListener(prefListener)
@@ -97,14 +100,27 @@ class DirectService:Service(){
             snoozeJobs.remove(id)
         }}
     }
+    private suspend fun syncReception(api:Api,enabled:Boolean)=receptionMutex.withLock {
+        api.post("reception",JSONObject().put("enabled",enabled).put("types",Api.subscriptions(vault.prefs.getBoolean("interactive",false))))
+        if(!enabled)vault.prefs.edit().putBoolean("disablePending",false).commit()
+    }
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
         val kind=intent?.action
         if(kind in setOf("ack","stop","snooze")){if(connection?.isActive!=true){stopSelf();return START_NOT_STICKY};intent?.getStringExtra("event_id")?.let{localAction(kind!!,it)};return START_STICKY}
-        if(intent?.action=="start")vault.prefs.edit().putBoolean("directEnabled",true).apply()
-        if(!vault.prefs.getBoolean("directEnabled",false)){stopSelf();return START_NOT_STICKY}
+        if(kind=="start")vault.prefs.edit().putBoolean("directEnabled",true).apply()
+        if(kind=="disable")vault.prefs.edit().putBoolean("directEnabled",false).putBoolean("disablePending",true).commit()
+        if(kind!="disable"&&!vault.prefs.getBoolean("directEnabled",false)){stopSelf();return START_NOT_STICKY}
         val foreground=Notification.Builder(this,"connection").setContentTitle("MCP Notifier").setContentText("Direct connection enabled").setSmallIcon(android.R.drawable.ic_dialog_info).setContentIntent(launchIntent()).setOngoing(true).build()
         if(Build.VERSION.SDK_INT>=34)startForeground(1,foreground,ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)else startForeground(1,foreground)
-        if(connection?.isActive!=true)connection=scope.launch{runConnection()}
+        if(kind=="disable"){
+            audio.clear();manager.activeNotifications.filter{it.id==2}.forEach{manager.cancel(it.tag,it.id)};RuntimeState.events.value=emptyList();RuntimeState.admin.value=false;RuntimeState.status.value="Disabled locally"
+            currentApi?.disconnectStream();val old=connection;old?.cancel();connection=null
+            if(disableJob?.isActive!=true)disableJob=scope.launch{
+                old?.join()
+                try{val token=vault.token();val origin=vault.prefs.getString("server",null);if(token!=null&&origin!=null&&vault.prefs.getBoolean("disablePending",false))syncReception(Api(origin,token),false)}catch(cancel:CancellationException){throw cancel}catch(_:Exception){}
+                finally{QuickControls.refresh(this@DirectService);if(!vault.prefs.getBoolean("directEnabled",false))stopSelfResult(startId)}
+            }
+        }else if(connection?.isActive!=true){val stopping=disableJob;connection=scope.launch{stopping?.join();runConnection()}}
         QuickControls.refresh(this)
         return START_STICKY
     }
@@ -115,8 +131,12 @@ class DirectService:Service(){
             if(token==null||origin==null){RuntimeState.status.value="Not paired";stopSelf();return}
             val api=Api(origin,token);currentApi=api
             try{
+                if(vault.prefs.getBoolean("disablePending",false))syncReception(api,false)
+                if(!vault.prefs.getBoolean("directEnabled",false))return
+                syncReception(api,true)
                 api.post("presets",JSONObject().put("presets",PresetStore(this).catalog()))
                 api.stream({snapshot->
+                    if(!vault.prefs.getBoolean("directEnabled",false))return@stream
                     RuntimeState.events.value=snapshot.events;RuntimeState.admin.value=snapshot.admin
                     if(RuntimeState.status.value!="Connected"){RuntimeState.status.value="Connected";delaySeconds=1;QuickControls.refresh(this)}
                     runCatching{RuntimeState.history.value=HistoryStore(this).merge(snapshot.events,vault.prefs.getInt("historyDays",2))}

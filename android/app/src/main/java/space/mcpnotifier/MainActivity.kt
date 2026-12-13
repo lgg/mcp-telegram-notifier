@@ -73,12 +73,12 @@ class MainActivity:ComponentActivity(){
         var now by remember{mutableLongStateOf(System.currentTimeMillis())}
         LaunchedEffect(Unit){while(true){delay(1000);now=System.currentTimeMillis()}}
         fun start(){if(Build.VERSION.SDK_INT>=33)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),10);startForegroundService(Intent(this,DirectService::class.java).setAction("start"))}
-        fun stop(){prefs.edit().putBoolean("directEnabled",false).apply();stopService(Intent(this,DirectService::class.java))}
+        fun stop(){QuickControls.disable(this)}
         fun api()=Api(server,vault.token())
         LaunchedEffect(offeredLink){if(offeredLink!=null)tab=2}
         fun changeSubscription(enabled:Boolean){
             interactive=enabled;prefs.edit().putBoolean("interactive",enabled).apply()
-            if(paired)scope.launch{runCatching{api().post("subscriptions",JSONObject().put("types",Api.subscriptions(enabled)))}.onFailure{message=L10n.t("ui.server.subscription.not.updated.local.preference.applied")}}
+            if(paired&&status!="Connected")message=L10n.t("reception.pending")
         }
         MaterialTheme(colorScheme=if(dark)darkColorScheme(background=Color.Black,surface=Color.Black,surfaceVariant=Color(0xFF202124),primary=Color(0xFFE0E0E0),onPrimary=Color.Black,secondary=Color(0xFFBDBDBD),onBackground=Color.White,onSurface=Color.White)else lightColorScheme(background=Color.White,surface=Color.White,surfaceVariant=Color(0xFFF0F0F0),primary=Color(0xFF303030),onPrimary=Color.White,secondary=Color(0xFF555555),onBackground=Color(0xFF151515),onSurface=Color(0xFF151515))){
             Scaffold(topBar={TopAppBar(title={Column{Text(L10n.t("app"));Text(L10n.connectionStatus(status),style=MaterialTheme.typography.labelMedium)}})},
@@ -114,7 +114,7 @@ class MainActivity:ComponentActivity(){
                                     if(linkToken!=null){Text(L10n.t("ui.secure.invitation.selected.verify.server.before.pairing"));TextButton(onClick={linkToken=null}){Text(L10n.t("ui.use.manual.code.instead"))}}
                                     if(linkToken==null)OutlinedTextField(code,{code=it.filter(Char::isDigit).take(8)},label={Text(L10n.t("code"))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword),visualTransformation=PasswordVisualTransformation(),singleLine=true)
                                     Button(enabled=(code.length==8||linkToken!=null)&&!busy,onClick={busy=true;scope.launch{
-                                        try{val origin=Policy.origin(server);val result=Api(origin).post("pair",JSONObject().apply{val token=linkToken;if(token!=null)put("invitation_token",token)else put("code",code)}.put("name",name).put("platform","android").put("protocol_version",1).put("types",Api.subscriptions(interactive)))
+                                        try{val origin=Policy.origin(server);val result=Api(origin).post("pair",JSONObject().apply{val token=linkToken;if(token!=null)put("invitation_token",token)else put("code",code)}.put("name",name).put("platform","android").put("protocol_version",1).put("types",Api.subscriptions(true)).put("local_types",Api.subscriptions(interactive)).put("reception_enabled",true))
                                             historyStore.reset();LocalActions(this@MainActivity).clear();RuntimeState.history.value=emptyList();vault.save(origin,result.getString("token"));prefs.edit().putString("name",name).apply();server=origin;code="";linkToken=null;paired=true;start();tab=0
                                         }catch(_:Exception){linkToken=null;message=L10n.t("ui.pairing.failed.verify.url.and.invitation")}finally{busy=false}
                                     }}){Text(L10n.t("pair"))}

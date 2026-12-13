@@ -39,7 +39,7 @@ class Api(private val origin:String,private val token:String?=null){
                     if(line.startsWith("data: ")){
                         val json=JSONObject(line.substring(6));if(json.optInt("protocol_version")!=1)continue
                         val d=json.getJSONObject("device");val events=json.getJSONArray("events")
-                        onSnapshot(Snapshot((0 until events.length()).map{event(events.getJSONObject(it))},strings(d.getJSONArray("types")).toSet(),d.getLong("paused_until"),d.optBoolean("admin")))
+                        onSnapshot(Snapshot((0 until events.length()).map{event(events.getJSONObject(it))},strings(d.optJSONArray("effective_types")?:d.getJSONArray("types")).toSet(),d.getLong("paused_until"),d.optBoolean("admin")))
                     }
                 }
             }

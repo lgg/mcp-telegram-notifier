@@ -182,5 +182,8 @@
   "routing.status.error": "Error",
   "routing.status.info": "Information",
   "preset.quiet.sound.exception": "Allow sound during quiet hours",
-  "preset.quiet.vibration.exception": "Allow vibration during quiet hours"
+  "preset.quiet.vibration.exception": "Allow vibration during quiet hours",
+  "reception.pending": "Local preference saved. Server synchronization will retry on connection.",
+  "reception.pending.disabled": "Off · sync pending",
+  "reception.disabled": "Disabled"
 }
