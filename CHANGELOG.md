@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased — native baseline for next release
+## 1.0.1 — 2026-12-13
+
+- Unify Telegram interaction cards, localized labels, semantic colored buttons, metadata and terminal presentation without changing the existing decision contract.
+- Add opt-in Telegram-only multi-part text/photo/document replies with explicit finish, durable pending state, sender/request binding, limits and deduplication.
+- Add authenticated attachment retrieval of actual bounded bytes with hashes, MCP image/embedded resource output and chunk fallback. Local absolute provider file paths are not read.
 
 - Preserve unsent Windows text responses across incoming snapshots and guard in-flight submissions; discard transient drafts at terminal state or account reset.
 - Use theme-aware native dialogs, accessible input labels, clear metadata hierarchy and localized status/management copy. Improve Android pairing and management loading feedback.
