@@ -218,7 +218,8 @@ test("configuration backup restores named subscriptions without restoring creden
   assert.equal(run("config").groups[0].paused_until,before.groups[0].paused_until);
   assert.equal(state().devices[p.device.id].admin,false);
   assert.equal(run("get",{event_id:e.id}).receipts[p.device.id].state,"suppressed");
-  run("subscriptions",{types:["notification","confirmation"]},{kind:"device",token:p.token});
+  const legacy=run("subscriptions",{types:["notification","confirmation"]},{kind:"device",token:p.token});
+  assert.deepEqual(legacy.types,["notification"]);assert.deepEqual(legacy.local_types,["notification","confirmation"]);assert.deepEqual(legacy.effective_types,["notification"]);
   assert.equal(run("get",{event_id:e.id}).receipts[p.device.id].state,"suppressed");
 });
 test("configuration backup leaves ambiguous device names unresolved and rejects duplicate records",()=>{
@@ -291,4 +292,16 @@ test("admin edits central subscriptions without overriding local opt-outs",()=>{
   run("manage",{operation:"device_subscriptions",confirmed:true,arguments:args},manager);
   const device=run("snapshot",{},actor).device;
   assert.deepEqual(device.types,["confirmation"]);assert.deepEqual(device.local_types,["notification"]);assert.deepEqual(device.effective_types,[]);
+});
+
+test("legacy subscriptions cannot widen central policy or turn reception back on",()=>{
+  const {run,pair}=fixture();const p=pair(),actor={kind:"device",token:p.token};
+  run("device_subscriptions",{device_id:p.device.id,types:["notification"],revision:run("config").revision});
+  run("reception",{enabled:false,types:["notification"]},actor);
+  const legacy=run("subscriptions",{types:["notification","confirmation"]},actor);
+  assert.deepEqual(legacy.types,["notification"]);assert.equal(legacy.reception_enabled,false);assert.deepEqual(legacy.effective_types,[]);
+  run("reception",{enabled:true,types:["notification","confirmation"]},actor);
+  assert.deepEqual(run("snapshot",{},actor).device.effective_types,["notification"]);
+  assert.throws(()=>run("create",{type:"confirmation",title:"Fixture",body:"Proceed?",action:"Run fixture",request_key:"legacy-local-only",device_ids:[p.device.id]}),/No eligible/);
+  assert.deepEqual(run("export").device_subscriptions[0].types,["notification"]);
 });

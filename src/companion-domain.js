@@ -259,7 +259,10 @@ export function transition(previous,command,actor,now=Date.now()) {
       if(now-d.last_seen>=30000) d.last_seen=now;
       result={protocol_version:PROTOCOL_VERSION,server_time:now,device:deviceView(d,s,now),events:Object.values(s.events).filter(e=>e.recipients.includes(d.id)).map(e=>visibleEvent(e,d))};
     } else if(command.op==="subscriptions") {
-      d.types=subset(input.types,TYPES,"subscriptions");s.config_revision++;suppressQueued(s,now); result=deviceView(d,s,now);
+      // Legacy client endpoint is a local opt-out, not central administration.
+      const types=subset(input.types,TYPES,"local subscriptions");
+      if(JSON.stringify(d.local_types??TYPES)!==JSON.stringify(types)){d.local_types=types;s.config_revision++;suppressQueued(s,now);}
+      result=deviceView(d,s,now);
     } else if(command.op==="reception") {
       if(typeof input.enabled!=="boolean")fail(400,"Invalid reception preference.");
       const types=subset(input.types,TYPES,"local subscriptions");
