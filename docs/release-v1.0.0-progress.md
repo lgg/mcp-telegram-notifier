@@ -229,3 +229,5 @@ Remaining gates (do not repeat completed implementation or unchanged successful 
 
 ## Independent component input checkpoint
 - Refined component digests to include common/plan and the relevant workflow job, actual protocol schema inputs, per-component release tooling and code, excluding documentation-only and publication-only changes. Unknown workflow job layout fails closed. Moved mocked signing-bootstrap tests from server suite to Android CI job; no duplicate server execution. Added synthetic real-Git digest isolation test; local execution pending.
+
+- Digest layout guard also rejects unexpected top-level content after `jobs`, so a late global defaults block cannot bypass common-input invalidation.

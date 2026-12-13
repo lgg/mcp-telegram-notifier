@@ -16,6 +16,7 @@ if(jobsAt<0||workflow.lastIndexOf("jobs:")!==jobsAt)throw Error("Unrecognized re
 const common=workflow.slice(0,jobsAt+1).join("\n");
 const blocks={};let current=null;
 for(const line of workflow.slice(jobsAt+1)){
+  if(line.trim()&&!line.trimStart().startsWith("#")&&(/^[^ ]/.test(line)||/^ +\t/.test(line)))throw Error("Unexpected top-level workflow content after jobs.");
   if(/^  \S/.test(line)&&!/^  #/.test(line)){
     const match=/^  (plan|server|android|windows|seal):$/.exec(line);
     if(!match||Object.hasOwn(blocks,match[1]))throw Error("Unrecognized or duplicate release job.");
