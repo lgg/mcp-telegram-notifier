@@ -252,7 +252,12 @@ function escapeHtml(value) {
 async function renderLogin(req, res, url, status, error = "") {
   const session = createLoginSession(url.searchParams);
   await storeLoginSession(session.token, session.fingerprint, LOGIN_SESSION_TTL_SECONDS);
-  return writeHtml(res, status, oauthLoginHtml(url, session.token, error), { "set-cookie": cookieForSession(session.token, getExternalBaseUrl(req).startsWith("https:")) });
+  // A no-referrer document sends Origin: null on native Chromium form POSTs.
+  // Keep the strict origin check and suppress cross-origin referrers, but allow the same-origin form.
+  return writeHtml(res, status, oauthLoginHtml(url, session.token, error), {
+    "referrer-policy": "same-origin",
+    "set-cookie": cookieForSession(session.token, getExternalBaseUrl(req).startsWith("https:"))
+  });
 }
 
 function oauthLoginHtml(url, token, error = "") {
