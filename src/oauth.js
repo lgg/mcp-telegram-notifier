@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import {
   MCP_AUTH_MODE,
   MCP_AUTH_TOKEN,
@@ -21,21 +21,20 @@ import {
   normalizeResourceUri,
   resolveOAuthResource
 } from "./config.js";
+import { validGrant } from "./oauth-grants.js";
 import { readParams, readRequestBody, writeHtml, writeJson } from "./http-utils.js";
 import { authorizationFields, authorizationFingerprint, createLoginSession, cookieForSession, cookieMatches, LOGIN_SESSION_TTL_SECONDS } from "./login-session.js";
 import {
   cleanupMemoryState,
-  consumeOAuthCode,
-  consumeRefreshToken,
+  readOAuthGrant,
+  exchangeOAuthGrant,
   deleteStateKey,
   getAccessToken,
   getOAuthClient,
   incrementWithTtl,
   stateKey,
-  storeAccessToken,
   storeOAuthClient,
   storeOAuthCode,
-  storeRefreshToken,
   storeLoginSession,
   consumeLoginSession,
   tokenFingerprint
@@ -62,7 +61,7 @@ export async function authorizedPrincipal(req) {
   if (MCP_AUTH_MODE !== "oauth") return null;
   cleanupMemoryState();
   const record = await getAccessToken(token);
-  return record && record.expiresAt > Date.now() && record.clientId && isAllowedOAuthResource(req, record.resource) ? `oauth:${record.clientId}` : null;
+  return record && record.expiresAt > Date.now() && record.scope === "telegram.notify" && record.clientId && isAllowedOAuthResource(req, record.resource) ? `oauth:${record.clientId}` : null;
 }
 export async function isAuthorized(req) { return Boolean(await authorizedPrincipal(req)); }
 
@@ -112,18 +111,17 @@ export async function handleOAuthRegister(req, res) {
   if (redirectUris.length === 0 || redirectUris.length > 10 || redirectUris.some((uri) => uri.length > 2048 || !isValidHttpsOrLocalUrl(uri))) return writeJson(res, 400, { error: "invalid_redirect_uri" });
   const clientId = `mcp_${randomToken(18)}`;
   const client = { clientId, clientName: String(body.client_name || "MCP OAuth Client").slice(0, 128), redirectUris, createdAt: Math.floor(Date.now() / 1000) };
-  await storeOAuthClient(client);
+  if(await storeOAuthClient(client)!==1)return writeJson(res,429,{error:"temporarily_unavailable",error_description:"OAuth client capacity reached."});
   writeJson(res, 201, { client_id: clientId, client_id_issued_at: client.createdAt, client_name: client.clientName, redirect_uris: redirectUris, grant_types: ["authorization_code", "refresh_token"], response_types: ["code"], token_endpoint_auth_method: "none" });
 }
 
 async function getOrRecoverOAuthClient(clientId, redirectUri) {
-  if (!clientId || !redirectUri || !isValidHttpsOrLocalUrl(redirectUri)) return null;
+  if (!clientId || clientId.length>128 || !redirectUri || !isValidHttpsOrLocalUrl(redirectUri)) return null;
   const existing = await getOAuthClient(clientId);
   if (existing) return existing;
   if (!OAUTH_ALLOW_CLIENT_RECOVERY) return null;
   const recovered = { clientId, clientName: "Recovered MCP OAuth Client", redirectUris: [redirectUri], createdAt: Math.floor(Date.now() / 1000), recovered: true };
-  await storeOAuthClient(recovered);
-  log("warn", "oauth client recovered after missing state", { client_id_prefix: String(clientId).slice(0, 12) });
+  // Recovery is opt-in and must not allocate permanent records before password verification.
   return recovered;
 }
 
@@ -150,16 +148,16 @@ async function validateAuthorizeParams(req, url) {
 export async function handleOAuthAuthorize(req, res, url) {
   if (!OAUTH_LOGIN_PASSWORD) return writeHtml(res, 503, "<h1>OAuth is not ready</h1><p>Set OAUTH_LOGIN_PASSWORD.</p>");
   if (req.method === "GET") {
+    if (await incrementWithTtl(stateKey("rate", "oauth-login-page-global"), 300) > 300 ||
+        await incrementWithTtl(stateKey("rate", "oauth-login-page", tokenFingerprint(remoteAddress(req))), 300) > 60) return writeJson(res, 429, { error: "rate_limited" });
     const validated = await validateAuthorizeParams(req, url);
     if (validated.error) return writeJson(res, 400, { error: validated.error, error_description: validated.error_description });
-    if (await incrementWithTtl(stateKey("rate", "oauth-login-page", tokenFingerprint(remoteAddress(req))), 300) > 60 ||
-        await incrementWithTtl(stateKey("rate", "oauth-login-page-global"), 300) > 300) return writeJson(res, 429, { error: "rate_limited" });
     return renderLogin(req, res, url, 200);
   }
   if (req.method !== "POST") return writeJson(res, 405, { error: "method_not_allowed" });
   const origin = req.headers.origin;
   if ((origin !== undefined && origin !== getExternalBaseUrl(req)) || req.headers["sec-fetch-site"] === "cross-site") return writeJson(res, 403, { error: "invalid_request" });
-  if (await isOAuthLoginRateLimited(req)) return writeJson(res, 429, { error: "rate_limited" });
+  if (await incrementWithTtl(stateKey("rate","oauth-login-global"),300)>120 || await isOAuthLoginRateLimited(req)) return writeJson(res, 429, { error: "rate_limited" });
   let params;
   try { params = await readParams(req); } catch { return writeJson(res, 400, { error: "invalid_request" }); }
   const postedUrl = new URL(`${getExternalBaseUrl(req)}/oauth/authorize`);
@@ -174,6 +172,12 @@ export async function handleOAuthAuthorize(req, res, url) {
   if (!safeEqual(params.password || "", OAUTH_LOGIN_PASSWORD)) {
     return renderLogin(req, res, postedUrl, 401, "Invalid setup password.");
   }
+  if(validated.client.recovered){
+    const stored=await storeOAuthClient(validated.client);
+    if(!stored)return writeJson(res,429,{error:"temporarily_unavailable"});
+    const actual=await getOAuthClient(validated.client.clientId);
+    if(!actual?.redirectUris.includes(validated.redirectUri))return writeJson(res,400,{error:"invalid_redirect_uri"});
+  }
   await clearOAuthLoginRateLimit(req);
   const code = randomToken(32);
   await storeOAuthCode(code, { clientId: validated.client.clientId, redirectUri: validated.redirectUri, codeChallenge: validated.codeChallenge, codeChallengeMethod: validated.codeChallengeMethod, resource: validated.resource, scope: "telegram.notify", clientBindingRequired: true, expiresAt: Date.now() + OAUTH_CODE_TTL_SECONDS * 1000 });
@@ -187,32 +191,23 @@ export async function handleOAuthAuthorize(req, res, url) {
 export async function handleOAuthToken(req, res) {
   if (req.method !== "POST") return writeJson(res, 405, { error: "method_not_allowed" });
   if (!isOriginAllowed(req)) return writeJson(res, 403, { error: "invalid_request" });
+  if(await incrementWithTtl(stateKey("rate","oauth-token-global"),60)>600||await incrementWithTtl(stateKey("rate","oauth-token-ip",tokenFingerprint(remoteAddress(req))),60)>120)return writeJson(res,429,{error:"temporarily_unavailable"});
   cleanupMemoryState();
   let params;
   try { params = await readParams(req); } catch { return writeJson(res, 400, { error: "invalid_request" }); }
-  if (params.grant_type === "authorization_code") {
-    const record = await consumeOAuthCode(params.code);
-    if (!record || record.clientId !== params.client_id || record.redirectUri !== params.redirect_uri) return writeJson(res, 400, { error: "invalid_grant" });
-    if (!verifyPkce({ verifier: params.code_verifier, challenge: record.codeChallenge, method: record.codeChallengeMethod })) return writeJson(res, 400, { error: "invalid_grant" });
-    return issueTokens(req, res, record, params.resource);
-  }
-  if (params.grant_type === "refresh_token") {
-    const record = await consumeRefreshToken(params.refresh_token);
-    if (!record || (record.clientBindingRequired ? record.clientId !== params.client_id : (params.client_id && record.clientId !== params.client_id))) return writeJson(res, 400, { error: "invalid_grant" });
-    return issueTokens(req, res, record, params.resource);
-  }
-  writeJson(res, 400, { error: "unsupported_grant_type" });
-}
-
-async function issueTokens(req, res, record, requestedResource) {
-  const resourceResult = validateTokenResource(req, requestedResource, record.resource);
-  if (resourceResult.error) return writeJson(res, 400, { error: resourceResult.error, error_description: resourceResult.description });
-  const accessToken = randomToken(32);
-  const refreshToken = randomToken(32);
-  const now = Date.now();
-  await storeAccessToken(accessToken, { clientId: record.clientId, resource: resourceResult.resource, scope: record.scope, expiresAt: now + OAUTH_ACCESS_TOKEN_TTL_SECONDS * 1000 });
-  await storeRefreshToken(refreshToken, { clientId: record.clientId, resource: resourceResult.resource, scope: record.scope, clientBindingRequired: record.clientBindingRequired === true, expiresAt: now + OAUTH_REFRESH_TOKEN_TTL_SECONDS * 1000 });
-  writeJson(res, 200, { access_token: accessToken, token_type: "Bearer", expires_in: OAUTH_ACCESS_TOKEN_TTL_SECONDS, refresh_token: refreshToken, scope: record.scope }, { "cache-control": "no-store", pragma: "no-cache" });
+  const kind=params.grant_type==="authorization_code"?"code":params.grant_type==="refresh_token"?"refresh":null;
+  if(!kind)return writeJson(res,400,{error:"unsupported_grant_type"});
+  const token=kind==="code"?params.code:params.refresh_token;
+  const record=await readOAuthGrant(kind,token);
+  if(!validGrant(record,kind,params))return writeJson(res,400,{error:"invalid_grant"});
+  const resourceResult=validateTokenResource(req,params.resource,record.resource);
+  if(resourceResult.error)return writeJson(res,400,{error:resourceResult.error,error_description:resourceResult.description});
+  const accessToken=randomToken(32),refreshToken=randomToken(32),now=Date.now();
+  const common={clientId:record.clientId,resource:resourceResult.resource,scope:record.scope};
+  const access={...common,expiresAt:now+OAUTH_ACCESS_TOKEN_TTL_SECONDS*1000};
+  const refresh={...common,clientBindingRequired:record.clientBindingRequired===true,expiresAt:now+OAUTH_REFRESH_TOKEN_TTL_SECONDS*1000};
+  if(!await exchangeOAuthGrant(kind,token,record,accessToken,access,refreshToken,refresh))return writeJson(res,400,{error:"invalid_grant"});
+  return writeJson(res,200,{access_token:accessToken,token_type:"Bearer",expires_in:OAUTH_ACCESS_TOKEN_TTL_SECONDS,refresh_token:refreshToken,scope:record.scope},{"cache-control":"no-store",pragma:"no-cache"});
 }
 
 function validateTokenResource(req, requestedResource, recordResource) {
@@ -248,17 +243,6 @@ function remoteAddress(req) {
 
 function randomToken(bytes = 32) {
   return randomBytes(bytes).toString("base64url");
-}
-
-function sha256Base64Url(value) {
-  return createHash("sha256").update(value).digest("base64url");
-}
-
-function verifyPkce({ verifier, challenge, method }) {
-  if (!challenge || !/^[A-Za-z0-9._~-]{43,128}$/.test(verifier || "")) return false;
-  if ((method || "plain") === "S256") return sha256Base64Url(verifier) === challenge;
-  if ((method || "plain") === "plain") return verifier === challenge;
-  return false;
 }
 
 function escapeHtml(value) {

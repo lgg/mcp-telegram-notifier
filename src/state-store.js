@@ -10,6 +10,7 @@ import {
   OAUTH_REFRESH_TOKEN_TTL_SECONDS,
   OAUTH_CODE_TTL_SECONDS,
   OAUTH_CLIENT_TTL_SECONDS,
+  OAUTH_MAX_CLIENTS,
   log
 } from "./config.js";
 
@@ -46,6 +47,7 @@ export async function initStateStore() {
         })]);
       } finally { clearTimeout(timer); }
       storeKind = "redis";
+      await indexLegacyOAuthClients();
       ready = true;
       log("info", "state store ready", { state_store: storeKind });
       return;
@@ -157,8 +159,30 @@ export function tokenFingerprint(token) {
   return fingerprint(token);
 }
 
+const clientIndex = key("oauth", "client-index-v1");
+const clientPrefix = key("oauth", "client", "");
+const NEVER_EXPIRES = 8640000000000000;
+
+// Add existing clients without changing their keys, contents, or expiration.
+async function indexLegacyOAuthClients(){
+  const pattern=clientPrefix.replace(/[\\*?\[\]]/g,c=>"\\"+c)+"*";
+  for await(const k of redisClient.scanIterator({MATCH:pattern,COUNT:200})){
+    const ttl=await redisClient.pTTL(k);
+    if(ttl===-2)continue;
+    await redisClient.zAdd(clientIndex,[{score:ttl<0?NEVER_EXPIRES:Date.now()+ttl,value:k}],{NX:true});
+  }
+}
 export async function storeOAuthClient(client) {
-  await setJson(key("oauth", "client", client.clientId), client, OAUTH_CLIENT_TTL_SECONDS);
+  const k=key("oauth","client",client.clientId);
+  if(storeKind==="redis"){
+    const script="redis.call('ZREMRANGEBYSCORE',KEYS[2],'-inf',ARGV[2]); if redis.call('EXISTS',KEYS[1])==1 then return 2 end; if redis.call('ZCARD',KEYS[2])>=tonumber(ARGV[3]) then return 0 end; if tonumber(ARGV[4])>0 then redis.call('SET',KEYS[1],ARGV[1],'EX',ARGV[4]); else redis.call('SET',KEYS[1],ARGV[1]); end; redis.call('ZADD',KEYS[2],ARGV[5],KEYS[1]); return 1";
+    const now=Date.now();
+    return Number(await redisClient.eval(script,{keys:[k,clientIndex],arguments:[JSON.stringify(client),String(now),String(OAUTH_MAX_CLIENTS),String(OAUTH_CLIENT_TTL_SECONDS),String(OAUTH_CLIENT_TTL_SECONDS?now+OAUTH_CLIENT_TTL_SECONDS*1000:NEVER_EXPIRES)]}));
+  }
+  cleanupMemoryState();
+  if(memoryStore.has(k))return 2;
+  if([...memoryStore.keys()].filter(x=>x.startsWith(clientPrefix)).length>=OAUTH_MAX_CLIENTS)return 0;
+  await setJson(k,client,OAUTH_CLIENT_TTL_SECONDS);return 1;
 }
 
 export async function storeLoginSession(token, fingerprint, ttlSeconds) {
@@ -227,3 +251,26 @@ export const companionStorage = {
     return true;
   }
 };
+
+
+// Compare the validated grant and replace it atomically; failed validation never
+// consumes a valid grant and racing successful exchanges cannot issue twice.
+export async function readOAuthGrant(kind,token){
+  if(!["code","refresh"].includes(kind)||typeof token!=="string"||token.length>1024||!token)return null;
+  return getJson(secretKey(kind,token));
+}
+export async function exchangeOAuthGrant(kind,token,expected,accessToken,access,refreshToken,refresh){
+  const old=secretKey(kind,token),a=secretKey("access",accessToken),b=secretKey("refresh",refreshToken);
+  if(storeKind==="redis"){
+    const script="local old=redis.call('GET',KEYS[1]); if not old or old~=ARGV[1] then return 0 end; if redis.call('EXISTS',KEYS[2],KEYS[3])~=0 then return 0 end; redis.call('SET',KEYS[2],ARGV[2],'EX',ARGV[4]); redis.call('SET',KEYS[3],ARGV[3],'EX',ARGV[5]); redis.call('DEL',KEYS[1]); return 1";
+    return Number(await redisClient.eval(script,{keys:[old,a,b],arguments:[JSON.stringify(expected),JSON.stringify(access),JSON.stringify(refresh),String(OAUTH_ACCESS_TOKEN_TTL_SECONDS),String(OAUTH_REFRESH_TOKEN_TTL_SECONDS)]}))===1;
+  }
+  cleanupMemoryState();
+  const prior=memoryStore.get(old)?.value;
+  if(!prior||JSON.stringify(prior)!==JSON.stringify(expected)||memoryStore.has(a)||memoryStore.has(b))return false;
+  if(memoryStore.size+1>MEMORY_RECORD_LIMIT)throw Error("Memory state quota exhausted.");
+  const now=Date.now();
+  memoryStore.set(a,{value:access,expiresAt:now+OAUTH_ACCESS_TOKEN_TTL_SECONDS*1000});
+  memoryStore.set(b,{value:refresh,expiresAt:now+OAUTH_REFRESH_TOKEN_TTL_SECONDS*1000});
+  memoryStore.delete(old);return true;
+}

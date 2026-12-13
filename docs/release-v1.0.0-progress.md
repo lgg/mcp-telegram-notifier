@@ -67,3 +67,6 @@ Node 22.16.0: 17 dependency-free tests passed (security 5, login session 3, admi
 
 ## Windows overlay and preferences checkpoint
 - Added multi-monitor physical work-area placement, nonactivating/click-through overlays, local quiet hours/snooze, current-user autostart, DPAPI-protected bounded history and clear watermark, revision updates, retryable failed decisions, explicit admin presence/pause/backup UI. Fixed Android preset store expression body and notification update channel/opt-out handling. Native builds remain pending.
+
+## OAuth compatibility and allocation checkpoint
+- Added bounded OAuth client registration index preserving existing record values/TTL, post-password-only optional client recovery, global authorize/login/token rates, explicit expiry/scope validation, and CAS-style atomic code/refresh exchange. Invalid binding/resource checks no longer consume a valid grant. Legacy PKCE/refresh records retain their existing contract. Pure grant tests added; actual Redis restart/migration and SDK integration remain pending. Local Android preset policy harness passed 12 assertions on exact blob 68b587b00aac0240c671cb281d44e5ff248eb65b.
