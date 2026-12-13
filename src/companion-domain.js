@@ -145,7 +145,8 @@ function answer(s,d,input,now) {
 export function transition(previous,command,actor,now=Date.now()) {
   const s=structuredClone(previous??initialState());
   expire(s,now);
-  const input=command.input??{};
+  const input=structuredClone(command.input??{});
+  if(!input||typeof input!=="object"||Array.isArray(input))fail(400,"Invalid command input.");
   let result;
   if(command.op==="pair") {
     const code=str(input.code,8,"pairing code",8);
@@ -156,15 +157,17 @@ export function transition(previous,command,actor,now=Date.now()) {
     if(!["android","windows"].includes(input.platform)) fail(400,"Unsupported platform.");
     const token="ndv_"+randomBytes(32).toString("hex");
     const d={id:id(),name:str(input.name,100,"device name"),platform:input.platform,types:subset(input.types??["notification"],TYPES,"subscriptions"),token_hash:hash(token),created_at:now,last_seen:now,paused_until:0,revoked:false,presets:[]};
-    if(Object.keys(s.devices).length>=MAX_DEVICES*2) fail(429,"Device history quota exhausted.");
+    for(const [key,value] of Object.entries(s.devices))if(value.revoked)delete s.devices[key];
     delete s.invites[invitation.id];s.devices[d.id]=d;s.config_revision++;
     result={protocol_version:PROTOCOL_VERSION,device:deviceView(d),token};
   } else if(actor.kind==="telegram") {
-    if(command.op==="telegram_claim"||command.op==="telegram_outcome") {
+    if(command.op==="telegram_get") {result=getEvent(s,input.event_id);}
+    else if(command.op==="telegram_terminal_updated"){const e=getEvent(s,input.event_id);if(e.state==="pending"||!e.telegram)fail(409,"Event not terminal.");e.telegram.terminal_updated=true;result=e;}
+    else if(command.op==="telegram_claim"||command.op==="telegram_outcome") {
       const e=getEvent(s,input.event_id);const tg=e.telegram;
       if(!tg)fail(404,"Telegram route unavailable.");
       if(command.op==="telegram_claim") {if(tg.state!=="queued"||e.state!=="pending")fail(409,"Telegram send already claimed.");tg.state="sending";tg.started_at=now;}
-      else {if(tg.state!=="sending")fail(409,"Telegram send not claimed.");if(!["accepted","uncertain","delivery_failed"].includes(input.state))fail(400,"Invalid outcome.");tg.state=input.state;if(input.state==="accepted")tg.message_id=integer(input.message_id,1,Number.MAX_SAFE_INTEGER,"message ID");}
+      else {if(!["sending","uncertain"].includes(tg.state))fail(409,"Telegram send not claimed.");if(!["accepted","uncertain","delivery_failed"].includes(input.state))fail(400,"Invalid outcome.");tg.state=input.state;if(input.state==="accepted")tg.message_id=integer(input.message_id,1,Number.MAX_SAFE_INTEGER,"message ID");}
       result=e;
     } else if(command.op==="telegram_answer") {
       let e;
@@ -199,6 +202,9 @@ export function transition(previous,command,actor,now=Date.now()) {
     } else if(command.op==="answer") result=answer(s,d,input,now);
     else if(command.op==="unpair") {d.revoked=true;delete d.token_hash;for(const x of [...Object.values(s.groups),...Object.values(s.profiles)]) x.device_ids=x.device_ids.filter(i=>i!==d.id);s.config_revision++;result={revoked:true};}
     else fail(403,"Device operation not allowed.");
+  } else if(actor.kind==="maintenance") {
+    if(command.op!=="sweep")fail(403,"Unauthorized maintenance operation.");
+    result=Object.values(s.events).filter(e=>e.state!=="pending"&&e.telegram?.state==="accepted"&&!e.telegram.terminal_updated).slice(0,8);
   } else if(actor.kind==="admin") {
     if(command.op==="invite") {
       if(Object.keys(s.invites).length>=MAX_INVITES) fail(429,"Invitation quota exhausted.");

@@ -58,3 +58,29 @@ test("CAS retries competing writers and returns only committed decisions",async(
   assert.equal(results.filter(x=>x.status==="fulfilled").length,1);
   assert.equal(results.filter(x=>x.status==="rejected").length,1);
 });
+
+test("Telegram sender, chat, bot, message and nonce binding; native first answer wins",()=>{
+  const {run,pair}=fixture();const p=pair();
+  const telegram={chat_id:"-123",sender_ids:["42"],bot_id:"99"};
+  const e=run("create",{type:"confirmation",title:"Fixture",body:"Approve?",action:"Fixture",request_key:"fixture-05",all:true,telegram}).event;
+  const actor={kind:"telegram"};
+  const claimed=run("telegram_claim",{event_id:e.id},actor);
+  assert.throws(()=>run("telegram_claim",{event_id:e.id},actor),/already claimed/);
+  run("telegram_outcome",{event_id:e.id,state:"accepted",message_id:12},actor);
+  const input={event_id:e.id,chat_id:"-123",sender_id:"42",bot_id:"99",message_id:12,nonce:claimed.telegram.nonce,index:0};
+  for(const override of [{sender_id:"43"},{chat_id:"-124"},{bot_id:"100"},{message_id:13},{nonce:"bad"}])
+    assert.throws(()=>run("telegram_answer",{...input,...override},actor),/Unauthorized/);
+  run("answer",{event_id:e.id,kind:"reject"},{kind:"device",token:p.token});
+  assert.throws(()=>run("telegram_answer",input,actor),/no longer/);
+  assert.equal(run("get",{event_id:e.id}).decision.kind,"reject");
+});
+test("backup contains no token or device identity and import preview cannot mutate configuration",()=>{
+  const {run,pair}=fixture();const p=pair();
+  const cfg=run("config");run("group",{id:"g",name:"Group",device_ids:[p.device.id],revision:cfg.revision});
+  const exported=run("export");
+  assert.ok(!JSON.stringify(exported).includes(p.token));
+  assert.ok(!JSON.stringify(exported).includes(p.device.id));
+  const before=run("config");
+  const preview=run("import",{backup:exported,mode:"replace",preview:true,revision:before.revision});
+  assert.equal(preview.preview,true);assert.equal(run("config").revision,before.revision);
+});

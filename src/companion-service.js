@@ -11,7 +11,7 @@ const shutdown=new AbortController();
 export function stopCompanions(){shutdown.abort();}
 const token=req=>/^Bearer (ndv_[a-f0-9]{64})$/.exec(req.headers.authorization??"")?.[1];
 function secure(req){return getExternalBaseUrl(req).startsWith("https://");}
-async function body(req){try{return JSON.parse(await readRequestBody(req,65536));}catch{throw new DomainError(400,"Invalid request body.");}}
+async function body(req){try{if(!/^application\/json(?:\s*;|$)/i.test(String(req.headers["content-type"]??"")))throw Error();const v=JSON.parse(await readRequestBody(req,65536));if(!v||typeof v!=="object"||Array.isArray(v))throw Error();return v;}catch{throw new DomainError(400,"Invalid request body.");}}
 export async function companionHttp(req,res,path){
   if(!COMPANION_ENABLED)return writeJson(res,404,{error:"Not found."});
   try {
@@ -20,7 +20,7 @@ export async function companionHttp(req,res,path){
     if(req.headers.origin!==undefined)throw new DomainError(403,"Browser origin not permitted.");
     if(path==="/companion/v1/pair"&&req.method==="POST"){
       const ip=tokenFingerprint(getClientAddress(req));
-      if(await incrementWithTtl(stateKey("companion","pair-ip",ip),300)>10||await incrementWithTtl(stateKey("companion","pair-global"),300)>40)throw new DomainError(429,"Pairing attempts exceeded.");
+      if(await incrementWithTtl(stateKey("companion","pair-global"),300)>40||await incrementWithTtl(stateKey("companion","pair-ip",ip),300)>10)throw new DomainError(429,"Pairing attempts exceeded.");
       return writeJson(res,200,await companions.execute({op:"pair",input:await body(req)},{kind:"anonymous"}));
     }
     if(await incrementWithTtl(stateKey("companion","http-global"),60)>3000)throw new DomainError(429,"Companion request limit reached.");

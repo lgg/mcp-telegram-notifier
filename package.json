@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node main.js",
     "dev": "NODE_ENV=development node --watch main.js",
-    "check": "node --check main.js && node --check app.js && node --check src/config.js && node --check src/http-utils.js && node --check src/state-store.js && node --check src/telegram.js && node --check src/oauth.js && node --check src/mcp.js && node --check scripts/health-check.mjs && node --check scripts/send-telegram-test.mjs && node --check scripts/smoke-test.mjs && node --check scripts/oauth-smoke-test.mjs && node --check scripts/telegram-helper-smoke-test.mjs",
+    "check": "node scripts/check-syntax.mjs",
     "smoke:server": "node scripts/smoke-test.mjs",
     "smoke:oauth": "node scripts/oauth-smoke-test.mjs",
     "smoke:telegram-helpers": "node scripts/telegram-helper-smoke-test.mjs",

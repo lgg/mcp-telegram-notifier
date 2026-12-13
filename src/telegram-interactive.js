@@ -39,7 +39,7 @@ function markup(e){
 export async function dispatchInteractive(e){
   if(!e.telegram||e.telegram.state!=="queued")return e;
   let claimed;
-  try{claimed=await companions.execute({op:"telegram_claim",input:{event_id:e.id}},actor);}catch(error){if(error instanceof DomainError&&error.status===409)return e;throw error;}
+  try{claimed=await companions.execute({op:"telegram_claim",input:{event_id:e.id}},actor);}catch(error){if(error instanceof DomainError&&error.status===409)return companions.execute({op:"telegram_get",input:{event_id:e.id}},actor);throw error;}
   const t=claimed.telegram;
   const text=[claimed.title,claimed.body,claimed.action,claimed.risk,claimed.context,claimed.resource_url,claimed.chat_url,"Expires: "+new Date(claimed.expires_at).toISOString()].filter(Boolean).join("\n\n");
   let state="uncertain",message_id;
@@ -50,7 +50,9 @@ export async function dispatchInteractive(e){
       if(String(result.chat?.id)===t.chat_id&&Number.isSafeInteger(result.message_id)){state="accepted";message_id=result.message_id;}
     }
   }catch(error){if(/^Telegram API error \(HTTP 4\d\d\)\.$/.test(error.message))state="delivery_failed";}
-  return companions.execute({op:"telegram_outcome",input:{event_id:e.id,state,message_id}},actor);
+  const completed=await companions.execute({op:"telegram_outcome",input:{event_id:e.id,state,message_id}},actor);
+  if(completed.state!=="pending")await terminalTelegram(completed);
+  return completed;
 }
 export function publicRequest(e){
   const {telegram,...rest}=e;
@@ -59,14 +61,21 @@ export function publicRequest(e){
   return rest;
 }
 export async function terminalTelegram(e){
-  const t=e?.telegram;if(!t||t.state!=="accepted"||e.state==="pending")return;
+  const t=e?.telegram;if(!t||t.state!=="accepted"||e.state==="pending"||t.terminal_updated)return;
   try{
     if(e.type==="text")await telegramInteraction("editMessageText",{chat_id:t.chat_id,message_id:t.message_id,text:e.title+"\n\nRequest "+e.state+"."});
     else {
       try{await telegramInteraction("editMessageText",{chat_id:t.chat_id,message_id:t.message_id,text:e.title+"\n\nRequest "+e.state+".",reply_markup:{inline_keyboard:[]}});}
       catch{await telegramInteraction("editMessageReplyMarkup",{chat_id:t.chat_id,message_id:t.message_id,reply_markup:{inline_keyboard:[]}});}
     }
+    await companions.execute({op:"telegram_terminal_updated",input:{event_id:e.id}},actor);
   }catch{}
+}
+export function startInteractiveMaintenance(){
+  if(!INTERACTIVE_ENABLED)return ()=>{};
+  let busy=false;
+  const timer=setInterval(async()=>{if(busy)return;busy=true;try{const events=await companions.execute({op:"sweep"},{kind:"maintenance"});for(const e of events)await terminalTelegram(e);}catch{}finally{busy=false;}},30000);
+  timer.unref();return ()=>clearInterval(timer);
 }
 function secretMatches(value){const a=Buffer.from(typeof value==="string"?value:""),b=Buffer.from(TELEGRAM_WEBHOOK_SECRET);return a.length===b.length&&timingSafeEqual(a,b);}
 export async function telegramWebhook(req,res){

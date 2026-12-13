@@ -97,7 +97,7 @@ export function protectedResourceMetadata(req) {
 export async function handleOAuthRegister(req, res) {
   if (req.method !== "POST") return writeJson(res, 405, { error: "method_not_allowed" });
   if (!isOriginAllowed(req)) return writeJson(res, 403, { error: "invalid_request" });
-  if (await isOAuthRegisterRateLimited(req) || await incrementWithTtl(stateKey("rate", "oauth-register-global"), 300) > 120) return writeJson(res, 429, { error: "rate_limited", error_description: "Too many OAuth client registration attempts. Try again later." });
+  if (await incrementWithTtl(stateKey("rate", "oauth-register-global"), 300) > 120 || await isOAuthRegisterRateLimited(req)) return writeJson(res, 429, { error: "rate_limited", error_description: "Too many OAuth client registration attempts. Try again later." });
 
   let body = {};
   try {

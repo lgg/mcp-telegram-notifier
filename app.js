@@ -1,15 +1,15 @@
 import { createServer } from "node:http";
-import { APP_NAME, APP_VERSION, HOST, MCP_AUTH_MODE, MCP_PATH, PORT, PUBLIC_BASE_URL, getCorsHeaders, isOriginAllowed, log, validateStartupAuth } from "./src/config.js";
+import { APP_NAME, APP_VERSION, HOST, COMPANION_ENABLED, INTERACTIVE_ENABLED, MCP_AUTH_MODE, MCP_PATH, PORT, PUBLIC_BASE_URL, getCorsHeaders, isOriginAllowed, log, validateStartupAuth } from "./src/config.js";
 import { securityHeaders } from "./src/security.js";
 import { Admission } from "./src/admission.js";
 const httpAdmission = new Admission(32);
 import { writeJson, writeText } from "./src/http-utils.js";
 import { configStatus, handleMcpRequest } from "./src/mcp.js";
 import { handleOAuthAuthorize, handleOAuthRegister, handleOAuthToken, oauthMetadata, protectedResourceMetadata } from "./src/oauth.js";
-import { closeStateStore, initStateStore } from "./src/state-store.js";
+import { closeStateStore, initStateStore, stateStoreKind } from "./src/state-store.js";
 import { uploads, handleUploadHttp } from "./src/uploads.js";
 import { companionHttp, stopCompanions } from "./src/companion-service.js";
-import { telegramWebhook } from "./src/telegram-interactive.js";
+import { telegramWebhook, startInteractiveMaintenance } from "./src/telegram-interactive.js";
 
 const mcpMethods = new Set(["POST", "GET", "DELETE"]);
 
@@ -72,6 +72,7 @@ const httpServer = createServer({ maxHeaderSize: 16384, headersTimeout: 15000, r
 async function shutdown(signal) {
   log("info", `${signal} received, shutting down`);
   stopCompanions();
+  stopInteractiveMaintenance();
   httpServer.close(async () => {
     await uploads?.close();
     await closeStateStore();
@@ -83,6 +84,8 @@ httpServer.maxHeadersCount = 100;
 httpServer.maxConnections = 128;
 validateStartupAuth();
 await initStateStore();
+if((COMPANION_ENABLED||INTERACTIVE_ENABLED)&&stateStoreKind()!=="redis")throw new Error("Durable companion and interactive features require Redis.");
+const stopInteractiveMaintenance=startInteractiveMaintenance();
 await uploads?.init();
 httpServer.listen(PORT, HOST, () => log("info", "server started", { service: APP_NAME, version: APP_VERSION, url: `http://${HOST}:${PORT}${MCP_PATH}`, auth_mode: MCP_AUTH_MODE, public_base_url_configured: Boolean(PUBLIC_BASE_URL) }));
 process.on("SIGTERM", () => { void shutdown("SIGTERM"); });
