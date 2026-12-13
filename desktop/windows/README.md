@@ -19,3 +19,5 @@ The embedded English JSON catalog is used by WPF markup and static code-generate
 Interactive reminders use one persisted seen marker per request, respect the original deadline and subscription/pause policy, and do not create a second decision.
 
 Local acknowledgement and per-event snooze markers are now stored in a bounded DPAPI-protected file, cleared when pairing changes, and retained only to their original deadline. Offline acknowledgement retries on authenticated reconnection; no replay of stale interactive buttons. A disconnected stream closes the overlay and disables answer actions until a fresh snapshot is observed. These paths require native build and host-side tests.
+
+Native SSE reader and buffered HTTP responses have bounded input allocation. Server-controlled snapshots are never accepted as authorization after stream disconnection.

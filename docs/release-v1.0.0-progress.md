@@ -185,3 +185,6 @@ Remaining gates (do not repeat completed implementation or unchanged successful 
 
 ## Streaming transport and file-reference checkpoint
 - Extracted the production spool-to-provider multipart sender into a shared dependency-free helper and exposed optional Telegram file_id in compatible output schemas. Added synthetic disk-spool + actual loopback HTTP transfers at 15 MiB, 50 MB, 512 MiB and 1 GiB with provider content-length/framing/hash checks, single-use verification and sampled RSS bounds. Locally passed 4/4 (15.6 seconds total; RSS growth 29.6, 19.3, 10.1 and 14.8 MiB respectively). Expected exact tested helper/test blobs 866ec70 / 4939c1b and existing spool/transport fb91737 / 0a549c9. Full SDK/provider smoke remains pending.
+
+## Bounded native receive and acknowledgement checkpoint
+- Added pre-allocation bounded SSE/HTTP response readers to both clients; Kotlin standalone reader assertions passed 10/10 on expected blob be6e8ef. Windows tests added but not executed. Android local actions use committed storage, acknowledgement retains original deadline and recovers missing receipts with authenticated retries, status becomes Connected only on a fresh snapshot. Native runtime/build pending. Streaming helper and test blobs verified against GitHub: 866ec70 and 4939c1b.

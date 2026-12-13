@@ -23,3 +23,5 @@ Pairing QR codes are generated offline on the server from the short-lived invita
 The English JSON catalog is now loaded at runtime with detected locale and English fallback, named interpolation and plural support. Main navigation, most static Compose labels and connection/status messages use stable catalog keys. Built-in appearance modes are System, Light and pure-black Dark. Remaining dynamic messages and OS resource strings require final localization/accessibility review; translations and custom theme editing remain deferred.
 
 Explicit interactive reminders use one durable local marker per request and respect active expiry, subscription, local opt-in, quiet hours and original server pause. Ordinary progress updates still never deliberately replay sound.
+
+Native response readers cap the body/line before full allocation. Local informational acknowledgement retains its marker until the original server deadline and reconciles missing received/acknowledged receipts on snapshots and periodic reconnect retry; a fresh snapshot is required before interactive UI reports Connected.

@@ -36,6 +36,7 @@ class DirectService:Service(){
     private val audio by lazy{AudioScheduler(this){id,state->RuntimeState.events.value.firstOrNull{it.id==id}?.let{reportLocal(it,state)}}}
     private val snoozeJobs=java.util.concurrent.ConcurrentHashMap<String,Job>()
     private val localActions by lazy{LocalActions(this)}
+    private val ackInFlight=java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private val manager get()=getSystemService(NotificationManager::class.java)
     private val prefListener=android.content.SharedPreferences.OnSharedPreferenceChangeListener{_,key->
         if(key=="mute"&&vault.prefs.getBoolean("mute",false)){audio.clear()}
@@ -49,6 +50,7 @@ class DirectService:Service(){
         manager.createNotificationChannel(NotificationChannel("connection","Direct connection",NotificationManager.IMPORTANCE_LOW))
         manager.createNotificationChannel(NotificationChannel("alerts","Notifications",NotificationManager.IMPORTANCE_HIGH))
         manager.createNotificationChannel(NotificationChannel("silent","Silent notifications",NotificationManager.IMPORTANCE_LOW).apply{setSound(null,null);enableVibration(false)})
+        scope.launch{while(isActive){delay(5000);if(RuntimeState.status.value=="Connected")RuntimeState.events.value.filter{it.active(System.currentTimeMillis())&&localActions.get(it.id)?.until==-1L&&it.receipt!="acknowledged"&&it.receipt!="suppressed"}.forEach{reconcileAck(it)}}}
     }
     private fun launchIntent()=PendingIntent.getActivity(this,0,Intent(this,MainActivity::class.java),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     private fun actionIntent(kind:String,e:Event):PendingIntent {
@@ -65,14 +67,24 @@ class DirectService:Service(){
         if(kind=="stop")return
         val now=System.currentTimeMillis();val deadline=PresetPolicy.deadline(e,applied(e))
         if(!e.active(now)||deadline<=now){manager.cancel(id,2);return}
-        if(kind=="ack"&&!e.interactive){localActions.set(id,-1,deadline);manager.cancel(id,2);snoozeJobs.remove(id)?.cancel();reportLocal(e,"acknowledged")}
+        if(kind=="ack"&&!e.interactive){if(runCatching{localActions.set(id,-1,e.expiresAt)}.isFailure){RuntimeState.status.value="Local action could not be saved";return};manager.cancel(id,2);snoozeJobs.remove(id)?.cancel();reconcileAck(e)}
         if(kind=="snooze"){
             snoozeJobs.remove(id)?.cancel()
             val until=PresetPolicy.snooze(now,deadline,vault.prefs.getInt("snoozeSeconds",60))?:return
-            localActions.set(id,until,deadline);manager.cancel(id,2);scheduleSnooze(id,until)
+            if(runCatching{localActions.set(id,until,deadline)}.isFailure){RuntimeState.status.value="Local action could not be saved";return};manager.cancel(id,2);scheduleSnooze(id,until)
         }
     }
-    private fun reportLocal(e:Event,state:String){scope.launch{val token=vault.token()?:return@launch;val origin=vault.prefs.getString("server",null)?:return@launch;runCatching{Api(origin,token).post("receipt",JSONObject().put("event_id",e.id).put("state",state))}}}
+    private fun reportLocal(e:Event,state:String){val api=currentApi?:return;scope.launch{runCatching{api.post("receipt",JSONObject().put("event_id",e.id).put("state",state))}}}
+    private fun reconcileAck(e:Event){
+        val api=currentApi?:return
+        if(e.interactive||!e.active(System.currentTimeMillis())||e.receipt=="suppressed"||!ackInFlight.add(e.id))return
+        scope.launch{
+            try{
+                if(e.receipt=="queued")api.post("receipt",JSONObject().put("event_id",e.id).put("state","received"))
+                api.post("receipt",JSONObject().put("event_id",e.id).put("state","acknowledged"))
+            }catch(cancel:CancellationException){throw cancel}catch(_:Exception){}finally{ackInFlight.remove(e.id)}
+        }
+    }
     private fun scheduleSnooze(id:String,until:Long){
         synchronized(snoozeJobs){if(snoozeJobs[id]?.isActive==true)return
         snoozeJobs[id]=scope.launch{
@@ -103,6 +115,7 @@ class DirectService:Service(){
                 api.post("presets",JSONObject().put("presets",PresetStore(this).catalog()))
                 api.stream({snapshot->
                     RuntimeState.events.value=snapshot.events;RuntimeState.admin.value=snapshot.admin
+                    if(RuntimeState.status.value!="Connected"){RuntimeState.status.value="Connected";delaySeconds=1;QuickControls.refresh(this)}
                     runCatching{RuntimeState.history.value=HistoryStore(this).merge(snapshot.events,vault.prefs.getInt("historyDays",2))}
                     val liveIds=snapshot.events.map{it.id}.toSet()
                     audio.retain(snapshot.events.filter{it.active(System.currentTimeMillis())&&it.receipt!="acknowledged"&&it.type in snapshot.types&&(!it.interactive||vault.prefs.getBoolean("interactive",false))&&snapshot.pause!=-1L&&snapshot.pause<=System.currentTimeMillis()}.map{it.id}.toSet())
@@ -113,7 +126,7 @@ class DirectService:Service(){
                         if(!e.active(now)){manager.cancel(e.id,2);displayedRevisions.remove(e.id);continue}
                         val interactive=vault.prefs.getBoolean("interactive",false)
                         val action=localActions.get(e.id)
-                        if(action?.until==-1L||e.receipt=="acknowledged"){manager.cancel(e.id,2);if(action?.until==-1L&&e.receipt!="acknowledged"&&e.receipt!="queued")reportLocal(e,"acknowledged");continue}
+                        if(action?.until==-1L||e.receipt=="acknowledged"){manager.cancel(e.id,2);audio.stop(e.id);if(e.receipt=="acknowledged"&&action!=null)runCatching{localActions.remove(e.id)} else if(action?.until==-1L)reconcileAck(e);continue}
                         if(action!=null&&action.until>now){scheduleSnooze(e.id,action.until);continue}
                         val replay=action!=null&&action.until in 1L..now
                         val reminderKey=e.id+":reminder"
@@ -127,7 +140,7 @@ class DirectService:Service(){
                         val preset=applied(e)
                         val deadline=PresetPolicy.deadline(e,preset)
                         if(deadline<=now||!prefs.getBoolean("notifications",true)){manager.cancel(e.id,2);continue}
-                        if(replay)localActions.remove(e.id)
+                        if(replay&&runCatching{localActions.remove(e.id)}.isFailure)continue
                         val quiet=prefs.getBoolean("quiet",false)&&PresetPolicy.quiet(java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY),prefs.getInt("quietStart",22),prefs.getInt("quietEnd",7))
                         val silent=update||quiet||prefs.getBoolean("mute",false)||(preset.sound!="custom"&&now-lastSoundAt<1000)
                         val channel=if(update)manager.activeNotifications.firstOrNull{it.tag==e.id&&it.id==2}?.notification?.channelId?:"silent" else if(silent)"silent" else channelFor(preset)
@@ -151,11 +164,11 @@ class DirectService:Service(){
                             if(preset.sound=="custom"&&osChannel.importance>=NotificationManager.IMPORTANCE_DEFAULT)audio.submit(AudioJob(e.id,preset,deadline))
                         }
                     }
-                },{RuntimeState.status.value="Connected";delaySeconds=1;QuickControls.refresh(this)})
+                },{RuntimeState.status.value="Synchronizing";QuickControls.refresh(this)})
             }catch(e:CancellationException){throw e}
             catch(e:HttpFailure){if(e.status==401){RuntimeState.admin.value=false;RuntimeState.events.value=emptyList();RuntimeState.status.value="Pairing revoked";vault.prefs.edit().putBoolean("directEnabled",false).apply();stopSelf();return}else RuntimeState.status.value="Disconnected · reconnecting"}
             catch(_:Exception){RuntimeState.status.value="Disconnected · reconnecting"}
-            finally{currentApi=null;audio.clear()}
+            finally{currentApi=null;audio.clear();RuntimeState.admin.value=false;if(RuntimeState.status.value=="Connected"||RuntimeState.status.value=="Synchronizing")RuntimeState.status.value="Disconnected · reconnecting";QuickControls.refresh(this)}
             delay(delaySeconds*1000+Random.nextLong(250));delaySeconds=(delaySeconds*2).coerceAtMost(30)
         }
     }

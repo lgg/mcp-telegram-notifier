@@ -10,7 +10,7 @@ using System.Threading.Tasks;
 
 namespace McpNotifier;
 public sealed class Connection:IDisposable {
-    readonly HttpClient http=new(new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(20)};
+    readonly HttpClient http=new(new HttpClientHandler{AllowAutoRedirect=false}){Timeout=TimeSpan.FromSeconds(20),MaxResponseContentBufferSize=8*1024*1024};
     Uri? origin;string? token;
     public void Configure(string url,string credential){origin=Protocol.Server(url);token=credential;}
     HttpRequestMessage Request(HttpMethod method,string path,object? body=null,bool auth=true){
@@ -33,12 +33,11 @@ public sealed class Connection:IDisposable {
                 using var r=await http.SendAsync(req,HttpCompletionOption.ResponseHeadersRead,ct);
                 if(r.StatusCode==HttpStatusCode.Unauthorized){status("Pairing revoked or expired");return;}
                 r.EnsureSuccessStatusCode();status("Connected");delay=1;
-                using var stream=await r.Content.ReadAsStreamAsync(ct);using var reader=new StreamReader(stream);
+                using var stream=await r.Content.ReadAsStreamAsync(ct);using var reader=new StreamReader(stream);var lines=new BoundedLineReader(reader,8*1024*1024);
                 while(!ct.IsCancellationRequested){
                     using var deadline=CancellationTokenSource.CreateLinkedTokenSource(ct);deadline.CancelAfter(TimeSpan.FromSeconds(15));
-                    var line=await reader.ReadLineAsync(deadline.Token);if(line==null)break;
+                    var line=await lines.ReadLineAsync(deadline.Token);if(line==null)break;
                     if(!line.StartsWith("data: ",StringComparison.Ordinal))continue;
-                    if(line.Length>8*1024*1024)throw new IOException("Snapshot limit exceeded.");
                     var data=JsonSerializer.Deserialize<Snapshot>(line[6..],Protocol.Json);if(data?.ProtocolVersion==1)snapshot(data);
                 }
                 if(!ct.IsCancellationRequested)status("Disconnected · reconnecting");
