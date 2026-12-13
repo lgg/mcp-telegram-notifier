@@ -1,5 +1,14 @@
 # Changelog
 
+## Server 1.0.2 — 2026-12-13
+
+- Configurable Telegram date/time presentation, explicit Finish/Continue acknowledgements, linked clarification collection and truthful active-wait presence.
+- Incrementally read accepted parts and retrieve verified image, document and audio bytes before Finish. Bound file/cache quotas, deduplicate concurrent downloads, and reuse verified bytes across fallback chunks.
+- Native audio by default; optional independently hosted private ASR remains disabled unless explicitly configured. Actual ChatGPT audio comprehension and real provider/client acceptance are separate from transport verification.
+- Optional compact request/configuration projections, scoped configuration, no-op persistence, authenticated SSE cursor, bounded reconciliation and batch preflight. Preserve legacy and native protocol contracts.
+- Reject unconfirmed provider edit identities, retain confirmed upload receipts even when cleanup fails, and preserve exact replay semantics.
+- Hosted source integration run 49093129187 passed real SDK/Redis companion and legacy scenarios; final release image and full suite verification remain the publication gate. Android and Windows inputs are unchanged.
+
 ## 1.0.1 — 2026-12-13
 
 - Unify Telegram interaction cards, localized labels, semantic colored buttons, metadata and terminal presentation without changing the existing decision contract.
