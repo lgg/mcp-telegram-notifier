@@ -40,3 +40,6 @@ Node 22.16.0: 17 dependency-free tests passed (security 5, login session 3, admi
 
 ## Windows native client checkpoint
 - Added isolated WPF .NET 8 Windows x64 project, DPAPI credential vault, HTTPS pairing/SSE reconnect, tray, native inbox, basic overlay and explicit decision actions, local dark/light and mute settings. Native build not executed; remaining Windows criteria documented in desktop/windows/README.md.
+
+## Android native client checkpoint
+- Added isolated Kotlin/Compose Android 8+ app, Gradle wrapper, Keystore credential storage, explicit foreground SSE connection, Android notifications and native inbox/decision screens, light/dark and local subscription/mute settings. Added pure Kotlin policy tests. No native build or test execution. Remaining advanced client work tracked in android/README.md.

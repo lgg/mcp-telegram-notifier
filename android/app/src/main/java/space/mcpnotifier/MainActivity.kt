@@ -1,0 +1,116 @@
+package space.mcpnotifier
+
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import org.json.JSONObject
+
+class MainActivity:ComponentActivity(){
+    override fun onCreate(savedInstanceState:Bundle?){super.onCreate(savedInstanceState);setContent{Notifier()}}
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Composable fun Notifier(){
+        val vault=remember{Vault(this)};val prefs=vault.prefs;val scope=rememberCoroutineScope()
+        var server by remember{mutableStateOf(prefs.getString("server","")?:"")}
+        var name by remember{mutableStateOf(prefs.getString("name","Android")?:"Android")}
+        var code by remember{mutableStateOf("")}
+        var paired by remember{mutableStateOf(vault.token()!=null)}
+        var interactive by remember{mutableStateOf(prefs.getBoolean("interactive",false))}
+        var mute by remember{mutableStateOf(prefs.getBoolean("mute",false))}
+        var dark by remember{mutableStateOf(prefs.getBoolean("dark",true))}
+        var busy by remember{mutableStateOf(false)}
+        var message by remember{mutableStateOf("")}
+        var tab by remember{mutableIntStateOf(if(paired)0 else 2)}
+        var filter by remember{mutableStateOf("")}
+        val events by RuntimeState.events.collectAsState();val status by RuntimeState.status.collectAsState()
+        var now by remember{mutableLongStateOf(System.currentTimeMillis())}
+        LaunchedEffect(Unit){while(true){delay(1000);now=System.currentTimeMillis()}}
+        fun start(){if(Build.VERSION.SDK_INT>=33)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),10);startForegroundService(Intent(this,DirectService::class.java))}
+        fun api()=Api(server,vault.token())
+        fun changeSubscription(enabled:Boolean){
+            interactive=enabled;prefs.edit().putBoolean("interactive",enabled).apply()
+            if(paired)scope.launch{runCatching{api().post("subscriptions",JSONObject().put("types",Api.subscriptions(enabled)))}.onFailure{message="Server subscription not updated. Local preference applied."}}
+        }
+        MaterialTheme(colorScheme=if(dark)darkColorScheme()else lightColorScheme()){
+            Scaffold(topBar={TopAppBar(title={Column{Text("MCP Notifier");Text(status,style=MaterialTheme.typography.labelMedium)}})},
+                bottomBar={NavigationBar{listOf("Inbox","History","Connection","Settings").forEachIndexed{i,label->NavigationBarItem(selected=tab==i,onClick={tab=i},icon={Text(listOf("▤","◷","↔","⚙")[i])},label={Text(label)})}}}){padding->
+                LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(vertical=12.dp)){
+                    if(message.isNotEmpty())item{Text(message,color=MaterialTheme.colorScheme.secondary)}
+                    when(tab){
+                        0,1->{
+                            if(tab==1)item{OutlinedTextField(filter,{filter=it},label={Text("Search history")},modifier=Modifier.fillMaxWidth())}
+                            val selected=events.filter{if(tab==0)it.interactive&&it.active(now)&&interactive else listOf(it.title,it.body,it.source,it.project).any{s->s?.contains(filter,true)==true}}.sortedByDescending{it.createdAt}
+                            if(selected.isEmpty())item{Text(if(tab==0)"No pending requests."else"No notifications yet.")}
+                            items(selected,key={it.id}){e->EventCard(e,now,tab==0){kind,value->
+                                scope.launch{runCatching{api().post("answer",JSONObject().put("event_id",e.id).put("kind",kind).apply{value?.let{put("value",it)}})}.onSuccess{message="Response sent"} .onFailure{message="Response not confirmed. Wait for synchronization."}}
+                            }}
+                        }
+                        2->item{
+                            Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
+                                Text("Connect your server",style=MaterialTheme.typography.headlineSmall)
+                                OutlinedTextField(server,{server=it},label={Text("HTTPS server URL")},singleLine=true,modifier=Modifier.fillMaxWidth(),enabled=!paired)
+                                OutlinedTextField(name,{name=it},label={Text("Device name")},singleLine=true,modifier=Modifier.fillMaxWidth(),enabled=!paired)
+                                if(!paired){
+                                    OutlinedTextField(code,{code=it.filter(Char::isDigit).take(8)},label={Text("8-digit invitation")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword),visualTransformation=PasswordVisualTransformation(),singleLine=true)
+                                    Button(enabled=code.length==8&&!busy,onClick={busy=true;scope.launch{
+                                        try{val origin=Policy.origin(server);val result=Api(origin).post("pair",JSONObject().put("code",code).put("name",name).put("platform","android").put("protocol_version",1).put("types",Api.subscriptions(interactive)))
+                                            vault.save(origin,result.getString("token"));prefs.edit().putString("name",name).apply();server=origin;code="";paired=true;start();tab=0
+                                        }catch(_:Exception){message="Pairing failed. Verify URL and invitation."}finally{busy=false}
+                                    }}){Text("Pair device")}
+                                }else{
+                                    Button(onClick={start()}){Text("Start direct connection")}
+                                    OutlinedButton(onClick={stopService(Intent(this@MainActivity,DirectService::class.java))}){Text("Stop direct connection")}
+                                    OutlinedButton(onClick={scope.launch{runCatching{api().post("unpair",JSONObject())}.onSuccess{stopService(Intent(this@MainActivity,DirectService::class.java));vault.clear();paired=false;RuntimeState.events.value=emptyList();message="Device disconnected."}.onFailure{message="Could not revoke device. Retry or revoke via MCP."}}}){Text("Disconnect device")}
+                                }
+                                Text("Direct mode uses an ongoing foreground notification. Android or device battery restrictions may interrupt delivery.",style=MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        3->item{
+                            Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
+                                Text("Local preferences",style=MaterialTheme.typography.headlineSmall)
+                                Setting("Receive interactive requests",interactive,::changeSubscription)
+                                Setting("Mute sound",mute){mute=it;prefs.edit().putBoolean("mute",it).apply()}
+                                Setting("Dark appearance",dark){dark=it;prefs.edit().putBoolean("dark",it).apply()}
+                                Text("Notification permission and channel settings are controlled by Android.")
+                                OutlinedButton(onClick={startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,packageName))}){Text("Notification settings")}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    @Composable fun Setting(label:String,checked:Boolean,change:(Boolean)->Unit){Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(label,Modifier.weight(1f));Switch(checked,change)}}
+    @Composable fun EventCard(e:Event,now:Long,actions:Boolean,answer:(String,String?)->Unit){
+        var input by remember(e.id){mutableStateOf("")};var sent by remember(e.id){mutableStateOf(false)}
+        Card(Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Text(e.title,style=MaterialTheme.typography.titleLarge)
+            listOf(e.project,e.source,e.body,e.action,e.risk,e.context).filterNotNull().filter{it.isNotBlank()}.forEach{Text(it)}
+            Text(if(e.active(now))"Pending · "+((e.expiresAt-now)/1000).coerceAtLeast(0)+"s remaining" else e.state,style=MaterialTheme.typography.labelMedium)
+            e.progress?.let{LinearProgressIndicator(progress={it/100f},modifier=Modifier.fillMaxWidth())}
+            listOf(e.resourceUrl,e.chatUrl).mapNotNull{Policy.link(it)}.forEach{url->TextButton(onClick={runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}}){Text("Open link")}}
+            if(actions&&e.active(now)&&!sent){
+                when(e.type){
+                    "confirmation"->{Button(onClick={sent=true;answer("approve",null)}){Text("Approve")};OutlinedButton(onClick={sent=true;answer("reject",null)}){Text("Reject")};TextButton(onClick={sent=true;answer("clarify",null)}){Text("Clarify")}}
+                    "choice"->e.choices.forEach{(id,label)->OutlinedButton(onClick={sent=true;answer("choice",id)}){Text(label)}}
+                    "text"->{OutlinedTextField(input,{input=it.take(2000)},label={Text("Nonsecret response")});Button(enabled=input.isNotBlank(),onClick={sent=true;answer("text",input)}){Text("Submit")}}
+                }
+            }
+        }}
+    }
+}
