@@ -253,3 +253,6 @@ Remaining gates (do not repeat completed implementation or unchanged successful 
 
 ## Suppressed recipient and installable APK verification correction
 - Corrected server answer authorization after a local reception re-enable: permanently suppressed queued recipients cannot answer the old request; other eligible recipients can. Updated native inbox, snooze/replay/audio eligibility and latest-snapshot answer checks. Changed domain/legacy suite passed 24/24 locally (expected blobs 85b1e4e, df45ec0). Added native policy regression tests; full native build remains pending. Fixed preview APK package-check pipefail/SIGPIPE risk by capturing aapt output before grep. No CI dispatched.
+
+## Hosted dependency preparation checkpoint
+- Added manual `prepare-lockfile` operation to the existing workflow: hosted Node 22, real npm registry resolution, metadata validation and only a normal fast-forward lockfile commit to the exact trusted release branch. No tests/build/signing/deploy, no protected secrets; no automatic triggers. Owner and immutable SHA guards, clean checkout and exact staged path checks. Planner recognizes the preparation job without hashing its body into stable component builds. No dispatch performed; actual lockfile remains absent until a registry-enabled preparation runs.

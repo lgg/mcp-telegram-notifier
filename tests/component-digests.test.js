@@ -24,6 +24,9 @@ jobs:
   android_apk:
     runs-on: ubuntu-latest
     steps: []
+  prepare_lockfile:
+    runs-on: ubuntu-latest
+    steps: []
   seal:
     runs-on: ubuntu-latest
     steps: []
@@ -47,6 +50,7 @@ test("independent component inputs and workflow job digests",t=>{
   change("protocol/v1.schema.json",'{"version":1}',["server","android","windows"]);
   change(".github/workflows/smoke.yml",workflow.replace("server:\n    runs-on: ubuntu-latest","server:\n    runs-on: ubuntu-24.04"),["server"]);
   change(".github/workflows/smoke.yml",workflow.replace("server:\n    runs-on: ubuntu-latest","server:\n    runs-on: ubuntu-24.04").replace("seal:\n    runs-on: ubuntu-latest","seal:\n    runs-on: ubuntu-24.04"),[]);
+  change(".github/workflows/smoke.yml",workflow.replace("server:\n    runs-on: ubuntu-latest","server:\n    runs-on: ubuntu-24.04").replace("seal:\n    runs-on: ubuntu-latest","seal:\n    runs-on: ubuntu-24.04").replace("prepare_lockfile:\n    runs-on: ubuntu-latest","prepare_lockfile:\n    runs-on: ubuntu-24.04"),[]);
   put(".github/workflows/smoke.yml",workflow+"  unexpected:\n    runs-on: ubuntu-latest\n");git("add","-A");git("commit","-qm","unexpected");
   assert.throws(()=>execFileSync(process.execPath,["scripts/component-digests.mjs"],{cwd:root,env,stdio:"pipe"}),/Command failed/);
   put(".github/workflows/smoke.yml",workflow+"defaults:\n  run:\n    shell: bash\n");git("add","-A");git("commit","-qm","unexpected top level");
