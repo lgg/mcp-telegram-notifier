@@ -1,5 +1,6 @@
 // All dynamic text is escaped before it enters Telegram HTML. Keep action text
 // intact: oversized requests fail explicitly rather than hiding decision context.
+import { REPLY_MAX_PARTS } from "./companion-domain.js";
 const esc=v=>String(v??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
 const copy={
  en:{approve:"✅ Approve",reject:"❌ Reject",clarify:"🟡 Clarify",finish:"✅ Finish reply",more:"➕ Add more",reply:"Reply directly to this message with text, a photo or a document. You can send several replies. Select Finish reply only when done.",single:"Reply to this message with your answer.",received:"Received",parts:"parts",deadline:"Until",project:"Project",source:"Source",task:"Task",action:"Action",risk:"Risk",context:"Context",progress:"Progress",link:"Resource",chat:"Chat",answered:"✅ Response recorded",cancelled:"⚪ Request cancelled",expired:"⌛ Request expired",delivery_failed:"❌ Delivery failed",pending:"⏳ Awaiting response",nonsecret:"Nonsecret response",recorded:"Part received.",continue:"Send another reply to the original message.",empty:"Send at least one reply before finishing."},
@@ -17,9 +18,9 @@ export function renderTelegram(e,{terminal=false}={}){
  for(const [label,value] of [[c.link,e.resource_url],[c.chat,e.chat_url]])if(value)lines.push('<a href="'+esc(value)+'">'+label+"</a>");
  if(e.progress!==undefined){const n=Math.max(0,Math.min(10,Math.floor(e.progress/10)));lines.push("<b>"+c.progress+" · "+e.progress+"%</b>\n"+"▰".repeat(n)+"▱".repeat(10-n));}
  if(e.type!=="notification"){
-   if(terminal){if(isCollected(e)&&e.state==="answered")lines.push(c.received+": "+(e.telegram?.collection?.parts?.length??0)+" / 10 "+c.parts);lines.push("<b>"+(c[e.state]??esc(e.state))+"</b>");}
+   if(terminal){if(isCollected(e)&&e.state==="answered")lines.push(c.received+": "+(e.telegram?.collection?.parts?.length??0)+" / "+REPLY_MAX_PARTS+" "+c.parts);lines.push("<b>"+(c[e.state]??esc(e.state))+"</b>");}
    else{
-     if(isCollected(e)){lines.push(c.reply);lines.push("<b>"+c.received+": "+(e.telegram?.collection?.parts?.length??0)+" / 10 "+c.parts+"</b>");}
+     if(isCollected(e)){lines.push(c.reply);lines.push("<b>"+c.received+": "+(e.telegram?.collection?.parts?.length??0)+" / "+REPLY_MAX_PARTS+" "+c.parts+"</b>");}
      else if(e.type==="text")lines.push(c.single);
      lines.push(c.pending+" · "+c.deadline+" "+new Date(e.expires_at).toISOString().replace("T"," ").slice(0,16)+" UTC");
    }

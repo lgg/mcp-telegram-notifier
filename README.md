@@ -24,14 +24,14 @@ A self-hosted, open-source MCP server for ChatGPT and compatible MCP clients.
 - OAuth authentication with persistent Redis-backed state and refresh-token rotation.
 - Restrict Telegram delivery to an explicit chat allowlist.
 - Run with Docker Compose, Coolify or Node.js.
-- The v1.0.0 release branch adds opt-in Android and Windows native companions, direct event delivery, presence profiles and interactive decisions. These features are not yet a verified stable release.
+- Stable v1.0.x supports opt-in Android and Windows native companions, direct event delivery, presence profiles and interactive decisions. v1.0.1 adds structured Telegram cards, semantic button styles and explicit multi-part replies with file retrieval.
 
 ```text
 MCP client → Telegram Notifier MCP → Telegram Bot API → Telegram chat
 ```
 
 <details>
-<summary><strong>Optional native companions and interactive requests (v1.0.0 candidate)</strong></summary>
+<summary><strong>Optional native companions and interactive requests</strong></summary>
 
 Existing Telegram-only installations require no companion configuration. Set `COMPANION_ENABLED=true` to expose device pairing and routing tools; create a five-minute invitation through `create_pairing_invitation`, then enter the canonical HTTPS origin and code in the native client. Configure device/group routing explicitly. Enable `INTERACTIVE_ENABLED=true` independently; Telegram interactions additionally require a dedicated `TELEGRAM_WEBHOOK_SECRET` and explicit numeric `TELEGRAM_DECISION_MAKER_IDS`. Call `set_webhook` only after confirming the configured bot is not used by an unrelated webhook. Ordinary Telegram notifications remain independent. Decisions are bound to an exact request and expiry; receiving a message, timeout or closing a native overlay is never approval. See [protocol](protocol/README.md), [Android](android/README.md), [Windows](desktop/windows/README.md), and [release engineering](docs/RELEASE.md).
 
@@ -64,6 +64,22 @@ Try asking your assistant:
 | `send_document` / `send_documents` | One or multiple files |
 | `send_photo` / `send_photos` | One or multiple images |
 | `get_config_status` | Configuration and readiness status without secret values |
+| `create_confirmation_request` / `create_choice_request` | Explicit human decisions |
+| `create_text_request` / `wait_for_response` | Single text or explicitly finished Telegram reply collection |
+| `get_reply_attachment` | Retrieve bounded file bytes from a finished collection |
+
+<details>
+<summary><strong>Telegram interactive replies and attachments (v1.0.1)</strong></summary>
+
+For the existing single-text behavior, omit `reply_mode`. For a multi-part reply call `create_text_request` with `channel: "telegram"`, `reply_mode: "collect"` and an exact `request_key`. Optionally set `locale: "ru"` or `"en"` for the Telegram interface. All metadata and user text are escaped. Telegram supports green/red/blue button styles on compatible clients; emoji and labels remain readable on older clients.
+
+Reply directly to the original bot message with text, a photo or a document (and optional caption). The card updates its part count in place; **Finish reply** records the response, **Add more** leaves it pending. No reply is approval by itself. Each message must reply to the original card; do not assume forwarded messages, unbound media albums, videos or voice messages are accepted. Collection is Telegram-only, with no companion or escalation route, to avoid ambiguous cross-channel drafts. Single-text and other existing interactions remain unchanged.
+
+Limits: 10 parts, 2,000 characters per text/caption and 8,000 total, 4 MiB per file and 16 MiB total. The first valid sender owns that collection; other senders cannot add parts or finish it. A known positive file size is required. Only file references and bounded metadata/text are persisted in Redis. Cancellation/expiry clears unfinished data; answered records expire no later than two days after the request deadline. Telegram itself may retain copies under its own policies. Do not send secrets.
+
+After explicit finish, `get_request_status` / `wait_for_response` exposes `reply_collection.parts` and stable part IDs. `get_reply_attachment` with the exact request ID and part ID returns actual verified bytes as an MCP image or embedded binary resource, with size and SHA-256. For clients without native content support, `format: "base64_chunk"` returns bounded 64 KiB byte chunks; follow `next_offset` and verify the checksum. ChatGPT's tool/client transport may limit visibility or size; confirm actual content access before using it. No arbitrary file IDs, URLs, token-bearing links, or local filesystem paths are returned/read. The cloud Bot API works with relative provider paths; a local Bot API returning absolute file paths is unsupported for retrieval. Use a standard document for an unmodified image if needed.
+
+</details>
 
 ## Setup & configuration
 

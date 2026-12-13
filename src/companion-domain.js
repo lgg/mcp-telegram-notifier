@@ -184,7 +184,7 @@ function collectedPart(e,input){
   const message_id=integer(input.part_message_id,1,Number.MAX_SAFE_INTEGER,"reply message ID");
   if(parts.some(p=>p.message_id===message_id))return false;
   if(parts.length>=REPLY_MAX_PARTS)fail(429,"Reply part limit reached. Finish this response.");
-  const text=input.value===undefined?undefined:checkText(input.value,2000,"reply text or caption");
+  const text=input.value===undefined||(typeof input.value==="string"&&!input.value.trim()&&input.attachment!==undefined)?undefined:checkText(input.value,2000,"reply text or caption");
   if(text&&/\b\d{6,15}:[A-Za-z0-9_-]{30,}|(?:password|passwd|api[_-]?key|token|secret)\s*[:=]\s*\S+/i.test(text))fail(400,"Do not submit secrets.");
   const part={id:id(),message_id,...(text?{text}:{})};
   if(input.attachment!==undefined){
