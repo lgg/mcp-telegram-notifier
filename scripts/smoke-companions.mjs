@@ -366,7 +366,7 @@ try{
   omitNextInlineKeyboard=true;
   const forwardRequest=await tool("create_text_request",{...collect,request_key:"forward-live-regression-a"});
   const forwardMid=seq;
-  assert.equal(forwardRequest.telegram_delivery.keyboard_status,"confirmed");
+  assert.equal(forwardRequest.event.telegram_delivery.keyboard_status,"confirmed");
   assert.ok(messages.get(forwardMid).reply_markup.inline_keyboard.length>0);
   const forward=(update_id,message_id,fields,sender=42)=>post("/telegram/interactive/webhook",{update_id,message:{message_id,chat:{id:123,type:"private"},from:{id:sender,language_code:"ru"},...fields}},null,200,secretHeader);
   const channelOrigin={type:"channel",chat:{title:"Public source",username:"fixturechannel"},message_id:20};
