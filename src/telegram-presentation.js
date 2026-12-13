@@ -4,8 +4,8 @@ import { REPLY_LIMITS, REPLY_MAX_PARTS } from "./reply-limits.js";
 import { formatDeadline } from "./presentation-preferences.js";
 const esc=v=>String(v??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
 const copy={
- en:{approve:"✅ Approve",reject:"❌ Reject",clarify:"🟡 Clarify",finish:"✅ Finish reply",more:"➕ Add more",reply:"Reply to this message or its acknowledgement with text, a photo, a document or audio. Select Finish reply only when done, or reply /finish to get a confirmation prompt.",single:"Reply to this message with your answer.",received:"Received",parts:"parts",deadline:"Until",project:"Project",source:"Source",task:"Task",action:"Action",risk:"Risk",context:"Context",progress:"Progress",link:"Resource",chat:"Chat",answered:"✅ Response recorded",cancelled:"⚪ Request cancelled",expired:"⌛ Request expired",delivery_failed:"❌ Delivery failed",pending:"⏳ Awaiting response",nonsecret:"Nonsecret response",recorded:"Part received.",continue:"Send another reply to this card or the original message.",empty:"Send at least one reply before finishing."},
- ru:{approve:"✅ Подтвердить",reject:"❌ Отклонить",clarify:"🟡 Уточнить",finish:"✅ Завершить ответ",more:"➕ Добавить ещё",reply:"Ответьте на это сообщение или подтверждение получения текстом, фото, документом, голосовым или аудиофайлом. Когда всё готово, нажмите «Завершить ответ» или отправьте /finish ответом на сообщение.",single:"Ответьте на это сообщение.",received:"Получено",parts:"частей",deadline:"До",project:"Проект",source:"Источник",task:"Задача",action:"Действие",risk:"Риск",context:"Контекст",progress:"Прогресс",link:"Ресурс",chat:"Чат",answered:"✅ Ответ принят",cancelled:"⚪ Запрос отменён",expired:"⌛ Срок истёк",delivery_failed:"❌ Ошибка доставки",pending:"⏳ Ожидается ответ",nonsecret:"Ответ без секретов",recorded:"Часть получена.",continue:"Ответьте ещё раз на это или исходное сообщение.",empty:"Сначала отправьте хотя бы один ответ."}
+ en:{approve:"✅ Approve",reject:"❌ Reject",clarify:"🟡 Clarify",finish:"✅ Finish reply",more:"➕ Add more",reply:"Send or forward text, photos, documents or audio directly in this private bot chat. If several requests are open, select Add more on the intended card or use Reply. Select Finish reply only when done.",single:"Reply to this message with your answer.",received:"Received",parts:"parts",deadline:"Until",project:"Project",source:"Source",task:"Task",action:"Action",risk:"Risk",context:"Context",progress:"Progress",link:"Resource",chat:"Chat",answered:"✅ Response recorded",cancelled:"⚪ Request cancelled",expired:"⌛ Request expired",delivery_failed:"❌ Delivery failed",pending:"⏳ Awaiting response",nonsecret:"Nonsecret response",recorded:"Part received.",continue:"Send or forward another message in this chat.",selected:"Collection selected. Resend the material here.",empty:"Send at least one reply before finishing."},
+ ru:{approve:"✅ Подтвердить",reject:"❌ Отклонить",clarify:"🟡 Уточнить",finish:"✅ Завершить ответ",more:"➕ Добавить ещё",reply:"Отправляйте или пересылайте текст, фото, документы и аудио прямо в личный чат бота. Если открыто несколько запросов, нажмите «Добавить ещё» на нужной карточке или ответьте на неё. В конце нажмите «Завершить ответ».",single:"Ответьте на это сообщение.",received:"Получено",parts:"частей",deadline:"До",project:"Проект",source:"Источник",task:"Задача",action:"Действие",risk:"Риск",context:"Контекст",progress:"Прогресс",link:"Ресурс",chat:"Чат",answered:"✅ Ответ принят",cancelled:"⚪ Запрос отменён",expired:"⌛ Срок истёк",delivery_failed:"❌ Ошибка доставки",pending:"⏳ Ожидается ответ",nonsecret:"Ответ без секретов",recorded:"Часть получена.",continue:"Отправьте или перешлите ещё сообщение в этот чат.",selected:"Запрос выбран. Перешлите материал сюда ещё раз.",empty:"Сначала отправьте хотя бы один ответ."}
 };
 export const telegramCopy=e=>e.locale==="ru"?copy.ru:copy.en;
 export function isCollected(e){return e.type==="text"&&e.reply_mode==="collect";}
@@ -56,5 +56,21 @@ export function renderCollectionAck(e){
   const a=e.telegram.ack.claim,c=telegramCopy(e),ru=e.locale==="ru";
   const title=a.finish_prompt?(ru?"Завершить ответ?":"Finish this reply?"):(ru?"Часть ответа получена":"Reply part accepted");
   const count=ru?`${a.part_count} / ${REPLY_MAX_PARTS} частей · ${a.attachment_count} вложений`:`${a.part_count} / ${REPLY_MAX_PARTS} parts · ${a.attachment_count} attachments`;
-  return "<b>"+esc(title)+"</b>\n"+esc(count)+"\n\n"+(ru?"Ответьте ещё раз, нажмите «Завершить ответ» или отправьте /finish.":"Reply here to add more, choose Finish reply, or send /finish.");
+  return "<b>"+esc(title)+"</b>\n"+esc(count)+"\n\n"+(ru?"Отправьте или перешлите ещё сообщение, либо нажмите «Завершить ответ».":"Send or forward another message, or choose Finish reply.");
+}
+
+export function renderRetiredCollectionAck(e){
+  const c=telegramCopy(e);
+  return e.state==="pending"?(e.locale==="ru"?"✅ Часть уже получена. Продолжайте в чате или на исходной карточке.":"✅ Part already received. Continue in the chat or original card."):(c[e.state]??c.recorded);
+}
+export function collectionErrorText(locale,status,hasOptions){
+  const ru=locale==="ru";
+  if(status===429)return ru?"Материал не принят: достигнут лимит. Завершите сбор или отправьте меньший материал.":"Material not collected: a limit was reached. Finish or send a smaller item.";
+  if(status===400)return ru?"Материал не принят: проверьте формат, размер и наличие текста; не отправляйте секреты.":"Material not collected: check format, size and text; do not send secrets.";
+  return hasOptions?(ru?"Материал не привязан. Выберите активный запрос ниже и перешлите его ещё раз.":"Material not collected. Select an active request below and resend it."):(ru?"Материал не принят: активного подходящего запроса нет. Создайте новый запрос и отправьте материал повторно.":"Material not collected: no matching active request. Create a new request and resend.");
+}
+export function collectionRecoveryMarkup({options,locale}){
+  if(!options.length)return {};
+  const prefix=locale==="ru"?"Выбрать: ":"Select: ";
+  return {reply_markup:{inline_keyboard:options.map(o=>[{text:[...prefix+o.title].slice(0,60).join(""),callback_data:"s:"+o.id+":"+o.nonce}])}};
 }
