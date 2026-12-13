@@ -1,8 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { createTelegramIdentityLookup } from "./telegram-identity.js";
 import { retirementCandidates, terminalWork, editTerminalCard } from "./telegram-reconciliation.js";
-import { legacyView } from "./legacy-compat.js";
-import { publicReplyPart } from "./reply-collection-view.js";
 import { renderTelegram, telegramMarkup, telegramCopy, isCollected, renderCollectionAck } from "./telegram-presentation.js";
 import { INTERACTIVE_ENABLED, COMPANION_ENABLED, TELEGRAM_WEBHOOK_SECRET, TELEGRAM_DECISION_MAKER_IDS, getExternalBaseUrl } from "./config.js";
 import { telegramInteraction, sanitizeAndAuthorizeChatId } from "./telegram.js";
@@ -128,22 +126,7 @@ export async function dispatchInteractive(e){
   if(completed.state!=="pending")await terminalTelegram(completed);
   return completed;
 }
-export function publicRequest(e){
-  const {telegram,escalation,order,owner,import_fingerprint,...rest}=e;
-  rest.request_id=e.id.replaceAll("-","");
-  rest.decision_current=e.state==="answered"&&e.expires_at>Date.now()&&!e.imported_historical;
-  if(e.state==="pending"&&telegram?.state==="delivery_failed"&&!e.recipients.length&&!escalation)rest.state="delivery_failed";
-  if(telegram)rest.telegram_delivery={state:telegram.state,...(e.type==="notification"?{synced_revision:telegram.edited_revision??null}: {}),...(telegram.terminal_notice?{terminal_notice:telegram.terminal_notice.state}:{}),...(telegram.terminal_sync?{terminal_sync:{text:telegram.terminal_sync.text,keyboard:telegram.terminal_sync.keyboard,attempts:telegram.terminal_sync.attempts}}:{}),...(telegram.ack?.retire_failed_ids?.length?{ack_keyboard_failures:telegram.ack.retire_failed_ids.length}:{})};
-  if(rest.decision){const {sender_id,...decision}=rest.decision;rest.decision=decision;}
-  if(isCollected(e)){const parts=telegram?.collection?.parts??[];rest.reply_collection={part_count:parts.length,attachment_count:parts.filter(p=>p.attachment).length,complete:e.state==="answered",...(e.state==="answered"?{parts:parts.map(publicReplyPart)}:{})};}
-  if(e.type!=="notification"){
-    const legacy=legacyView(e);
-    if(e.legacy_contract)return {...rest,created_at_ms:rest.created_at,expires_at_ms:rest.expires_at,choice_options:rest.choices,normalized_decision:rest.decision,...legacy};
-    const next_action=e.decision?.kind==="clarify"&&e.clarification_request_id?{tool:"get_reply_parts",request_id:e.clarification_request_id.replaceAll("-",""),after:0,wait_seconds:240,instruction:"Collect clarification; this is not approval. Request a fresh decision if needed."}:e.decision?.kind==="clarify"?{action:"request_clarification",instruction:"Clarification requested, not approval. Ask what needs to change."}:legacy.next_action;
-    return {...rest,ok:legacy.ok,status:legacy.status,kind:legacy.kind,delivery:legacy.delivery,decision_is_current:legacy.decision_is_current,next_action};
-  }
-  return rest;
-}
+export { publicRequest } from "./request-view.js";
 export async function terminalTelegram(e){
   if(e?.state!=="pending"&&e?.telegram?.ack)try{e=await reconcileCollectionAck(e);}catch{}
   if(!e||!terminalWork(e,Date.now()))return;

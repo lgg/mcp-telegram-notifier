@@ -80,7 +80,11 @@ try{
   await db.set(prefix+"oauth:access:"+sha(token),JSON.stringify(record),{EX:3600});
   await db.set(prefix+"oauth:refresh:"+sha(refresh),JSON.stringify(record),{EX:3600});
   await start();
-  assert.ok((await call("tools/list")).tools.some(t=>t.name==="create_confirmation_request"));
+  const discovered=(await call("tools/list")).tools;
+  assert.equal(new Set(discovered.map(t=>t.name)).size,44);
+  assert.ok(discovered.some(t=>t.name==="create_confirmation_request"));
+  assert.equal(discovered.find(t=>t.name==="get_reply_parts").annotations.readOnlyHint,false);
+  assert.equal(discovered.find(t=>t.name==="wait_for_response").annotations.readOnlyHint,false);
   assert.equal(await db.exists(prefix+"oauth:client:"+client),1);
   const rotate=await post("/oauth/token",{grant_type:"refresh_token",refresh_token:refresh},null);
   assert.ok(rotate.access_token);access=rotate.access_token;
@@ -96,6 +100,8 @@ try{
   const event=created.event;
   assert.equal(event.telegram_delivery.state,"accepted");
   const same=await tool("create_confirmation_request",input);assert.equal(same.event.id,event.id);assert.equal(messages.size,1);
+  const compact=await tool("create_confirmation_request",{...input,response_format:"compact"});assert.equal(compact.id,event.id);assert.equal(compact.reused,true);assert.equal(compact.event,undefined);assert.equal(compact.action,input.action);assert.equal(messages.size,1);
+  const compactPending=await tool("list_pending_requests",{response_format:"compact"});assert.ok(compactPending.items.some(item=>item.id===event.id));assert.equal(compactPending.requests,undefined);
   const pending=await snapshot(pair.token);assert.equal(pending.events[0].id,event.id);
   const m=messages.get(1);
   const cb={update_id:1,callback_query:{id:"fixture",from:{id:42},message:{message_id:1,chat:{id:123},from:{id:99}},data:m.reply_markup.inline_keyboard[0][0].callback_data}};
@@ -153,6 +159,7 @@ try{
   assert.equal(messages.get(finishAck).reply_markup.inline_keyboard.length,0);
   assert.equal(final.state,"answered");assert.equal(final.decision.value,"first\n\nsecond");
   assert.equal(final.reply_collection.parts.length,4);assert.ok(!JSON.stringify(final).includes("fixture_document"));
+  const compactFinal=await tool("get_request_status",{request_id:gathered.request_id,response_format:"compact"});assert.equal(compactFinal.reply_collection.part_count,4);assert.equal(compactFinal.reply_collection.parts,undefined);assert.equal(compactFinal.decision.value,final.decision.value);assert.equal(compactFinal.telegram_delivery.terminal_sync.status,"confirmed");
   assert.equal(messages.get(mid).reply_markup.inline_keyboard.length,0);
   const doc=final.reply_collection.parts[1],photo=final.reply_collection.parts[2];
   const attachment=await call("tools/call",{name:"get_reply_attachment",arguments:{request_id:gathered.request_id,part_id:doc.id}});

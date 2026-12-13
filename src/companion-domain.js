@@ -48,7 +48,7 @@ export function initialState() {
 }
 function expire(s,now) {
   let changed=false;
-  if(s.telegram_updates===undefined){s.telegram_updates={};changed=true;}
+  if(s.telegram_updates==null){s.telegram_updates={};changed=true;}
   for(const [key,value] of Object.entries(s.telegram_updates))if(value.until<=now){delete s.telegram_updates[key];changed=true;}
   for(const [k,v] of Object.entries(s.invites)) if(v.expires_at<=now){delete s.invites[k];changed=true;}
   for(const [k,v] of Object.entries(s.keys)) if(v.until<=now){delete s.keys[k];changed=true;}
@@ -274,11 +274,11 @@ export function transition(previous,command,actor,now=Date.now()) {
       const e=getEvent(s,input.event_id),t=e.telegram;
       if((e.type!=="notification"&&e.reply_mode!=="collect")||!t||t.state!=="accepted"||(command.op==="telegram_edit_claim"&&e.state!=="pending"))fail(409,"Notification edit unavailable.");
       if(command.op==="telegram_edit_claim"){
-        if(t.edit_claim||(t.edited_revision??1)>=e.revision)fail(409,"Notification edit already handled or claimed.");
+        if(t.edit_claim||(t.edited_revision??1)>=e.revision||(t.edit_retry_at??0)>now)fail(409,"Notification edit already handled or claimed.");
         t.edit_claim={id:id(),revision:e.revision,until:now+120000};result=e;
       }else{
         if(!t.edit_claim||t.edit_claim.id!==input.claim_id)fail(409,"Notification edit claim expired.");
-        if(input.ok===true)t.edited_revision=t.edit_claim.revision;
+        if(input.ok===true){t.edited_revision=t.edit_claim.revision;delete t.edit_retry_at;}
         else t.edit_retry_at=now+30000;
         delete t.edit_claim;result=e;
       }
@@ -615,7 +615,7 @@ export function transition(previous,command,actor,now=Date.now()) {
       const limit=integer(input.limit??50,1,100,"limit"),cursor=input.cursor??"0:0";
       if(!/^\d{1,20}:\d{1,7}$/.test(cursor))fail(400,"Invalid cursor.");const [time,order]=cursor.split(":").map(Number);
       const all=Object.values(s.events).filter(e=>e.owner===actor.id&&e.state==="pending"&&e.type!=="notification"&&(e.created_at>time||e.created_at===time&&(e.order??0)>order)&&(input.source===undefined||e.source===input.source)&&(input.task===undefined||e.task===input.task)).sort((a,b)=>a.created_at-b.created_at||(a.order??0)-(b.order??0));
-      const last=all[limit-1];const page=all.slice(0,limit);result={items:page.map(e=>({id:e.id,request_id:e.id.replaceAll("-",""),type:e.type,state:e.state,expires_at:e.expires_at,source:e.source,project:e.project,task:e.task})),ok:true,requests:page.map(e=>legacyView(e,now,false)),truncated:all.length>limit,next_cursor:all.length>limit?last.created_at+":"+(last.order??0):null};
+      const last=all[limit-1];const page=all.slice(0,limit);result={items:page.map(e=>({id:e.id,request_id:e.id.replaceAll("-",""),type:e.type,state:e.state,expires_at:e.expires_at,source:e.source,project:e.project,task:e.task})),ok:true,...(input.response_format==="compact"?{}:{requests:page.map(e=>legacyView(e,now,false))}),truncated:all.length>limit,next_cursor:all.length>limit?last.created_at+":"+(last.order??0):null};
     } else fail(400,"Unknown operation.");
   } else fail(403,"Unauthorized operation.");
   // A validated read-only projection may observe expiry, but only maintenance or
