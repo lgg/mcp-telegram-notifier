@@ -11,9 +11,9 @@ const configured=()=>INTERACTIVE_ENABLED&&TELEGRAM_WEBHOOK_SECRET&&TELEGRAM_DECI
 let cachedBot=null,botAt=0;
 async function bot(){if(cachedBot&&Date.now()-botAt<300000)return cachedBot;const b=await telegramInteraction("getMe");if(!b?.is_bot||!Number.isSafeInteger(b.id))throw new DomainError(503,"Telegram bot identity unavailable.");cachedBot=String(b.id);botAt=Date.now();return cachedBot;}
 export async function interactiveHealth(req){
-  let reachable=false,webhook="unknown";
-  if(configured())try{await bot();reachable=true;const info=await telegramInteraction("getWebhookInfo");webhook=info.url===getExternalBaseUrl(req)+"/telegram/interactive/webhook"?"configured":info.url?"unrelated":"missing";}catch{}
-  return {interactive_enabled:INTERACTIVE_ENABLED,telegram_configured:Boolean(configured()),telegram_reachable:reachable,webhook,wait_max_seconds:240,combined_wait_max_seconds:210};
+  let reachable=false,webhook="unknown",pending_updates=null,last_webhook_error_at=null;
+  if(configured())try{await bot();reachable=true;const info=await telegramInteraction("getWebhookInfo");webhook=info.url===getExternalBaseUrl(req)+"/telegram/interactive/webhook"?"configured":info.url?"unrelated":"missing";pending_updates=Number.isSafeInteger(info.pending_update_count)?info.pending_update_count:null;last_webhook_error_at=Number.isSafeInteger(info.last_error_date)?new Date(info.last_error_date*1000).toISOString():null;}catch{}
+  return {ok:!configured()||webhook!=="unknown",configured:Boolean(configured()),interactive_enabled:INTERACTIVE_ENABLED,telegram_configured:Boolean(configured()),telegram_reachable:reachable,webhook,webhook_registered:!configured()?false:webhook==="unknown"?null:webhook==="configured",other_webhook:webhook==="unrelated",pending_updates,last_webhook_error_at,wait_max_seconds:240,combined_wait_max_seconds:210};
 }
 export async function setInteractiveWebhook(req){
   if(!configured())throw new DomainError(409,"Configure an explicit webhook secret and decision-maker IDs.");
@@ -24,7 +24,7 @@ export async function setInteractiveWebhook(req){
   // Re-applying the same endpoint also installs the configured dedicated secret.
   await telegramInteraction("setWebhook",{url,secret_token:TELEGRAM_WEBHOOK_SECRET,allowed_updates:["callback_query","message"],drop_pending_updates:false});
   const verified=await telegramInteraction("getWebhookInfo");if(verified.url!==url)throw new DomainError(503,"Webhook registration not confirmed.");
-  return {ok:true,webhook:"configured"};
+  return {ok:true,webhook:"configured",webhook_registered:true};
 }
 export async function telegramRoute(chatId){
   if(!configured())throw new DomainError(409,"Telegram interactive delivery is not configured.");
@@ -115,6 +115,7 @@ export async function telegramWebhook(req,res){
   if(await incrementWithTtl(stateKey("telegram","webhook-rate"),60)>600)return writeJson(res,429,{error:"Rate limited."});
   let update;
   try{update=JSON.parse(await readRequestBody(req,65536));}catch{return writeJson(res,400,{error:"Invalid update."});}
+  if(!Number.isSafeInteger(update?.update_id)||update.update_id<0)return writeJson(res,400,{error:"Invalid update."});
   const callback=update?.callback_query;
   try{
     const botId=await bot();let input;
@@ -128,7 +129,7 @@ export async function telegramWebhook(req,res){
       if(!msg||!reply||typeof msg.text!=="string"||String(reply.from?.id)!==botId||msg.forward_origin||msg.is_automatic_forward||msg.sender_chat)throw new DomainError(403,"Invalid reply.");
       input={chat_id:String(msg.chat.id),sender_id:String(msg.from?.id),message_id:reply.message_id,bot_id:botId,kind:"text",value:msg.text};
     }
-    const e=await companions.execute({op:"telegram_answer",input},actor);
+    const e=await companions.execute({op:"telegram_answer",input:{...input,update_id:update.update_id}},actor);
     if(callback?.id)try{await telegramInteraction("answerCallbackQuery",{callback_query_id:callback.id,text:"Response recorded."});}catch{}
     await terminalTelegram(e);
   }catch(error){

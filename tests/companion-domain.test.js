@@ -179,3 +179,27 @@ test("explicit informational acknowledgement stays separate from playback and de
   assert.throws(()=>run("receipt",{event_id:q.id,state:"acknowledged"},actor),/informational/);
   assert.equal(run("get",{event_id:q.id}).state,"pending");
 });
+
+test("Telegram update replay cannot change the first decision",()=>{
+  const {run,pair}=fixture();const p=pair();
+  const telegram={chat_id:"123",sender_ids:["42"],bot_id:"99"};
+  const e=run("create",{type:"confirmation",title:"Fixture",body:"Approve?",action:"Fixture",request_key:"update-replay-01",device_ids:[p.device.id],telegram}).event;
+  const tg={kind:"telegram"},claim=run("telegram_claim",{event_id:e.id},tg);
+  run("telegram_outcome",{event_id:e.id,state:"accepted",message_id:7},tg);
+  const input={event_id:e.id,chat_id:"123",sender_id:"42",bot_id:"99",message_id:7,nonce:claim.telegram.nonce,index:0,update_id:42};
+  assert.equal(run("telegram_answer",input,tg).decision.kind,"approve");
+  assert.equal(run("telegram_answer",{...input,index:1},tg).decision.kind,"approve");
+  assert.throws(()=>run("telegram_answer",{...input,update_id:43},tg),/no longer/);
+});
+test("one-time reminder reaches only existing eligible recipients without changing TTL",()=>{
+  const {run,pair}=fixture();const a=pair(),b=pair("windows");
+  const e=run("create",{type:"confirmation",title:"Fixture",body:"Approve?",action:"Fixture",request_key:"reminder-fixture",device_ids:[a.device.id,b.device.id],ttl_seconds:60,escalation:{delay_seconds:10,remind_existing:true}}).event;
+  run("pause",{device_id:b.device.id,seconds:60,revision:run("config").revision});
+  now+=10001;run("sweep",{}, {kind:"maintenance"});
+  const one=run("snapshot",{}, {kind:"device",token:a.token}).events[0];
+  const two=run("snapshot",{}, {kind:"device",token:b.token}).events[0];
+  assert.ok(one.reminder_at);assert.equal(two.reminder_at,undefined);
+  assert.equal(one.expires_at,e.expires_at);assert.equal(one.state,"pending");
+  now+=1000;run("sweep",{}, {kind:"maintenance"});
+  assert.equal(run("snapshot",{}, {kind:"device",token:a.token}).events[0].reminder_at,one.reminder_at);
+});

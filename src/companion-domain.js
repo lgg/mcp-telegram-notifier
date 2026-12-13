@@ -40,9 +40,11 @@ function hasSecret(s) { return /-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:bearer\s+[
 const checkText = (v,max,label) => { const s=str(v,max,label); if(hasSecret(s)) fail(400,"Do not submit secrets."); return s; };
 export function initialState() {
   const profiles=Object.fromEntries(["Home","Away","Work","Rest"].map(name=>[name.toLowerCase(),{id:name.toLowerCase(),name,device_ids:[],group_ids:[],types:[...TYPES]}]));
-  return {version:1,revision:0,config_revision:0,devices:{},invites:{},events:{},keys:{},groups:{},profiles,active_profile:"home"};
+  return {version:1,revision:0,config_revision:0,devices:{},invites:{},events:{},keys:{},groups:{},profiles,active_profile:"home",telegram_updates:{}};
 }
 function expire(s,now) {
+  s.telegram_updates??={};
+  for(const [key,value] of Object.entries(s.telegram_updates))if(value.until<=now)delete s.telegram_updates[key];
   for(const [k,v] of Object.entries(s.invites)) if(v.expires_at<=now) delete s.invites[k];
   for(const [k,v] of Object.entries(s.keys)) if(v.until<=now) delete s.keys[k];
   for(const [k,e] of Object.entries(s.events)) {
@@ -50,6 +52,7 @@ function expire(s,now) {
     if(e.telegram?.edit_claim&&e.telegram.edit_claim.until<=now)delete e.telegram.edit_claim;
     if(e.escalation&&!e.escalation.used&&e.state==="pending"&&e.escalation.at<=now&&e.expires_at>now){
       e.escalation.used=true;
+      if(e.escalation.remind_existing){e.reminder_devices=e.recipients.filter(i=>{const d=own(s.devices,i);return d&&!d.revoked&&d.types.includes(e.type)&&effectivePause(s,d,now)===0&&e.receipts[i]?.state!=="suppressed";});if(e.reminder_devices.length)e.reminder_at=now;}
       for(const i of e.escalation.device_ids){const d=own(s.devices,i);if(!d||d.revoked||!d.types.includes(e.type)||effectivePause(s,d,now)!==0||e.recipients.includes(i))continue;e.recipients.push(i);e.receipts[i]={state:"queued",at:now};}
       if(e.escalation.telegram&&!e.telegram)e.telegram={...e.escalation.telegram,nonce:randomBytes(6).toString("hex"),state:"queued"};
       e.revision++;
@@ -132,14 +135,14 @@ function createEvent(s,input,now,owner) {
   if(input.telegram&&(!Array.isArray(input.telegram.sender_ids)||(payload.type!=="notification"&&!input.telegram.sender_ids.length)))fail(400,"Invalid Telegram destination.");
   const e={...payload,id:id(),owner,revision:1,created_at:now,expires_at:now+payload.ttl_seconds*1000,state:"pending",recipients,receipts:Object.fromEntries(recipients.map(i=>[i,{state:"queued",at:now}]))};
   e.order=Math.max(-1,...Object.values(s.events).filter(x=>x.created_at===now).map(x=>x.order??0))+1;
-  if(input.escalation!==undefined){const delay=integer(input.escalation.delay_seconds,1,payload.ttl_seconds-1,"escalation delay");const ids=input.escalation.device_ids??[];const tg=input.escalation.telegram;if(payload.type==="notification"||!Array.isArray(ids)||(!ids.length&&!tg)||ids.length>MAX_DEVICES||(tg&&input.telegram))fail(400,"Invalid escalation targets.");ids.forEach(i=>getDevice(s,i));e.escalation={at:now+delay*1000,device_ids:[...new Set(ids)],...(tg?{telegram:tg}:{}),used:false};}
+  if(input.escalation!==undefined){const delay=integer(input.escalation.delay_seconds,1,payload.ttl_seconds-1,"escalation delay");const ids=input.escalation.device_ids??[];const tg=input.escalation.telegram;if(payload.type==="notification"||!Array.isArray(ids)||(!ids.length&&!tg&&input.escalation.remind_existing!==true)||ids.length>MAX_DEVICES||(tg&&input.telegram))fail(400,"Invalid escalation targets.");ids.forEach(i=>getDevice(s,i));e.escalation={at:now+delay*1000,device_ids:[...new Set(ids)],...(tg?{telegram:tg}:{}),remind_existing:input.escalation.remind_existing===true,used:false};}
   if(input.telegram)e.telegram={chat_id:input.telegram.chat_id,sender_ids:input.telegram.sender_ids,bot_id:input.telegram.bot_id,nonce:randomBytes(6).toString("hex"),state:"queued"};
   s.events[e.id]=e; s.keys[scope]={event_id:e.id,fingerprint,until:now+3*DAY+60000};
   return {event:e,reused:false};
 }
 function visibleEvent(e,d) {
-  const {owner,recipients,receipts,decision,telegram,escalation,order,...event}=e;
-  return {...event,receipt:receipts[d.id],...(decision?{decision:{kind:decision.kind,at:decision.at}}:{})};
+  const {owner,recipients,receipts,decision,telegram,escalation,order,reminder_devices,reminder_at,...event}=e;
+  return {...event,...(reminder_devices?.includes(d.id)?{reminder_at}:{}),receipt:receipts[d.id],...(decision?{decision:{kind:decision.kind,at:decision.at}}:{})};
 }
 function applyDecision(e,input,now,identity) {
   if(e.type==="notification"||e.state!=="pending"||e.expires_at<=now) fail(409,"Request is no longer actionable.");
@@ -212,9 +215,17 @@ export function transition(previous,command,actor,now=Date.now()) {
       if(input.event_id)e=getEvent(s,input.event_id);else e=Object.values(s.events).find(x=>x.type==="text"&&x.telegram?.chat_id===input.chat_id&&x.telegram?.message_id===input.message_id);
       if(!e)fail(404,"Request unavailable.");const t=e.telegram;
       if(!t||t.state!=="accepted"||t.chat_id!==input.chat_id||t.message_id!==input.message_id||t.bot_id!==input.bot_id||!t.sender_ids.includes(input.sender_id)|| (e.type!=="text"&&!equal(t.nonce,input.nonce)))fail(403,"Unauthorized response.");
+      let updateKey;
+      if(input.update_id!==undefined){
+        if(!Number.isSafeInteger(input.update_id)||input.update_id<0)fail(400,"Invalid update ID.");
+        updateKey=hash(t.bot_id+":"+input.update_id);
+        const previous=own(s.telegram_updates,updateKey);
+        if(previous){if(previous.event_id!==e.id)fail(409,"Telegram update already processed.");s.revision++;return {state:s,result:e};}
+      }
       if(e.type==="confirmation"){input.kind=["approve","reject","clarify"][input.index];}
       else if(e.type==="choice"){input.kind="choice";input.value=e.choices[input.index]?.id;}
       result=applyDecision(e,input,now,{channel:"telegram",sender_id:input.sender_id});
+      if(updateKey){s.telegram_updates[updateKey]={event_id:e.id,until:e.expires_at+2*DAY};const keys=Object.keys(s.telegram_updates);if(keys.length>1024)delete s.telegram_updates[keys[0]];}
     } else fail(403,"Unauthorized Telegram operation.");
   } else if(actor.kind==="device") {
     const d=auth(s,actor.token);

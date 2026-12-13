@@ -255,9 +255,9 @@ function createMcpServer(principal, req, disconnectSignal) {
     const route={device_ids:z.array(uid).max(32).optional(),group_ids:z.array(uid).max(32).optional(),profile_id:uid.optional(),all:z.boolean().optional()};
     const common={...route,request_key:z.string().min(8).max(128),title:z.string().max(200),body:z.string().max(4000),ttl_seconds:z.number().int().min(15).max(86400).optional(),source:uid.optional(),project:uid.optional(),task:uid.optional(),correlation_id:uid.optional(),context:z.string().max(2000).optional(),resource_url:z.string().max(2048).optional(),chat_url:z.string().max(2048).optional(),preset_id:uid.optional()};
     const wait=async(eventId,seconds,signal)=>{
-      const deadline=Date.now()+seconds*1000;
-      while(true){const result=await companions.execute({op:"get",input:{event_id:eventId}},actor);const view=publicRequest(result);if(view.state!=="pending"||Date.now()>=deadline||signal.aborted)return result;
-        await new Promise(resolve=>{let timer;const done=()=>{clearTimeout(timer);signal.removeEventListener("abort",done);resolve();};timer=setTimeout(done,Math.min(1000,Math.max(1,deadline-Date.now())));signal.addEventListener("abort",done,{once:true});if(signal.aborted)done();});}
+      const deadline=performance.now()+seconds*1000;
+      while(true){const result=await companions.execute({op:"get",input:{event_id:eventId}},actor);const view=publicRequest(result);if(view.state!=="pending"||performance.now()>=deadline||signal.aborted)return result;
+        await new Promise(resolve=>{let timer;const done=()=>{clearTimeout(timer);signal.removeEventListener("abort",done);resolve();};timer=setTimeout(done,Math.min(1000,Math.max(1,deadline-performance.now())));signal.addEventListener("abort",done,{once:true});if(signal.aborted)done();});}
     };
     const requestId=x=>{const v=x.request_id??x.event_id;if(!v)throw new DomainError(400,"Request ID required.");if(x.request_id&&x.event_id&&x.request_id!==x.event_id.replaceAll("-",""))throw new DomainError(400,"Request IDs conflict.");return /^[a-f0-9]{32}$/.test(v)?v.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/,"$1-$2-$3-$4-$5"):v;};
     const register=(name,description,schema,op,map=x=>x,readOnly=false)=>{
@@ -318,7 +318,7 @@ function createMcpServer(principal, req, disconnectSignal) {
     register("get_companion_event","Read event and delivery receipts by exact ID.",{event_id:uid},"get",x=>x,true);
     }
     if(INTERACTIVE_ENABLED){
-      const interactive={...common,title:common.title.optional(),body:common.body.optional(),question:z.string().min(1).max(1500).optional(),source_service:z.string().max(100).optional(),source_workflow_id:z.string().max(200).optional(),resource_link:z.string().max(500).optional(),risk_level:z.enum(["low","medium","high"]).optional(),channel:z.enum(["companion","telegram","both"]).optional(),chat_id:z.string().optional(),wait_seconds:z.number().int().min(0).max(210).default(0),escalation:z.object({delay_seconds:z.number().int().positive(),device_ids:z.array(uid).max(32).optional(),telegram_chat_id:z.string().optional()}).optional()};
+      const interactive={...common,title:common.title.optional(),body:common.body.optional(),question:z.string().min(1).max(1500).optional(),source_service:z.string().max(100).optional(),source_workflow_id:z.string().max(200).optional(),resource_link:z.string().max(500).optional(),risk_level:z.enum(["low","medium","high"]).optional(),channel:z.enum(["companion","telegram","both"]).optional(),chat_id:z.string().optional(),wait_seconds:z.number().int().min(0).max(210).default(0),escalation:z.object({delay_seconds:z.number().int().positive(),device_ids:z.array(uid).max(32).optional(),telegram_chat_id:z.string().optional(),remind_existing:z.boolean().optional()}).optional()};
       const normalizeInteractive=(x,type)=>{
         const title=x.title??(type==="confirmation"?"Confirmation required":type==="choice"?"Choose an option":"Clarification required");
         const body=x.body??x.question;
@@ -346,7 +346,7 @@ function createMcpServer(principal, req, disconnectSignal) {
         catch(error){const message=error instanceof DomainError?error.message:"Companion state unavailable.";return toolResponse(message,{ok:false,error:message},true);}
       });
       register("cancel_request","Cancel an unresolved request.",requestSchema,"cancel",x=>({event_id:requestId(x)}));
-      register("list_pending_requests","List bounded pending request metadata, without question or answer content.",{limit:z.number().int().min(1).max(100).optional(),cursor:uid.optional(),source:uid.optional(),source_service:uid.optional(),source_workflow_id:z.string().max(200).optional()},"pending",x=>({...x,source:x.source??x.source_service,task:x.source_workflow_id}),true);
+      register("list_pending_requests","List bounded pending request metadata, without question or answer content.",{limit:z.number().int().min(1).max(100).optional(),cursor:uid.optional(),source:uid.optional(),source_service:uid.optional(),source_workflow_id:z.string().max(200).optional()},"pending",x=>({...x,source:x.source??x.source_service,task:x.source_workflow_id,limit:x.limit??20}),true);
     }
   }
   return server;

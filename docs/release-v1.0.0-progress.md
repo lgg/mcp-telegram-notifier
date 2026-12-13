@@ -161,3 +161,6 @@ Remaining gates (do not repeat completed implementation or unchanged successful 
 
 ## Source audit corrections checkpoint
 - Found actual Kotlin compiler failure in newly connected localization policy (`"one"else"other"`), scanned all production Kotlin sources and corrected the same lexical defect in six files. Fixed WPF backup-import reentrant theme selection that could overwrite imported values. Preserve validated local audio file extensions in Windows backup instead of renaming media to `.bin`. Static locale key check found 249 literal references, no missing keys. Actual native compilation remains pending.
+
+## Interactive reminder and webhook compatibility checkpoint
+- Added bounded authorized Telegram update-ID replay ledger, additive legacy health metadata, monotonic wait budget, and one-time per-device reminder marker that preserves the original deadline. Added two domain tests; native reminder handling and affected suite verification pending.
