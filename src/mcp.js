@@ -93,9 +93,9 @@ const sendMessageInputSchema = {
 };
 const resultSummaryInputSchema = { title: z.string().min(1).max(200), summary: z.string().min(1).max(12000), status: z.enum(["ok", "warning", "error", "info"]).default("info"), details: z.string().max(8000).optional(), chat_id: z.string().optional(), disable_notification: z.boolean().optional() };
 const sendDocumentInputSchema = { file: fileInputSchema, caption: z.string().max(MAX_CAPTION_LENGTH).optional(), chat_id: z.string().optional(), parse_mode: parseModeSchema, disable_notification: z.boolean().optional() };
-const sendDocumentsInputSchema = { files: z.array(fileInputSchema).min(1).max(MAX_BATCH_ITEMS), caption: z.string().max(MAX_CAPTION_LENGTH).optional(), chat_id: z.string().optional(), parse_mode: parseModeSchema, disable_notification: z.boolean().optional(), continue_on_error: z.boolean().optional().describe("When true, keep sending remaining items and return per-item failures instead of stopping at first error.") };
+const sendDocumentsInputSchema = { files: z.array(fileInputSchema).min(1).max(MAX_BATCH_ITEMS), caption: z.string().max(MAX_CAPTION_LENGTH).optional(), chat_id: z.string().optional(), parse_mode: parseModeSchema, disable_notification: z.boolean().optional(), continue_on_error: z.boolean().optional().describe("When true, keep sending remaining items after errors. Otherwise stop at the first failure and retain confirmed receipts.") };
 const sendPhotoInputSchema = { photo: fileInputSchema, caption: z.string().max(MAX_CAPTION_LENGTH).optional(), chat_id: z.string().optional(), parse_mode: parseModeSchema, disable_notification: z.boolean().optional() };
-const sendPhotosInputSchema = { photos: z.array(fileInputSchema).min(1).max(MAX_BATCH_ITEMS), caption: z.string().max(MAX_CAPTION_LENGTH).optional(), chat_id: z.string().optional(), parse_mode: parseModeSchema, disable_notification: z.boolean().optional(), continue_on_error: z.boolean().optional().describe("When true, keep sending remaining items and return per-item failures instead of stopping at first error.") };
+const sendPhotosInputSchema = { photos: z.array(fileInputSchema).min(1).max(MAX_BATCH_ITEMS), caption: z.string().max(MAX_CAPTION_LENGTH).optional(), chat_id: z.string().optional(), parse_mode: parseModeSchema, disable_notification: z.boolean().optional(), continue_on_error: z.boolean().optional().describe("When true, keep sending remaining items after errors. Otherwise stop at the first failure and retain confirmed receipts.") };
 
 const telegramOutputSchema = { ok: z.boolean(), chat_id: z.union([z.string(), z.number()]).optional(), message_id: z.number().optional(), date: z.number().optional(), text_preview: z.string().optional(), caption_preview: z.string().optional(), file_name: z.string().optional(), file_id: z.string().optional(), error: z.string().optional() };
 const batchMessageSchema = z.object({ ok: z.boolean(), chat_id: z.union([z.string(), z.number()]).optional(), message_id: z.number().optional(), date: z.number().optional(), caption_preview: z.string().optional(), file_name: z.string().optional(), file_id: z.string().optional(), item_index: z.number().optional(), error: z.string().optional() });
@@ -441,11 +441,12 @@ async function runTelegramTool(label, fn) {
     const countInfo = result.count ? ` count=${result.count}` : "";
     const failedInfo = result.failed ? ` failed=${result.failed}` : "";
     const messageInfo = result.message_id ? ` message_id=${result.message_id}` : "";
-    return toolResponse(`Telegram sent.${messageInfo}${countInfo}${failedInfo}`, result, result.ok === false);
+    const message=result.ok===false?`Telegram delivery incomplete. Inspect receipts before retrying.${countInfo}${failedInfo}`:`Telegram sent.${messageInfo}${countInfo}${failedInfo}`;
+    return toolResponse(message, result, result.ok === false);
   } catch (error) {
     const failure = { ok: false, error: error.message };
     log("error", `${label} failed`, { requestId, error: error.message });
-    return toolResponse(`Telegram was not sent: ${error.message}`, failure, true);
+    return toolResponse(`Telegram delivery was not confirmed: ${error.message}`, failure, true);
   } finally { release(); }
 }
 

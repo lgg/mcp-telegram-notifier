@@ -21,6 +21,7 @@ import { REPLY_MAX_FILE_BYTES } from "./reply-limits.js";
 import { detectReplyAudio } from "./reply-audio.js";
 import { BoundedSpacing } from "./admission.js";
 import { deliverDocument } from "./document-delivery.js";
+import { sendBatch } from "./telegram-batch.js";
 import { parseTelegramResponse, TelegramProviderError, messageIdentity } from "./provider-response.js";
 const spacing = new BoundedSpacing(TELEGRAM_MIN_INTERVAL_MS, 30000);
 
@@ -223,22 +224,6 @@ export async function sendTelegramDocuments({ chatId, files, caption, parseMode,
 
 export async function sendTelegramPhotos({ chatId, photos, caption, parseMode, disableNotification, continueOnError = false }) {
   return sendBatch({ items: normalizeBatch(photos, "photos"), itemName: "photo", sendOne: (photo) => sendTelegramPhoto({ chatId, photo, caption: photo.caption ?? caption, parseMode: photo.parse_mode ?? parseMode, disableNotification }), continueOnError });
-}
-
-async function sendBatch({ items, itemName, sendOne, continueOnError }) {
-  const messages = [];
-  for (let index = 0; index < items.length; index += 1) {
-    const item = items[index];
-    try {
-      messages.push({ ...(await sendOne(item)), item_index: index });
-    } catch (error) {
-      const failure = { ok: false, error: error.message, item_index: index, file_name: item.filename };
-      messages.push(failure);
-      if (!continueOnError) throw new Error(`Failed to send ${itemName} #${index + 1}: ${error.message}`);
-    }
-  }
-  const failed = messages.filter((item) => item.ok === false).length;
-  return { ok: failed === 0, count: messages.length, failed, messages };
 }
 
 function normalizeBatch(items, name) {
