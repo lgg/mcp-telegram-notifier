@@ -1,0 +1,28 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace McpNotifier;
+public sealed record Choice(string Id,string Label);
+public sealed record Receipt(string State,long At);
+public sealed record Event(string Id,string Type,string Title,string Body,int Revision,long CreatedAt,long ExpiresAt,string State,Receipt Receipt,
+    string? Source=null,string? Project=null,string? Task=null,string? Context=null,string? Action=null,string? Risk=null,string? ResourceUrl=null,string? ChatUrl=null,
+    string? Status=null,string? PresetId=null,int? Progress=null,Choice[]? Choices=null) {
+    public bool Active(long now)=>State=="pending"&&ExpiresAt>now;
+    public bool Interactive=>Type!="notification";
+}
+public sealed record Device(string Id,string Name,string Platform,string[] Types,long PausedUntil);
+public sealed record Snapshot(int ProtocolVersion,long ServerTime,Device Device,Event[] Events);
+public sealed record PairResult(int ProtocolVersion,Device Device,string Token);
+public sealed record Preferences(string Server="",string Name="Windows",bool Mute=false,bool Dark=true,bool Interactive=false,double Left=double.NaN,double Top=double.NaN);
+public static class Protocol {
+    public static readonly JsonSerializerOptions Json=new(){PropertyNamingPolicy=JsonNamingPolicy.SnakeCaseLower,PropertyNameCaseInsensitive=true};
+    public static Uri Server(string s) {
+        if(!Uri.TryCreate(s,UriKind.Absolute,out var u)||u.Scheme!="https"||!string.IsNullOrEmpty(u.UserInfo)||u.AbsolutePath!="/"||!string.IsNullOrEmpty(u.Query)||!string.IsNullOrEmpty(u.Fragment))throw new ArgumentException("Enter an HTTPS origin without a path.");
+        return u;
+    }
+    public static Uri? Link(string? s)=>Uri.TryCreate(s,UriKind.Absolute,out var u)&&u.Scheme is "http" or "https"&&string.IsNullOrEmpty(u.UserInfo)?u:null;
+    public static bool CanAlert(Event e,Device d,long now,bool seen)=>!seen&&e.Active(now)&&d.Types.Contains(e.Type)&&d.PausedUntil!=-1&&d.PausedUntil<=now&&e.Receipt.State=="queued";
+}

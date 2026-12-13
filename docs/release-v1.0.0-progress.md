@@ -37,3 +37,6 @@ Node 22.16.0: 17 dependency-free tests passed (security 5, login session 3, admi
 
 ## Companion follow-up
 - Corrected revoked-device routing and group cleanup, retained idempotency reservation after event expiry, reduced redundant SSE state writes, bounded global request rates, added nonsecret configuration export/import with preview and revision check, and bounded request waiting. New implementation not yet integration-tested.
+
+## Windows native client checkpoint
+- Added isolated WPF .NET 8 Windows x64 project, DPAPI credential vault, HTTPS pairing/SSE reconnect, tray, native inbox, basic overlay and explicit decision actions, local dark/light and mute settings. Native build not executed; remaining Windows criteria documented in desktop/windows/README.md.
