@@ -153,6 +153,7 @@ jobs:
           DEFAULT_CHAT_ID: '123'
           OAUTH_LOGIN_PASSWORD: ci-placeholder-password
           PUBLIC_BASE_URL: https://notifier.example.test
+          STATE_PREFIX: fixture-compose:
           INPUT_DIGEST: ${{ needs.plan.outputs.server_digest }}
         run: |
           set -euo pipefail
@@ -162,13 +163,14 @@ jobs:
           printf 'services:\n  telegram-notifier-mcp:\n    image: %s\n    pull_policy: never\n' "$image" > "$RUNNER_TEMP/compose-ci.yml"
           docker compose -f docker-compose.coolify.yml -f "$RUNNER_TEMP/compose-ci.yml" config --quiet
           docker compose -f docker-compose.coolify.yml -f "$RUNNER_TEMP/compose-ci.yml" up --no-build --wait --wait-timeout 90
-          docker compose -f docker-compose.coolify.yml -f "$RUNNER_TEMP/compose-ci.yml" exec -T telegram-notifier-mcp node --input-type=module -e 'const r = await fetch("http://127.0.0.1:8787/.well-known/oauth-authorization-server"); if (!r.ok || !(await r.json()).token_endpoint) throw new Error("OAuth discovery unavailable");'
+          docker compose -f docker-compose.coolify.yml -f "$RUNNER_TEMP/compose-ci.yml" exec -T telegram-notifier-mcp node --input-type=module -e 'const r = await fetch("http://127.0.0.1:8787/.well-known/oauth-authorization-server"); if (!r.ok || !(await r.json()).token_endpoint) throw new Error("OAuth discovery unavailable"); if(process.env.STATE_PREFIX !== "fixture-compose:") throw new Error("State namespace not forwarded");'
       - if: always()
         env:
           TELEGRAM_BOT_TOKEN: ci-placeholder
           DEFAULT_CHAT_ID: '123'
           OAUTH_LOGIN_PASSWORD: ci-placeholder-password
           PUBLIC_BASE_URL: https://notifier.example.test
+          STATE_PREFIX: fixture-compose:
         run: |
           if [[ -f "$RUNNER_TEMP/compose-ci.yml" ]]; then
             docker compose -f docker-compose.coolify.yml -f "$RUNNER_TEMP/compose-ci.yml" down -v
