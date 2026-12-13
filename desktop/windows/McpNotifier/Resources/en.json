@@ -183,5 +183,6 @@
   "ui.start.ms": "Start (ms)",
   "ui.duration.ms": "Duration (ms)",
   "ui.volume.range": "Volume (0–100)",
-  "ui.fixed.ttl.seconds": "Fixed TTL seconds"
+  "ui.fixed.ttl.seconds": "Fixed TTL seconds",
+  "ui.response.syncing": "Response submitted or sending · synchronizing"
 }

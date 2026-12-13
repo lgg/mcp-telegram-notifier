@@ -75,6 +75,14 @@ class MainActivity:ComponentActivity(){
         LaunchedEffect(admin){if(!admin&&tab==5)tab=2}
         var now by remember{mutableLongStateOf(System.currentTimeMillis())}
         LaunchedEffect(Unit){while(true){delay(1000);now=System.currentTimeMillis()}}
+        // Keep only transient UI drafts; scrolling or changing tabs must not discard them.
+        val drafts=remember{mutableStateMapOf<String,String>()}
+        val responding=remember{mutableStateMapOf<String,Boolean>()}
+        LaunchedEffect(events,now,paired){
+            val active=if(paired)events.filter{it.interactive&&it.active(now)}.map{it.id}.toSet() else emptySet()
+            drafts.keys.toList().filter{it !in active}.forEach{drafts.remove(it)}
+            responding.keys.toList().filter{it !in active}.forEach{responding.remove(it)}
+        }
         fun start(){if(Build.VERSION.SDK_INT>=33)requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS),10);startForegroundService(Intent(this,DirectService::class.java).setAction("start"))}
         fun stop(){QuickControls.disable(this)}
         fun api()=Api(server,vault.token())
@@ -101,10 +109,16 @@ class MainActivity:ComponentActivity(){
                                 if(grouping!="none")item{Text(group?:L10n.t("history.unassigned"),style=MaterialTheme.typography.titleMedium)}
                                 items(records,key={it.id}){e->
                                     val delete: (()->Unit)? = if(tab==1) { { scope.launch { try{RuntimeState.history.value=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){historyStore.delete(e.id)}}catch(_:Exception){message=L10n.t("history.delete.failed")} }; Unit } } else null
-                                    EventCard(e,now,tab==0&&status=="Connected"&&Policy.canAnswer(e,now,effectiveTypes,interactive),delete){kind,value->
-                                    val latest=RuntimeState.events.value.firstOrNull{it.id==e.id}
-                                    if(latest==null||RuntimeState.status.value!="Connected"||!Policy.canAnswer(latest,System.currentTimeMillis(),RuntimeState.effectiveTypes.value,prefs.getBoolean("interactive",false)))false else try{api().post("answer",JSONObject().put("event_id",e.id).put("kind",kind).apply{value?.let{put("value",it)}});message=L10n.t("ui.response.recorded");true}catch(_:Exception){message=L10n.t("ui.response.not.confirmed.wait.for.synchronization");false}
-                                }}
+                                    EventCard(e,now,tab==0&&status=="Connected"&&Policy.canAnswer(e,now,effectiveTypes,interactive),delete,drafts[e.id].orEmpty(),{drafts[e.id]=it.take(2000)},responding.containsKey(e.id)){kind,value->
+                                        val latest=RuntimeState.events.value.firstOrNull{it.id==e.id}
+                                        if(latest!=null&&RuntimeState.status.value=="Connected"&&Policy.canAnswer(latest,System.currentTimeMillis(),RuntimeState.effectiveTypes.value,prefs.getBoolean("interactive",false))&&!responding.containsKey(e.id)){
+                                            responding[e.id]=false
+                                            scope.launch{
+                                                try{api().post("answer",JSONObject().put("event_id",e.id).put("kind",kind).apply{value?.let{put("value",it)}});drafts.remove(e.id);if(responding.containsKey(e.id))responding[e.id]=true;message=L10n.t("ui.response.recorded")}
+                                                catch(_:Exception){responding.remove(e.id);message=L10n.t("ui.response.not.confirmed.wait.for.synchronization")}
+                                            }
+                                        }
+                                    }}
                             }
                         }
                         2->item{
@@ -180,10 +194,7 @@ class MainActivity:ComponentActivity(){
         }
     }
     @Composable fun Setting(label:String,checked:Boolean,change:(Boolean)->Unit){Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(label,Modifier.weight(1f));Switch(checked,change)}}
-    @Composable fun EventCard(e:Event,now:Long,actions:Boolean,onDelete:(()->Unit)?=null,answer:suspend (String,String?)->Boolean){
-        var input by remember(e.id){mutableStateOf("")};var sent by remember(e.id){mutableStateOf(false)}
-        val scope=rememberCoroutineScope()
-        fun submit(kind:String,value:String?){if(sent)return;sent=true;scope.launch{if(!answer(kind,value))sent=false}}
+    @Composable fun EventCard(e:Event,now:Long,actions:Boolean,onDelete:(()->Unit)?,input:String,changeInput:(String)->Unit,sent:Boolean,submit:(String,String?)->Unit){
         Card(Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text(e.title,style=MaterialTheme.typography.titleLarge)
             listOf(e.project,e.task,e.source).filterNotNull().filter{it.isNotBlank()}.joinToString(" · ").takeIf{it.isNotBlank()}?.let{Text(it,style=MaterialTheme.typography.labelMedium,color=MaterialTheme.colorScheme.secondary)}
@@ -193,11 +204,12 @@ class MainActivity:ComponentActivity(){
             if(onDelete!=null){e.observedAt?.let{Text(L10n.t("history.observed","time" to java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it))),style=MaterialTheme.typography.labelMedium)};e.appliedPresetName?.let{Text(L10n.t("history.applied","preset" to it),style=MaterialTheme.typography.labelMedium)};Text(L10n.t("history.receipt","state" to e.receipt),style=MaterialTheme.typography.labelMedium);TextButton(onClick=onDelete){Text(L10n.t("history.delete"))}}
             e.progress?.let{LinearProgressIndicator(progress={it/100f},modifier=Modifier.fillMaxWidth())}
             listOf(e.resourceUrl,e.chatUrl).mapNotNull{Policy.link(it)}.forEach{url->TextButton(onClick={runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}}){Text(L10n.t("ui.open.link"))}}
+            if(actions&&e.active(now)&&sent)Text(L10n.t("ui.response.syncing"),style=MaterialTheme.typography.labelMedium)
             if(actions&&e.active(now)&&!sent){
                 when(e.type){
                     "confirmation"->{Button(onClick={submit("approve",null)}){Text(L10n.t("approve"))};OutlinedButton(onClick={submit("reject",null)}){Text(L10n.t("reject"))};TextButton(onClick={submit("clarify",null)}){Text(L10n.t("clarify"))}}
                     "choice"->e.choices.forEach{(id,label)->OutlinedButton(onClick={submit("choice",id)}){Text(label)}}
-                    "text"->{OutlinedTextField(input,{input=it.take(2000)},label={Text(L10n.t("ui.nonsecret.response"))},modifier=Modifier.fillMaxWidth(),minLines=2,maxLines=5);Button(enabled=input.isNotBlank(),onClick={submit("text",input)}){Text(L10n.t("submit"))}}
+                    "text"->{OutlinedTextField(input,changeInput,label={Text(L10n.t("ui.nonsecret.response"))},modifier=Modifier.fillMaxWidth(),minLines=2,maxLines=5);Button(enabled=input.isNotBlank(),onClick={submit("text",input)}){Text(L10n.t("submit"))}}
                 }
             }
         }}

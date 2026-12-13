@@ -221,5 +221,6 @@
   "ui.pairing.in.progress": "Pairing…",
   "ui.permission.blocked": "Blocked",
   "ui.battery.exempt": "Exempt",
-  "ui.battery.managed": "Managed by Android"
+  "ui.battery.managed": "Managed by Android",
+  "ui.response.syncing": "Response submitted or sending · synchronizing"
 }

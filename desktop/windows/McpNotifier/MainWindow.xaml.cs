@@ -134,7 +134,7 @@ public partial class MainWindow:Window {
         Render();
         if(overlay?.Tag is string oid){
             if(!events.TryGetValue(oid,out var current)||!Eligible(current)||!current.Interactive&&PresetPolicy.Deadline(current,Applied(current))<=now)overlay.Close();
-            else if(current.Revision>overlayRevision){var focus=System.Windows.Input.Keyboard.FocusedElement as TextBox;var restore=focus?.Tag is string tag&&tag==current.Id&&overlay.IsActive;var caret=focus?.CaretIndex??0;var card=Card(current,current.Interactive,true);overlay.Content=new ScrollViewer{Content=card,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};overlayRevision=current.Revision;if(restore&&card.Child is StackPanel panel&&panel.Children.OfType<TextBox>().FirstOrDefault() is TextBox next&&next.Focus())next.CaretIndex=Math.Min(caret,next.Text.Length);}
+            else if(current.Revision>overlayRevision)RefreshOverlayCard(current);
         }
     }
     async Task Receipt(Event e,string state){try{await connection.Post("receipt",new{event_id=e.Id,state},session?.Token??CancellationToken.None);}catch{}}
@@ -190,11 +190,13 @@ public partial class MainWindow:Window {
                 System.Windows.Automation.AutomationProperties.SetName(input,Strings.Get("ui.nonsecret.response"));p.Children.Add(input);
                 if(!isOverlay)inboxInputs[e.Id]=input;
                 var send=new Button{Content=Strings.Get("submit"),IsEnabled=!string.IsNullOrWhiteSpace(input.Text)};
+                input.GotKeyboardFocus+=(_,_)=>{var draft=responseDrafts.Get(e.Id);if(input.Text!=draft){input.Text=draft;input.CaretIndex=draft.Length;}};
                 input.TextChanged+=(_,_)=>{responseDrafts.Set(e.Id,input.Text);send.IsEnabled=!responseDrafts.IsBusy(e.Id)&&!string.IsNullOrWhiteSpace(input.Text);};
                 send.Click+=async(_,_)=>{send.IsEnabled=false;if(!await Answer(e,"text",input.Text))send.IsEnabled=!string.IsNullOrWhiteSpace(input.Text);};row.Children.Add(send);
             }
             p.Children.Add(row);
         }
+        if(actions&&e.Active(now)&&responseDrafts.IsBusy(e.Id))Line(Strings.Get("ui.response.syncing"),null,true);
         if(isOverlay&&e.Active(now)&&e.Id!="local"){
             var local=new WrapPanel();
             var stop=new Button{Content=Strings.Get("stop")};stop.Click+=(_,_)=>{if(playingId==e.Id){StopAudio();_=Receipt(e,"playback_stopped");}};local.Children.Add(stop);
@@ -204,8 +206,18 @@ public partial class MainWindow:Window {
         }
         var card=new Border{Child=p,Padding=new Thickness(14),CornerRadius=new CornerRadius(10),Margin=new Thickness(0,0,0,10)};card.SetResourceReference(Border.BackgroundProperty,"Surface");return card;
     }
-    async Task<bool> Answer(Event e,string kind,string? value){if(!connected||device==null||!events.TryGetValue(e.Id,out var current)||!Protocol.CanAnswer(current,device,now,prefs.Interactive)||(kind=="text"&&string.IsNullOrWhiteSpace(value))||!responseDrafts.TryBegin(e.Id))return false;bool accepted=false;try{await connection.Post("answer",value is null?new Dictionary<string,object>{{"event_id",e.Id},{"kind",kind}}:new Dictionary<string,object>{{"event_id",e.Id},{"kind",kind},{"value",value}},session?.Token??CancellationToken.None);accepted=true;Status.Text=Strings.Get("ui.response.recorded");return true;}catch{Status.Text=Strings.Get("ui.response.not.confirmed.synchronize.before.retrying");return false;}finally{responseDrafts.Finish(e.Id,accepted);}}
+    async Task<bool> Answer(Event e,string kind,string? value){if(!connected||device==null||!events.TryGetValue(e.Id,out var current)||!Protocol.CanAnswer(current,device,now,prefs.Interactive)||(kind=="text"&&string.IsNullOrWhiteSpace(value))||!responseDrafts.TryBegin(e.Id))return false;bool accepted=false;try{await connection.Post("answer",value is null?new Dictionary<string,object>{{"event_id",e.Id},{"kind",kind}}:new Dictionary<string,object>{{"event_id",e.Id},{"kind",kind},{"value",value}},session?.Token??CancellationToken.None);accepted=true;Status.Text=Strings.Get("ui.response.recorded");return true;}catch{Status.Text=Strings.Get("ui.response.not.confirmed.synchronize.before.retrying");return false;}finally{responseDrafts.Finish(e.Id,accepted);Render();if(overlay?.Tag is string overlayId&&overlayId==e.Id&&events.TryGetValue(e.Id,out var displayed)&&Eligible(displayed))RefreshOverlayCard(displayed);}}
     void FlushPosition(){if(!positionSave.IsEnabled)return;positionSave.Stop();try{Save();}catch{Status.Text=Strings.Get("ui.local.actions.save.failed");}}
+    void RefreshOverlayCard(Event current){
+        if(overlay==null)return;
+        var focus=System.Windows.Input.Keyboard.FocusedElement as TextBox;
+        var restore=focus?.Tag is string tag&&tag==current.Id&&overlay.IsActive;
+        var caret=focus?.CaretIndex??0;
+        var card=Card(current,current.Interactive,true);
+        overlay.Content=new ScrollViewer{Content=card,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+        overlayRevision=current.Revision;
+        if(restore&&card.Child is StackPanel panel&&panel.Children.OfType<TextBox>().FirstOrDefault() is TextBox next&&next.Focus())next.CaretIndex=Math.Min(caret,next.Text.Length);
+    }
     void ShowOverlay(Event e){
         overlay?.Close();var w=new Window{Title=Strings.Get("app"),Width=360,SizeToContent=SizeToContent.Height,Topmost=true,ShowInTaskbar=false,ShowActivated=false,WindowStyle=WindowStyle.ToolWindow,ResizeMode=ResizeMode.NoResize,Background=(Brush)FindResource("Panel"),Foreground=(Brush)FindResource("Ink"),Tag=e.Id};
         w.SetResourceReference(Window.BackgroundProperty,"Panel");w.SetResourceReference(Window.ForegroundProperty,"Ink");
