@@ -156,5 +156,6 @@
   "event.confirmation": "Confirmation",
   "event.choice": "Choice",
   "event.text": "Text response",
-  "reception.starting": "Connecting to server"
+  "reception.starting": "Connecting to server",
+  "admin.routing.preview": "Eligible recipients (at last refresh)"
 }

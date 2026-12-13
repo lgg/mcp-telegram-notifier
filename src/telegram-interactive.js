@@ -128,7 +128,7 @@ export async function terminalTelegram(e){
 export function startInteractiveMaintenance(){
   if(!INTERACTIVE_ENABLED&&!COMPANION_ENABLED)return ()=>{};
   let busy=false;
-  const timer=setInterval(async()=>{if(busy)return;busy=true;try{const events=await companions.execute({op:"sweep",input:{interactive:INTERACTIVE_ENABLED,notifications:COMPANION_ENABLED}},{kind:"maintenance"});for(const e of events){if(e.state==="pending"&&e.telegram?.state==="queued")await dispatchInteractive(e);else if(e.type==="notification")await reconcileNotification(e);else await terminalTelegram(e);}}catch{}finally{busy=false;}},30000);
+  const timer=setInterval(async()=>{if(busy)return;busy=true;try{const events=await companions.execute({op:"sweep",input:{interactive:INTERACTIVE_ENABLED,notifications:COMPANION_ENABLED}},{kind:"maintenance"});const {notificationChannels}=await import("./notification-channels.js");for(const e of events){if(e.state==="pending"&&e.telegram?.state==="queued")await notificationChannels.dispatch(e);else if(e.type==="notification")await notificationChannels.update(e);else await notificationChannels.terminal(e);}}catch{}finally{busy=false;}},30000);
   timer.unref();return ()=>clearInterval(timer);
 }
 function secretMatches(value){const a=Buffer.from(typeof value==="string"?value:""),b=Buffer.from(TELEGRAM_WEBHOOK_SECRET);return a.length===b.length&&timingSafeEqual(a,b);}

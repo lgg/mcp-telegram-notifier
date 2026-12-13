@@ -53,11 +53,13 @@ import org.json.JSONObject
         val current=config
         if(current!=null){
             Text(L10n.t("ui.presence.profiles"),style=MaterialTheme.typography.titleLarge)
-            val active=current.getString("active_profile");val profiles=current.getJSONArray("profiles")
+            val active=current.getString("active_profile");val profiles=current.getJSONArray("profiles");val devices=current.getJSONArray("devices")
+            val names=(0 until devices.length()).associate{val d=devices.getJSONObject(it);d.getString("id") to d.getString("name")}
             for(i in 0 until profiles.length()){
                 val item=profiles.getJSONObject(i);val id=item.getString("id");val name=item.getString("name")
                 Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
                     Text(name+if(id==active)" · "+L10n.t("admin.active") else "")
+                    item.optJSONObject("eligible_by_type")?.let{routes->Text(L10n.t("admin.routing.preview"),style=MaterialTheme.typography.labelMedium);listOf("notification","confirmation","choice","text").forEach{kind->val labels=Api.strings(routes.optJSONArray(kind)?:JSONArray()).mapNotNull{names[it]};Text(L10n.t("event."+kind)+": "+labels.joinToString(", ").ifBlank{L10n.t("admin.none")},style=MaterialTheme.typography.bodySmall)}}
                     Row{TextButton(enabled=id!=active,onClick={ask("Activate "+name+"?","activate",JSONObject().put("profile_id",id))}){Text(L10n.t("ui.activate"))};TextButton(onClick={editor="profile" to JSONObject(item.toString())}){Text(L10n.t("ui.edit"))};TextButton(enabled=id!=active,onClick={ask("Delete "+name+"?","profile",JSONObject().put("id",id).put("delete",true))}){Text(L10n.t("ui.delete"))}}
                 }}
             }
@@ -68,13 +70,13 @@ import org.json.JSONObject
                 val g=groups.getJSONObject(i);val id=g.getString("id");val name=g.getString("name")
                 Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
                     Text(name)
+                    val groupUntil=g.optLong("paused_until",0);if(groupUntil==-1L||groupUntil>System.currentTimeMillis())Text(L10n.t("admin.paused","until" to if(groupUntil==-1L)L10n.t("admin.indefinite") else java.text.DateFormat.getDateTimeInstance().format(java.util.Date(groupUntil))))
                     Row{TextButton(onClick={editor="group" to JSONObject(g.toString())}){Text(L10n.t("ui.edit"))};TextButton(onClick={ask("Delete "+name+"?","group",JSONObject().put("id",id).put("delete",true))}){Text(L10n.t("ui.delete"))}}
                     Row{TextButton(onClick={pauseTarget=Triple("group_id",id,name)}){Text(L10n.t("admin.pause"))};TextButton(onClick={ask(L10n.t("admin.restore.confirm","name" to name),"pause",JSONObject().put("group_id",id).put("seconds",0))}){Text(L10n.t("ui.restore"))}}
                 }}
             }
             OutlinedButton(onClick={editor="group" to JSONObject().put("name","").put("device_ids",JSONArray())}){Text(L10n.t("ui.new.group"))}
             Text(L10n.t("devices"),style=MaterialTheme.typography.titleLarge)
-            val devices=current.getJSONArray("devices")
             for(i in 0 until devices.length()){
                 val d=devices.getJSONObject(i);val id=d.getString("id");val name=d.getString("name");val until=d.getLong("paused_until")
                 Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){

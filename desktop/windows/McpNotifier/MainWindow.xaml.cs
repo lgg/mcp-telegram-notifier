@@ -273,17 +273,19 @@ public partial class MainWindow:Window {
             configRevision=cfg.GetProperty("revision").GetInt64();Management.Children.Clear();
             Management.Children.Add(new TextBlock{Text=Strings.Get("ui.presence.profiles"),FontSize=17,FontWeight=FontWeights.SemiBold});
             var active=cfg.GetProperty("active_profile").GetString();
+            var names=cfg.GetProperty("devices").EnumerateArray().ToDictionary(d=>d.GetProperty("id").GetString()!,d=>d.GetProperty("name").GetString()!);
             foreach(var p in cfg.GetProperty("profiles").EnumerateArray()){
                 var id=p.GetProperty("id").GetString();var name=p.GetProperty("name").GetString();
                 var row=new WrapPanel();var button=new Button{Content=name+(id==active?" · active":""),IsEnabled=id!=active};
                 button.Click+=async(_,_)=>await ManageChange("activate",new{profile_id=id,revision=configRevision},"Activate "+name+"?");row.Children.Add(button);
                 var edit=new Button{Content=Strings.Get("ui.edit")};edit.Click+=async(_,_)=>await EditRouting("profile",cfg,p);row.Children.Add(edit);
                 var del=new Button{Content=Strings.Get("ui.delete"),IsEnabled=id!=active};del.Click+=async(_,_)=>await ManageChange("profile",new{id,delete=true,revision=configRevision},"Delete "+name+"?");row.Children.Add(del);Management.Children.Add(row);
+                if(p.TryGetProperty("eligible_by_type",out var routes)){Management.Children.Add(new TextBlock{Text=Strings.Get("admin.routing.preview"),FontWeight=FontWeights.SemiBold});foreach(var route in routes.EnumerateObject()){var labels=route.Value.EnumerateArray().Select(x=>x.GetString()!).Where(names.ContainsKey).Select(key=>names[key]);var label=string.Join(", ",labels);Management.Children.Add(new TextBlock{Text=Strings.Get("event."+route.Name)+": "+(label.Length==0?Strings.Get("admin.none"):label),TextWrapping=TextWrapping.Wrap});}}
             }
             var addProfile=new Button{Content=Strings.Get("ui.new.profile")};addProfile.Click+=async(_,_)=>await EditRouting("profile",cfg,null);Management.Children.Add(addProfile);
             Management.Children.Add(new TextBlock{Text=Strings.Get("ui.groups"),FontSize=17,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,12,0,0)});
             foreach(var g in cfg.GetProperty("groups").EnumerateArray()){
-                var id=g.GetProperty("id").GetString();var name=g.GetProperty("name").GetString();var row=new WrapPanel();row.Children.Add(new TextBlock{Text=name,Width=150,VerticalAlignment=VerticalAlignment.Center});
+                var id=g.GetProperty("id").GetString();var name=g.GetProperty("name").GetString();var row=new WrapPanel();var groupHeading=new StackPanel{Width=150};groupHeading.Children.Add(new TextBlock{Text=name,TextWrapping=TextWrapping.Wrap});if(g.TryGetProperty("paused_until",out var groupPause)){var groupUntil=groupPause.GetInt64();if(groupUntil==-1||groupUntil>now)groupHeading.Children.Add(new TextBlock{Text=Strings.Format("admin.paused",new Dictionary<string,string>{{"until",groupUntil==-1?Strings.Get("admin.indefinite"):DateTimeOffset.FromUnixTimeMilliseconds(groupUntil).ToLocalTime().ToString("g")}}),TextWrapping=TextWrapping.Wrap});}row.Children.Add(groupHeading);
                 var edit=new Button{Content=Strings.Get("ui.edit")};edit.Click+=async(_,_)=>await EditRouting("group",cfg,g);row.Children.Add(edit);
                 var del=new Button{Content=Strings.Get("ui.delete")};del.Click+=async(_,_)=>await ManageChange("group",new{id,delete=true,revision=configRevision},"Delete "+name+"?");row.Children.Add(del);
                 var pause=new Button{Content=Strings.Get("admin.pause")};pause.Click+=async(_,_)=>await PauseTarget("group_id",id!,name!);row.Children.Add(pause);

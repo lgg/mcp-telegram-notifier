@@ -1,12 +1,12 @@
 import { CompanionRepository } from "./companion-repository.js";
 import { companionStorage, incrementWithTtl, stateKey, tokenFingerprint } from "./state-store.js";
-import { COMPANION_ENABLED, INTERACTIVE_ENABLED, getExternalBaseUrl, getClientAddress } from "./config.js";
+import { COMPANION_ENABLED, INTERACTIVE_ENABLED, getExternalBaseUrl, getClientAddress, log } from "./config.js";
 import { DomainError } from "./companion-domain.js";
 import { readRequestBody, writeJson } from "./http-utils.js";
 import { Admission } from "./admission.js";
 import { writeSse } from "./sse.js";
 import { setTimeout as sleep } from "node:timers/promises";
-export const companions=new CompanionRepository(companionStorage);
+export const companions=new CompanionRepository(companionStorage,Date.now,fields=>log("info","Companion configuration changed",fields));
 const streams=new Admission(16,1);
 const shutdown=new AbortController();
 export function stopCompanions(){shutdown.abort();}
@@ -61,7 +61,7 @@ export async function companionHttp(req,res,path){
     const result=await companions.execute({op,input:await body(req)},actor);
     if(op==="answer"){
       // The decision is already committed. A provider/secondary read failure must not turn it into an apparent failed answer.
-      try{const {terminalTelegram}=await import("./telegram-interactive.js");const record=await companionStorage.read();await terminalTelegram(record?.events[result.id]);}catch{}
+      try{const {notificationChannels}=await import("./notification-channels.js");const record=await companionStorage.read();await notificationChannels.terminal(record?.events[result.id]);}catch{}
     }
     return writeJson(res,200,result);
   }catch(error){if(!res.headersSent&&!res.destroyed)return writeJson(res,error instanceof DomainError?error.status:503,{error:error instanceof DomainError?error.message:"Companion state unavailable."});if(!res.writableEnded)res.end();}

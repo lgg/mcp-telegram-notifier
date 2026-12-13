@@ -48,7 +48,8 @@ import { companions } from "./companion-service.js";
 import { DomainError } from "./companion-domain.js";
 import { legacyLink } from "./legacy-compat.js";
 import { pairingQr } from "./pairing-qr.js";
-import { dispatchInteractive, telegramRoute, telegramNotificationRoute, reconcileNotification, publicRequest, interactiveHealth, setInteractiveWebhook, terminalTelegram } from "./telegram-interactive.js";
+import { publicRequest, setInteractiveWebhook } from "./telegram-interactive.js";
+import { notificationChannels } from "./notification-channels.js";
 const mcpAdmission = new Admission(MCP_MAX_CONCURRENT, MCP_MAX_PER_PRINCIPAL);
 const telegramAdmission = new Admission(TELEGRAM_MAX_PENDING);
 import { stateStoreStatus } from "./state-store.js";
@@ -263,12 +264,7 @@ function createMcpServer(principal, req, disconnectSignal) {
     const register=(name,description,schema,op,map=x=>x,readOnly=false)=>{
       server.registerTool(name,{title:name.replaceAll("_"," "),description,inputSchema:schema,annotations:{readOnlyHint:readOnly,destructiveHint:!readOnly},...toolMeta("Processing companion request…","Companion operation completed")},async(args,extra)=>{
         try { let input=map(args);
-          if(op==="create"){
-            const route=input.channel??(input.legacy_contract?"telegram":COMPANION_ENABLED?"companion":"telegram");
-            if(route!=="companion")input.telegram=await (input.type==="notification"?telegramNotificationRoute(input.chat_id):telegramRoute(input.chat_id,req));
-            input.companions=COMPANION_ENABLED&&route!=="telegram";if(route==="companion"&&!COMPANION_ENABLED)throw new DomainError(409,"Companion channel disabled.");
-            if(input.escalation?.telegram_chat_id!==undefined){input.escalation={...input.escalation,telegram:await telegramRoute(input.escalation.telegram_chat_id,req)};delete input.escalation.telegram_chat_id;}
-          }
+          if(op==="create")input=await notificationChannels.prepare(input,req);
           if(op==="invite"&&input.telegram_delivery){
             if(input.confirmed!==true)throw new DomainError(400,"Explicit invitation delivery confirmation required.");
             input.chat_id=sanitizeAndAuthorizeChatId(input.chat_id);
@@ -291,8 +287,8 @@ function createMcpServer(principal, req, disconnectSignal) {
               }
             }else if(input.telegram_delivery||input.include_qr===true)result.telegram_delivery={state:"not_sent",reason:"https_origin_required"};
           }
-          if(op==="create"&&result.event){let event=await dispatchInteractive(result.event);if(input.wait_seconds>0&&input.type!=="notification")event=await wait(event.id,input.wait_seconds,extra?.signal?AbortSignal.any([disconnectSignal,extra.signal]):disconnectSignal);const view=publicRequest(event);result={ok:view.ok!==false,request_id:view.request_id,state:view.state,decision_current:view.decision_current,...result,event:view,...(event.legacy_contract?{...view,duplicate:result.reused,event:view}:{})};}
-          if(op==="get"||op==="cancel"||op==="update"){if(op==="cancel")await terminalTelegram(result);if(op==="update")try{result=await reconcileNotification(result);}catch{}result=publicRequest(result);}
+          if(op==="create"&&result.event){let event=await notificationChannels.dispatch(result.event);if(input.wait_seconds>0&&input.type!=="notification")event=await wait(event.id,input.wait_seconds,extra?.signal?AbortSignal.any([disconnectSignal,extra.signal]):disconnectSignal);const view=publicRequest(event);result={ok:view.ok!==false,request_id:view.request_id,state:view.state,decision_current:view.decision_current,...result,event:view,...(event.legacy_contract?{...view,duplicate:result.reused,event:view}:{})};}
+          if(op==="get"||op==="cancel"||op==="update"){if(op==="cancel")await notificationChannels.terminal(result);if(op==="update")try{result=await notificationChannels.update(result);}catch{}result=publicRequest(result);}
           return toolResponse("Companion operation completed.",result); }
         catch(error){const message=error instanceof DomainError?error.message:"Companion state unavailable.";return toolResponse(message,{ok:false,error:message},true);}
       });
@@ -335,7 +331,7 @@ function createMcpServer(principal, req, disconnectSignal) {
         return normalized;
       };
       const requestSchema={request_id:z.string().regex(/^[a-f0-9]{32}$/).optional(),event_id:uid.optional()};
-      server.registerTool("health_check",{title:"Interactive health",description:"Read interactive transport readiness without secrets.",inputSchema:{},annotations:{readOnlyHint:true},...toolMeta("Checking health…","Health status")},async()=>toolResponse("Interactive health.",{...await interactiveHealth(req),...stateStoreStatus()}));
+      server.registerTool("health_check",{title:"Interactive health",description:"Read interactive transport readiness without secrets.",inputSchema:{},annotations:{readOnlyHint:true},...toolMeta("Checking health…","Health status")},async()=>toolResponse("Interactive health.",{...await notificationChannels.health(req),...stateStoreStatus()}));
       server.registerTool("set_webhook",{title:"Set Telegram webhook",description:"Explicitly register this server webhook; refuses unrelated existing URL.",inputSchema:{},annotations:{readOnlyHint:false,destructiveHint:true},...toolMeta("Registering webhook…","Webhook status")},async()=>{try{return toolResponse("Webhook status.",await setInteractiveWebhook(req));}catch(error){return toolResponse("Webhook setup failed.",{ok:false,error:error instanceof DomainError?error.message:"Provider unavailable."},true);}});
       register("create_confirmation_request","Queue explicit approval/rejection/clarification for a precisely described action. Explicitly choose Telegram, companion or both.",{...interactive,action:z.string().max(2000).optional(),risk:z.string().max(1000).optional()},"create",x=>normalizeInteractive(x,"confirmation"));
       register("create_choice_request","Queue a 2–6 choice request for explicitly selected channels.",{...interactive,choices:z.array(z.union([z.string().min(1).max(64),z.object({id:uid,label:z.string().max(200)})])).min(2).max(6)},"create",x=>normalizeInteractive(x,"choice"));

@@ -58,7 +58,7 @@ export function originAllowed(origin, allowedOrigins) {
   return typeof origin === "string" && allowedOrigins.includes(origin);
 }
 
-const safeFields = new Set(["service", "version", "auth_mode", "public_base_url_configured", "state_store", "requestId", "count", "failed"]);
+const safeFields = new Set(["service", "version", "auth_mode", "public_base_url_configured", "state_store", "requestId", "count", "failed", "operation", "actor_role", "revision"]);
 export function safeLogFields(extra) {
   return Object.fromEntries(Object.entries(extra).filter(([key, value]) => safeFields.has(key) &&
     (typeof value === "boolean" || typeof value === "number" || (typeof value === "string" && /^[A-Za-z0-9._:-]{1,100}$/.test(value)))));

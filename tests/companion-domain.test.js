@@ -305,3 +305,32 @@ test("legacy subscriptions cannot widen central policy or turn reception back on
   assert.throws(()=>run("create",{type:"confirmation",title:"Fixture",body:"Proceed?",action:"Run fixture",request_key:"legacy-local-only",device_ids:[p.device.id]}),/No eligible/);
   assert.deepEqual(run("export").device_subscriptions[0].types,["notification"]);
 });
+
+test("optional blank metadata is omitted and credential-bearing links rejected",()=>{
+  const {run,pair}=fixture();const p=pair();
+  const input={type:"notification",title:"Fixture",body:"Progress",request_key:"fixture-meta",device_ids:[p.device.id],project:" ",context:"",chat_url:"",source:"fixture"};
+  const e=run("create",input).event;
+  for(const name of ["project","context","chat_url"])assert.equal(Object.hasOwn(e,name),false);
+  assert.equal(e.source,"fixture");
+  assert.throws(()=>run("create",{...input,request_key:"fixture-meta-2",resource_url:"https://example.test/?access_token=fixture"}),/Invalid link/);
+});
+test("presence preview uses effective subscriptions and timed group pause",()=>{
+  const {run,pair}=fixture();const p=pair();
+  run("group",{id:"g",name:"Group",device_ids:[p.device.id],revision:run("config").revision});
+  run("profile",{id:"home",name:"Home",device_ids:[],group_ids:["g"],types:["notification"],revision:run("config").revision});
+  const preview=()=>run("config").profiles.find(x=>x.id==="home").eligible_by_type;
+  assert.deepEqual(preview().notification,[p.device.id]);assert.deepEqual(preview().confirmation,[]);
+  run("pause",{group_id:"g",seconds:1,revision:run("config").revision});
+  assert.deepEqual(preview().notification,[]);now+=1001;
+  assert.equal(run("config").groups[0].paused_until,0);assert.deepEqual(preview().notification,[p.device.id]);
+});
+test("configuration audit emits only metadata after successful commit",async()=>{
+  let state=null;const logs=[];
+  const storage={read:async()=>structuredClone(state),compareAndSet:async(expected,next)=>{if((state?.revision??null)!==expected)return false;state=structuredClone(next);return true;}};
+  const repo=new CompanionRepository(storage,()=>now,e=>logs.push(e));
+  const inv=await repo.execute({op:"invite"},admin);
+  await repo.execute({op:"pair",input:{code:inv.code,protocol_version:1,platform:"android",name:"Fixture"}},{kind:"anonymous"});
+  assert.deepEqual(logs,[{operation:"pair",actor_role:"anonymous",revision:1}]);
+  await assert.rejects(repo.execute({op:"group",input:{revision:0}},admin),/revision/);
+  assert.equal(logs.length,1);
+});

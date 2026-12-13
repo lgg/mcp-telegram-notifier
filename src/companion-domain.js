@@ -27,13 +27,13 @@ function subset(v,allowed,label) {
 }
 function link(v) {
   if(v===undefined) return undefined;
-  try { const u=new URL(str(v,2048,"link")); if(!["https:","http:"].includes(u.protocol)||u.username||u.password) throw Error(); return u.href; }
+  try { const u=new URL(checkText(v,2048,"link")); if(!["https:","http:"].includes(u.protocol)||u.username||u.password||[...u.searchParams.keys()].some(k=>/^(access_token|refresh_token|token|password|api[_-]?key|secret|signature|authorization)$/i.test(k))) throw Error(); return u.href; }
   catch { fail(400,"Invalid link."); }
 }
 function metadata(v) {
   const result={};
-  for(const k of ["source","project","task","correlation_id","context"]) if(v[k]!==undefined) result[k]=str(v[k],k==="context"?2000:k==="task"?200:128,k);
-  for(const k of ["resource_url","chat_url"]) if(v[k]!==undefined) result[k]=link(v[k]);
+  for(const k of ["source","project","task","correlation_id","context"]) if(v[k]!==undefined&&!(typeof v[k]==="string"&&!v[k].trim())) result[k]=checkText(v[k],k==="context"?2000:k==="task"?200:128,k);
+  for(const k of ["resource_url","chat_url"]) if(v[k]!==undefined&&!(typeof v[k]==="string"&&!v[k].trim())) result[k]=link(v[k]);
   return result;
 }
 function hasSecret(s) { return /-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:bearer\s+[a-z0-9._~-]{20,}|gh[pousr]_[a-z0-9]{20,}|sk-[a-z0-9_-]{20,})/i.test(s); }
@@ -88,7 +88,11 @@ function auth(s,token) {
   if(!d) fail(401,"Unauthorized device.");
   return d;
 }
-function config(s,now) {return {revision:s.config_revision,devices:Object.values(s.devices).filter(d=>!d.revoked).map(d=>deviceView(d,s,now)),groups:Object.values(s.groups),profiles:Object.values(s.profiles),active_profile:s.active_profile};}
+function config(s,now) {
+  const profiles=Object.values(s.profiles).map(p=>({...p,eligible_by_type:Object.fromEntries(TYPES.map(type=>[type,targets(s,{profile_id:p.id},type,now)]))}));
+  const groups=Object.values(s.groups).map(g=>({...g,paused_until:g.paused_until===-1?-1:Math.max(0,g.paused_until>now?g.paused_until:0)}));
+  return {revision:s.config_revision,server_time:now,devices:Object.values(s.devices).filter(d=>!d.revoked).map(d=>deviceView(d,s,now)),groups,profiles,active_profile:s.active_profile};
+}
 function bumpConfig(s,expected) {if(expected!==s.config_revision) fail(409,"Configuration revision changed."); s.config_revision++;}
 function targets(s,input,type,now) {
   const profile=own(s.profiles,input.profile_id??s.active_profile);
