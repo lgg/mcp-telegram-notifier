@@ -86,7 +86,7 @@ export function publicRequest(e){
   rest.request_id=e.id.replaceAll("-","");
   rest.decision_current=e.state==="answered"&&e.expires_at>Date.now()&&!e.imported_historical;
   if(e.state==="pending"&&telegram?.state==="delivery_failed"&&!e.recipients.length&&!escalation)rest.state="delivery_failed";
-  if(telegram)rest.telegram_delivery={state:telegram.state,...(e.type==="notification"?{synced_revision:telegram.edited_revision??null}: {})};
+  if(telegram)rest.telegram_delivery={state:telegram.state,...(e.type==="notification"?{synced_revision:telegram.edited_revision??null}: {}),...(telegram.terminal_notice?{terminal_notice:telegram.terminal_notice.state}:{})};
   if(rest.decision){const {sender_id,...decision}=rest.decision;rest.decision=decision;}
   if(e.type!=="notification"){
     const legacy=legacyView(e);
@@ -98,7 +98,26 @@ export function publicRequest(e){
 export async function terminalTelegram(e){
   const t=e?.telegram;if(!t||e.type==="notification"||t.state!=="accepted"||e.state==="pending"||t.terminal_updated)return;
   try{
-    if(e.type==="text")try{await telegramInteraction("editMessageText",{chat_id:t.chat_id,message_id:t.message_id,text:e.title+"\n\nRequest "+e.state+"."});}catch(error){if(error?.code!=="MESSAGE_NOT_MODIFIED")throw error;}
+    if(e.type==="text"){
+      if(t.terminal_notice)return;
+      try{await telegramInteraction("editMessageText",{chat_id:t.chat_id,message_id:t.message_id,text:e.title+"\n\nRequest "+e.state+"."});}
+      catch(error){
+        if(error?.code!=="MESSAGE_NOT_MODIFIED"){
+          // Retry ambiguous edits later: edits are idempotent. Only a
+          // definite rejection permits one separately claimed terminal reply.
+          if(error?.definite!==true)throw error;
+          const claimed=await companions.execute({op:"telegram_terminal_notice_claim",input:{event_id:e.id}},actor);
+          const notice=claimed.telegram.terminal_notice;
+          let state="uncertain";
+          try{
+            const sent=await telegramInteraction("sendMessage",{chat_id:t.chat_id,text:"Request "+e.state+".",reply_parameters:{message_id:t.message_id,allow_sending_without_reply:false}});
+            if(String(sent.chat?.id)===t.chat_id&&Number.isSafeInteger(sent.message_id)&&sent.message_id>0)state="accepted";
+          }catch(failure){if(failure?.definite===true)state="delivery_failed";}
+          await companions.execute({op:"telegram_terminal_notice_outcome",input:{event_id:e.id,claim_id:notice.id,state}},actor);
+          return;
+        }
+      }
+    }
     else {
       try{await telegramInteraction("editMessageText",{chat_id:t.chat_id,message_id:t.message_id,text:e.title+"\n\nRequest "+e.state+".",reply_markup:{inline_keyboard:[]}});}
       catch(error){if(error?.code!=="MESSAGE_NOT_MODIFIED")try{await telegramInteraction("editMessageReplyMarkup",{chat_id:t.chat_id,message_id:t.message_id,reply_markup:{inline_keyboard:[]}});}catch(fallback){if(fallback?.code!=="MESSAGE_NOT_MODIFIED")throw fallback;}}

@@ -50,6 +50,7 @@ function expire(s,now) {
   for(const [k,e] of Object.entries(s.events)) {
     if(e.telegram?.state==="sending"&&e.telegram.started_at+30000<=now)e.telegram.state="uncertain";
     if(e.telegram?.edit_claim&&e.telegram.edit_claim.until<=now)delete e.telegram.edit_claim;
+    if(e.telegram?.terminal_notice?.state==="sending"&&e.telegram.terminal_notice.until<=now){e.telegram.terminal_notice.state="uncertain";e.telegram.terminal_updated=true;}
     if(e.escalation&&!e.escalation.used&&e.state==="pending"&&e.escalation.at<=now&&e.expires_at>now){
       e.escalation.used=true;
       if(e.escalation.remind_existing){e.reminder_devices=e.recipients.filter(i=>{const d=own(s.devices,i);return d&&!d.revoked&&d.types.includes(e.type)&&effectivePause(s,d,now)===0&&e.receipts[i]?.state!=="suppressed";});if(e.reminder_devices.length)e.reminder_at=now;}
@@ -203,6 +204,19 @@ export function transition(previous,command,actor,now=Date.now()) {
         delete t.edit_claim;result=e;
       }
     }
+    else if(command.op==="telegram_terminal_notice_claim"||command.op==="telegram_terminal_notice_outcome"){
+      const e=getEvent(s,input.event_id),t=e.telegram;
+      if(e.type!=="text"||e.state==="pending"||t?.state!=="accepted")fail(409,"Terminal notice unavailable.");
+      if(command.op==="telegram_terminal_notice_claim"){
+        if(t.terminal_updated||t.terminal_notice)fail(409,"Terminal notice already claimed.");
+        t.terminal_notice={id:id(),state:"sending",until:now+120000};result=e;
+      }else{
+        const notice=t.terminal_notice;
+        if(!notice||notice.id!==input.claim_id||!["sending","uncertain"].includes(notice.state))fail(409,"Terminal notice claim unavailable.");
+        if(!["accepted","uncertain","delivery_failed"].includes(input.state))fail(400,"Invalid terminal notice outcome.");
+        notice.state=input.state;t.terminal_updated=true;result=e;
+      }
+    }
     else if(command.op==="telegram_terminal_updated"){const e=getEvent(s,input.event_id);if(e.state==="pending"||!e.telegram)fail(409,"Event not terminal.");e.telegram.terminal_updated=true;result=e;}
     else if(command.op==="telegram_claim"||command.op==="telegram_outcome") {
       const e=getEvent(s,input.event_id);const tg=e.telegram;
@@ -276,7 +290,7 @@ export function transition(previous,command,actor,now=Date.now()) {
     else fail(403,"Device operation not allowed.");
   } else if(actor.kind==="maintenance") {
     if(command.op!=="sweep")fail(403,"Unauthorized maintenance operation.");
-    result=Object.values(s.events).filter(e=>(e.type==="notification"?input.notifications!==false:input.interactive!==false)&&((e.state==="pending"&&e.telegram?.state==="queued")||(e.type==="notification"&&e.state==="pending"&&e.telegram?.state==="accepted"&&!e.telegram.edit_claim&&(e.telegram.edit_retry_at??0)<=now&&(e.telegram.edited_revision??1)<e.revision)||(e.type!=="notification"&&e.state!=="pending"&&e.telegram?.state==="accepted"&&!e.telegram.terminal_updated))).slice(0,8);
+    result=Object.values(s.events).filter(e=>(e.type==="notification"?input.notifications!==false:input.interactive!==false)&&((e.state==="pending"&&e.telegram?.state==="queued")||(e.type==="notification"&&e.state==="pending"&&e.telegram?.state==="accepted"&&!e.telegram.edit_claim&&(e.telegram.edit_retry_at??0)<=now&&(e.telegram.edited_revision??1)<e.revision)||(e.type!=="notification"&&e.state!=="pending"&&e.telegram?.state==="accepted"&&!e.telegram.terminal_updated&&!e.telegram.terminal_notice))).slice(0,8);
   } else if(actor.kind==="admin") {
     if(command.op==="invite") {
       if(Object.keys(s.invites).length>=MAX_INVITES) fail(429,"Invitation quota exhausted.");

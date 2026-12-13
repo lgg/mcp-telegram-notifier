@@ -230,3 +230,24 @@ test("configuration backup leaves ambiguous device names unresolved and rejects 
   assert.throws(()=>run("import",{backup,mode:"merge",preview:false,revision}),/Duplicate device subscription/);
   assert.equal(run("config").revision,revision);
 });
+
+test("ForceReply binds exact reply and reserves one terminal notice across restart",()=>{
+  const {run,pair}=fixture();const p=pair(),actor={kind:"telegram"};
+  const e=run("create",{type:"text",title:"Fixture",body:"Nonsecret response?",request_key:"force-reply-terminal",device_ids:[p.device.id],telegram:{chat_id:"123",sender_ids:["42"],bot_id:"99"}}).event;
+  run("telegram_claim",{event_id:e.id},actor);run("telegram_outcome",{event_id:e.id,state:"accepted",message_id:17},actor);
+  const input={chat_id:"123",sender_id:"42",bot_id:"99",message_id:17,kind:"text",value:"fixture response",update_id:456};
+  assert.throws(()=>run("telegram_answer",{...input,message_id:18},actor),/unavailable/);
+  assert.throws(()=>run("telegram_answer",{...input,sender_id:"43"},actor),/Unauthorized/);
+  assert.equal(run("telegram_answer",input,actor).decision.value,"fixture response");
+  assert.equal(run("telegram_answer",{...input,value:"different replay"},actor).decision.value,"fixture response");
+  const claimed=run("telegram_terminal_notice_claim",{event_id:e.id},actor);
+  assert.equal(claimed.telegram.terminal_notice.state,"sending");
+  assert.throws(()=>run("telegram_terminal_notice_claim",{event_id:e.id},actor),/already claimed/);
+  assert.throws(()=>run("telegram_terminal_notice_outcome",{event_id:e.id,claim_id:"invalid",state:"accepted"},actor),/unavailable/);
+  now+=120001;
+  run("sweep",{}, {kind:"maintenance"});
+  assert.equal(run("get",{event_id:e.id}).telegram.terminal_notice.state,"uncertain");
+  assert.throws(()=>run("telegram_terminal_notice_claim",{event_id:e.id},actor),/already claimed/);
+  const result=run("telegram_terminal_notice_outcome",{event_id:e.id,claim_id:claimed.telegram.terminal_notice.id,state:"accepted"},actor);
+  assert.equal(result.telegram.terminal_notice.state,"accepted");assert.equal(result.decision.value,"fixture response");
+});

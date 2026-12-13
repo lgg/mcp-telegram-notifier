@@ -214,3 +214,6 @@ Remaining gates (do not repeat completed implementation or unchanged successful 
 
 ## Private spool crash recovery checkpoint
 - Added explicit exclusive container spool with startup cleanup of abandoned owned private upload directories, strict path/mode/ownership validation, symlink avoidance, and no global temp sweep. Docker runtime uses its own nonshared writable layer. Two new isolated cleanup tests; execution pending. Outside container, shared temporary storage is intentionally not automatically swept.
+
+## ForceReply terminal recovery checkpoint
+- Added bounded durable one-time terminal reply claim after definite ForceReply edit rejection, exact reply binding, separate accepted/uncertain/failed notice outcome and crash-expired claim reconciliation. Ambiguous edits remain idempotently retryable; ambiguous reply sends never duplicate. Added domain regression; local execution pending.
