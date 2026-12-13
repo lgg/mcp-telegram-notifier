@@ -2,197 +2,187 @@
 
 <img src="docs/assets/readme-mark.svg" width="88" alt="Telegram Notifier MCP">
 
-<h1>Telegram Notifier MCP</h1>
+# Telegram Notifier MCP
 
-**Send results directly to Telegram.**
+**Send messages, task results and files directly to Telegram.**
 
-Remote MCP server for text, notifications, documents and photos via Telegram.
+A self-hosted, open-source MCP server for ChatGPT and compatible MCP clients.
 
-[![Documentation](https://img.shields.io/badge/DOCUMENTATION-38BDF8?style=for-the-badge)](#current-readiness)
+[![MIT License](https://img.shields.io/badge/license-MIT-555)](LICENSE)
+[![Smoke](https://github.com/lgg/mcp-telegram-notifier/actions/workflows/smoke.yml/badge.svg)](https://github.com/lgg/mcp-telegram-notifier/actions/workflows/smoke.yml)
+[![MCP](https://img.shields.io/badge/protocol-MCP-555)](https://modelcontextprotocol.io/)
+![Streamable HTTP](https://img.shields.io/badge/transport-Streamable%20HTTP-555)
 
-![Protocol MCP](https://img.shields.io/badge/protocol-MCP-555)
-![Transport Streamable HTTP](https://img.shields.io/badge/transport-Streamable%20HTTP-555)
-
-[Current readiness](#current-readiness) · [Verified scenarios](#verified-scenarios) · [Why Redis is included](#why-redis-is-included) · [Coolify deployment shape](#coolify-deployment-shape)
+[Quick start](#quick-start) · [Tools](#tools) · [Setup & configuration](#setup--configuration) · [Contributing](#contributing)
 
 </div>
 
----
+## Features
 
-Remote MCP server that lets ChatGPT send Telegram notifications, formatted text, documents and photos through a Telegram bot.
-
-Main goal:
-
-```text
-ChatGPT -> remote MCP /mcp -> Telegram Bot API -> your Telegram chat
-```
-
-## Current readiness
-
-Release: `0.6.1`
-
-Last full retest: `2026-06-22`
-
-- Production entrypoint: `main.js` -> `app.js`
-- Streamable HTTP MCP endpoint: `/mcp`
-- Preferred Coolify Compose file: `docker-compose.coolify.yml`
-- Recommended ChatGPT/Coolify auth mode: `oauth`
-- Production personal state storage: Redis-backed OAuth state
-- Refresh-token rotation: enabled
-- Telegram chat allowlist: enforced
-- Custom text with `plain`, `MarkdownV2`, `Markdown`, or `HTML` parse modes
-- Formatted result summaries via `send_result_summary`
-- Documents/files by public URL or base64 upload
-- Photos/images by public URL or base64 upload
-- Base64 photo upload auto-detects PNG, JPEG, GIF and WebP from bytes and supplies a safe filename/MIME type
-- Batch sending for up to `MAX_BATCH_ITEMS` files/photos
-
-## Verified scenarios
-
-The following production scenarios were manually retested successfully on `2026-06-22`:
-
-| Scenario | Tool | Status |
-|---|---|---:|
-| Plain text | `send_message` | OK |
-| HTML formatting | `send_message` | OK |
-| MarkdownV2 formatting | `send_message` | OK |
-| Result summary/card notification | `send_result_summary` | OK |
-| Photo by public URL | `send_photo` | OK |
-| PNG photo by base64 without `filename`/`mime_type` | `send_photo` | OK |
-| Batch photos: base64 PNG + public URL | `send_photos` | OK |
-| Text document by base64 | `send_document` | OK |
-| PDF document by public URL | `send_document` | OK |
-| Batch documents by base64 | `send_documents` | OK |
-
-## Why Redis is included
-
-`Allow` can work with short-lived in-memory state, but `Allow Always` depends on stable reconnect/refresh behavior. OAuth clients, authorization codes, access tokens, refresh tokens, and login rate-limit counters are stored through the state layer. In Coolify, `docker-compose.coolify.yml` starts Redis with AOF persistence and the app uses:
-
-```env
-STATE_STORE=redis
-REDIS_URL=redis://redis:6379/0
-```
-
-If Redis is unavailable and `STATE_STORE=redis`, the app fails startup instead of silently losing persistent OAuth state. `/ready` also reports the live state-store readiness.
-
-## Coolify deployment shape
-
-The production Compose files do not publish host ports and do not expose Redis. Coolify should route your attached domain through its proxy to the app container's internal port `8787`.
-
-Do not set `HOST`, `PORT`, `PUBLIC_BASE_URL`, `ALLOWED_ORIGINS`, or `MCP_AUTH_TOKEN` for the first Coolify deploy. The app listens on `0.0.0.0:8787` by default, OAuth defaults to `oauth` in compose, Redis is wired internally, and the public URL is inferred from Coolify/proxy data.
-
-## Minimal Coolify variables
-
-For deployed ChatGPT testing, set:
-
-```env
-TELEGRAM_BOT_TOKEN=...
-DEFAULT_CHAT_ID=...
-OAUTH_LOGIN_PASSWORD=...
-```
-
-`ALLOWED_CHAT_IDS` is optional. If it is empty, `DEFAULT_CHAT_ID` becomes the only allowed destination.
-
-`PUBLIC_BASE_URL` is only a fallback. Set it manually only if OAuth metadata returns the wrong public origin after deployment.
-
-## ChatGPT connector URL
+- Send plain text, Markdown or HTML messages and formatted task summaries.
+- Send documents and photos individually or in batches, from a public URL or Base64.
+- OAuth authentication with persistent Redis-backed state and refresh-token rotation.
+- Restrict Telegram delivery to an explicit chat allowlist.
+- Run with Docker Compose, Coolify or Node.js.
 
 ```text
-https://your-domain.example/mcp
+MCP client → Telegram Notifier MCP → Telegram Bot API → Telegram chat
 ```
 
-During OAuth authorization, ChatGPT should open a login page from this MCP server. Enter `OAUTH_LOGIN_PASSWORD`.
+## Quick start
 
-## Tools exposed to ChatGPT
+1. Create a Telegram bot with [@BotFather](https://t.me/BotFather), start a conversation with it and obtain your chat ID (see Telegram setup below).
+2. Run the server using Docker Compose or Coolify. Configure three required environment variables:
 
-| Tool | Type | Purpose |
-|---|---:|---|
-| `get_config_status` | read-only | Shows whether required config is present without exposing secrets. |
-| `send_message` | write | Sends custom Telegram text with optional `plain`, `MarkdownV2`, `Markdown`, or `HTML`. |
-| `send_result_summary` | write | Sends a formatted result/completion notification with `ok`, `warning`, `error`, or `info` status. |
-| `send_document` | write | Sends one file/document from public URL or base64 content. |
-| `send_documents` | write | Sends multiple files/documents sequentially, max `MAX_BATCH_ITEMS`. Supports `continue_on_error`. |
-| `send_photo` | write | Sends one image/photo from public URL or base64 content. |
-| `send_photos` | write | Sends multiple images/photos sequentially, max `MAX_BATCH_ITEMS`. Supports `continue_on_error`. |
+   | Variable | Value |
+   | --- | --- |
+   | `TELEGRAM_BOT_TOKEN` | Token issued by BotFather |
+   | `DEFAULT_CHAT_ID` | Destination chat ID |
+   | `OAUTH_LOGIN_PASSWORD` | Strong, unique setup password |
 
-## Markdown / HTML notes
+3. Make the MCP endpoint available over HTTPS using a reverse proxy.
+4. In your MCP client, add `https://your-domain.example/mcp` and authorize with the setup password.
 
-Telegram is strict about formatting. For modern Markdown use `parse_mode=MarkdownV2`. MarkdownV2 requires escaping many special characters. If escaping is annoying, use `parse_mode=HTML` with simple Telegram-supported tags.
+Try asking your assistant:
 
-Formatted text/captions are not silently truncated. If `parse_mode` is set and text is too long, the tool returns an error instead of cutting the string and breaking Markdown/HTML tags. Plain text can still be truncated safely.
+> When you finish this task, send me a Telegram notification with the result.
 
-## File/photo input formats
+## Tools
 
-Every file/photo item supports either:
+| Tool | Purpose |
+| --- | --- |
+| `send_message` | Text with optional Markdown, MarkdownV2 or HTML |
+| `send_result_summary` | Structured result with ok, warning, error or info status |
+| `send_document` / `send_documents` | One or multiple files |
+| `send_photo` / `send_photos` | One or multiple images |
+| `get_config_status` | Configuration and readiness status without secret values |
 
-1. a public `http(s)` URL; or
-2. base64 content with `data_base64`.
+## Setup & configuration
 
-For documents, `filename` and `mime_type` are recommended. Blank document filenames fall back to `upload.bin`; blank MIME types fall back to `application/octet-stream`.
+<a name="telegram-bot-and-chat-id"></a>
+<details>
+<summary><strong>Telegram bot and chat ID</strong></summary>
 
-For photos, `filename` and `mime_type` are optional. Base64 photo uploads are decoded and validated as PNG, JPEG, GIF or WebP. The server detects the image type from magic bytes and sends Telegram a safe filename such as `photo.png` plus the correct image MIME type. Non-image base64 payloads are rejected before calling Telegram.
+1. Open [@BotFather](https://t.me/BotFather) and use `/newbot`.
+2. Save the issued token securely. Send a message to your bot.
+3. Query the Telegram Bot API `getUpdates` method and find `message.chat.id`. For example, from a trusted local shell with the token already in an environment variable:
 
-Single `send_document` / `send_photo` supports a top-level `caption` / `parse_mode` and also a per-item `file.caption` / `photo.caption` / `parse_mode`; per-item values win. Batch tools use the same rule per item.
+   ```bash
+   curl -fsS "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getUpdates"
+   ```
 
-For bigger files, prefer public URL mode. Base64 uploads are limited by `MAX_FILE_BYTES` / `MAX_PHOTO_BYTES` and by practical MCP/tool payload limits.
+   Do not share the token, response or command output. Avoid exposing expanded tokens in shell traces or process monitoring.
+4. Set `DEFAULT_CHAT_ID`. If you want additional destinations, configure `ALLOWED_CHAT_IDS` as a comma-separated list including the default chat.
+5. For groups/channels, add the bot and grant the necessary posting permissions.
 
-## Content limits
+</details>
 
-```env
-MAX_MESSAGE_LENGTH=3900
-MAX_CAPTION_LENGTH=1024
-MAX_FILE_BYTES=15728640
-MAX_PHOTO_BYTES=10485760
-MAX_BATCH_ITEMS=10
-```
+<details>
+<summary><strong>Docker Compose</strong></summary>
 
-`send_documents` and `send_photos` send items sequentially, not as Telegram media groups. This is more reliable for mixed URL/base64 inputs and gives one result per item. Set `continue_on_error=true` to keep sending remaining items and receive per-item failure records.
-
-## Endpoints
-
-| Endpoint | Purpose |
-|---|---|
-| `GET /` | Plain text service info. |
-| `GET /health` | Process liveness. Docker/Coolify readiness uses `/ready`. |
-| `GET /ready` | Readiness check; returns 200 only when auth, state store, and Telegram config are ready. |
-| `POST/GET/DELETE /mcp` | MCP Streamable HTTP endpoint. |
-| `GET /.well-known/oauth-protected-resource` | OAuth protected resource metadata, only in `oauth` mode. |
-| `GET /.well-known/oauth-authorization-server` | OAuth authorization server metadata, only in `oauth` mode. |
-| `POST /oauth/register` | Dynamic client registration, only in `oauth` mode. |
-| `GET/POST /oauth/authorize` | Authorization code login page, only in `oauth` mode. |
-| `POST /oauth/token` | Token exchange / refresh, only in `oauth` mode. |
-
-## OAuth behavior
-
-- Authorization-code flow with PKCE support.
-- Dynamic client registration persists in Redis.
-- Access tokens are short-lived.
-- Refresh tokens are rotated on every refresh.
-- Authorization codes and refresh tokens are consumed with Redis `GETDEL` when Redis is used, preventing normal replay/race reuse.
-- Tokens are stored by SHA-256 fingerprinted keys rather than raw token values in Redis keys.
-- `resource` is validated and bound to this MCP server. `OAUTH_REQUIRE_RESOURCE=false` by default for ChatGPT compatibility; set it to `true` only after you confirm ChatGPT sends `resource` on every authorization and token request.
-- `OAUTH_ALLOW_CLIENT_RECOVERY=false` by default. Keep it false unless you intentionally need temporary recovery after Redis data loss.
-
-## Optional hardening
-
-```env
-ALLOWED_CHAT_IDS=123456789
-OAUTH_REQUIRE_RESOURCE=false
-OAUTH_ALLOW_CLIENT_RECOVERY=false
-OAUTH_LOGIN_MAX_ATTEMPTS=10
-OAUTH_LOGIN_WINDOW_SECONDS=300
-```
-
-## Local Node run
+Requirements: Docker with Compose v2.
 
 ```bash
+git clone https://github.com/lgg/mcp-telegram-notifier.git
+cd mcp-telegram-notifier
 cp .env.example .env
-# edit .env
-npm install
-npm run start
+# Edit .env and set the three required values.
+docker compose up -d --build
 ```
 
-Smoke tests:
+The standard Compose configuration includes Redis and does not publish host ports. Attach a trusted reverse proxy to the app's network and route HTTPS to container port `8787`. Set `PUBLIC_BASE_URL` to your public HTTPS origin (without `/mcp`) when needed.
+
+For local testing only, the included override publishes the app port:
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.local.yml up --build
+```
+
+Use a trusted local network or restrict access with your firewall. The local override publishes the port on host interfaces; it is not intended for public exposure without HTTPS and appropriate access controls.
+
+</details>
+
+<a name="coolify"></a>
+<details>
+<summary><strong>Coolify</strong></summary>
+
+1. Add the GitHub repository as a Docker Compose resource.
+2. Select `docker-compose.coolify.yml` as the Compose file.
+3. Set the three required environment variables in the environment settings.
+4. Attach an HTTPS domain to the `telegram-notifier-mcp` service, using container port `8787`.
+5. Check `/ready` and add the resulting HTTPS `/mcp` URL to your client.
+
+The Compose file starts Redis with persistent storage. Do not publish a Redis port or add a host port mapping for the app. Coolify URL/FQDN variables are supported for automatic public URL detection. If metadata reports an incorrect URL, explicitly set `PUBLIC_BASE_URL`.
+
+</details>
+
+<a name="chatgpt-connection"></a>
+<details>
+<summary><strong>ChatGPT connection</strong></summary>
+
+In ChatGPT settings, enable the developer features for custom apps/connectors if available on your account. Create a custom MCP app with the HTTPS endpoint ending in `/mcp`, select OAuth, and enter the setup password when prompted. Select the app in a chat.
+
+First call `get_config_status`; then ask the assistant to send a test message. Persistent Redis state supports reconnects and refresh tokens. Available settings and app support vary by account and client.
+
+</details>
+
+<details>
+<summary><strong>Files, photos and formatting</strong></summary>
+
+File/photo items accept either a public HTTP(S) `url` (fetched by Telegram) or `data_base64`. Documents can include `filename` and `mime_type`; images uploaded as Base64 are checked for PNG, JPEG, GIF or WebP signatures.
+
+Both single and batch media tools support captions and parse modes; per-item values override top-level values. Batches send sequentially and support `continue_on_error`.
+
+Default limits in v0.6.1:
+
+| Setting | Default |
+| --- | --- |
+| `MAX_MESSAGE_LENGTH` | 3,900 characters |
+| `MAX_CAPTION_LENGTH` | 1,024 characters |
+| `MAX_FILE_BYTES` | 15 MiB |
+| `MAX_PHOTO_BYTES` | 10 MiB |
+| `MAX_BATCH_ITEMS` | 10 |
+
+The Base64 caps do not guarantee that the MCP client can transfer files of that size; Telegram and client-side limits also apply. Prefer URL delivery when appropriate. For formatted text use Telegram-compatible HTML or escaped MarkdownV2. Oversized formatted content is rejected; plain text may be truncated.
+
+</details>
+
+<a name="environment-oauth-and-security"></a>
+<details>
+<summary><strong>Environment, OAuth and security</strong></summary>
+
+See [`.env.example`](.env.example) for supported settings and defaults. The supplied Compose files explicitly forward the required settings and selected integration options; other runtime settings require a custom Compose override or direct Node configuration.
+
+| Setting | Purpose |
+| --- | --- |
+| `ALLOWED_CHAT_IDS` | Additional allowed destinations; defaults to the default chat |
+| `ALLOW_ANY_CHAT_ID` | Keep false to enforce the allowlist |
+| `PUBLIC_BASE_URL` | Canonical external origin |
+| `ALLOWED_ORIGINS` | Browser Origin allowlist; configure for your client, e.g. ChatGPT |
+| `OAUTH_REQUIRE_RESOURCE` | Require an explicit OAuth resource parameter; enable only with compatible clients |
+| `OAUTH_ALLOW_CLIENT_RECOVERY` | Keep false in normal operation |
+| `MCP_AUTH_MODE` | OAuth (standard Compose), bearer or local debug noauth |
+| `STATE_STORE` / `REDIS_URL` | Persistent OAuth state configuration |
+
+Use OAuth and HTTPS for remote access. The current OAuth flow is a single-user password gate, not a multi-user identity provider. OAuth codes and refresh tokens are consumed atomically using Redis GETDEL; token keys use SHA-256 fingerprints. Tokens are bound to the MCP resource even when the explicit resource parameter is optional. Retain the Redis volume across upgrades. Do not expose Redis publicly or use noauth for an internet-facing service.
+
+The current version permits any browser Origin when the allowlist is empty. Configure explicit trusted origins for browser clients; server-to-server requests may omit Origin. Use a trusted reverse proxy that sanitizes forwarded headers. Keep `.env` and tokens out of source control. For vulnerabilities, use GitHub's private security reporting if enabled or contact the maintainer without posting exploit details publicly.
+
+</details>
+
+<details>
+<summary><strong>Local Node.js development</strong></summary>
+
+Requires Node.js 20.11+ (Node.js 22 recommended) and npm.
+
+```bash
+npm install
+cp .env.example .env
+# Edit .env; use a reachable Redis instance or STATE_STORE=memory for local testing.
+node --env-file=.env main.js
+```
+
+For direct local development, set `HOST=127.0.0.1` and retain OAuth or a deliberately configured local-only auth mode. In-memory OAuth state is lost on restart.
 
 ```bash
 npm run check
@@ -201,30 +191,39 @@ npm run smoke:oauth
 npm run smoke:telegram-helpers
 ```
 
-Redis OAuth smoke test:
+Optional Redis-backed OAuth test:
 
 ```bash
 STATE_STORE=redis REDIS_URL=redis://127.0.0.1:6379/0 OAUTH_SMOKE_PORT=18789 npm run smoke:oauth
 ```
 
-## Local Docker run
+</details>
 
-`docker-compose.coolify.yml` is optimized for Coolify and does not publish a host port. For local testing use the local override:
+<details>
+<summary><strong>Health checks and troubleshooting</strong></summary>
 
 ```bash
-cp .env.example .env
-# edit .env
-docker compose -f docker-compose.coolify.yml -f docker-compose.local.yml up --build
+curl -fsS https://your-domain.example/health
+curl -fsS https://your-domain.example/ready
+curl -fsS https://your-domain.example/.well-known/oauth-protected-resource
+curl -fsS https://your-domain.example/.well-known/oauth-authorization-server
 ```
 
-## More docs
+| Endpoint | Purpose |
+| --- | --- |
+| `/health` | Liveness |
+| `/ready` | Authentication, Telegram configuration and state store readiness |
+| `/mcp` | Streamable HTTP MCP |
+| `/.well-known/oauth-protected-resource` | OAuth resource metadata |
+| `/.well-known/oauth-authorization-server` | OAuth discovery |
+| `/oauth/register`, `/oauth/authorize`, `/oauth/token` | OAuth client registration and grants |
 
-- [`docs/COOLIFY.md`](docs/COOLIFY.md)
-- [`docs/CHATGPT_SETUP.md`](docs/CHATGPT_SETUP.md)
-- [`docs/OAUTH.md`](docs/OAUTH.md)
-- [`docs/SECURITY.md`](docs/SECURITY.md)
-- [`docs/RETEST_2026-06-22.md`](docs/RETEST_2026-06-22.md)
+If readiness fails, check required variables and Redis connectivity. If authorization fails, verify the canonical external URL, HTTPS routing and client compatibility. If delivery fails, verify the bot token, chat permissions and allowlist. Check file size, caption length and parse mode for media errors.
 
-## CI and deployment
+</details>
 
-Open a pull request targeting `master` and merge only after both Smoke jobs pass on the current merge candidate. The workflow does not run on `master` pushes; direct pushes bypass CI and must not be used for releases. Coolify deploys `master` after merge using Docker Compose, builds the runtime image, and checks `/ready` without rerunning the test suite. Manual workflow dispatch is available for diagnostics. The June production retest above applies to the historical release, not to this release.
+## Contributing
+
+Issues and pull requests are welcome. Use synthetic test data, keep existing integrations backward-compatible, and run the relevant checks. Changes are reviewed through pull requests against `master` and GitHub-hosted CI.
+
+See [CHANGELOG.md](CHANGELOG.md) for version history and [MIT License](LICENSE) for licensing.
