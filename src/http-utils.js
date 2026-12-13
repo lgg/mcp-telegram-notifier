@@ -1,3 +1,4 @@
+import { boundedBody } from "./admission.js";
 export const jsonHeaders = { "content-type": "application/json; charset=utf-8" };
 export const htmlHeaders = { "content-type": "text/html; charset=utf-8" };
 
@@ -17,14 +18,7 @@ export function writeHtml(res, statusCode, body, headers = {}) {
 }
 
 export async function readRequestBody(req, limitBytes = 65536) {
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > limitBytes) throw new Error("Request body too large.");
-    chunks.push(chunk);
-  }
-  return Buffer.concat(chunks).toString("utf8");
+  return boundedBody(req, limitBytes);
 }
 
 export async function readParams(req) {
@@ -34,5 +28,11 @@ export async function readParams(req) {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Expected a JSON object.");
     return Object.fromEntries(Object.entries(parsed).map(([key, value]) => [key, String(value)]));
   }
-  return Object.fromEntries(new URLSearchParams(body));
+  const entries = new URLSearchParams(body);
+  const result = Object.create(null);
+  for (const [key, value] of entries) {
+    if (Object.hasOwn(result, key)) throw new Error("Duplicate parameter.");
+    result[key] = value;
+  }
+  return result;
 }

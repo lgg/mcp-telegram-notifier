@@ -15,6 +15,15 @@ import {
   MAX_MESSAGE_LENGTH,
   MAX_PHOTO_BYTES,
   MCP_AUTH_MODE,
+  COMPANION_ENABLED,
+  INTERACTIVE_ENABLED,
+  MCP_MAX_BODY_BYTES,
+  MCP_MAX_CONCURRENT,
+  MCP_MAX_PER_PRINCIPAL,
+  TELEGRAM_MAX_PENDING,
+  DOCUMENT_CAPABILITIES,
+  DOCUMENT_UPLOAD_ENABLED,
+  getExternalBaseUrl,
   MCP_PATH,
   OAUTH_ACCESS_TOKEN_TTL_SECONDS,
   OAUTH_ALLOW_CLIENT_RECOVERY,
@@ -30,8 +39,20 @@ import {
   log,
   telegramReady
 } from "./config.js";
-import { writeJson, writeText } from "./http-utils.js";
-import { isAuthorized, unauthorizedHeaders } from "./oauth.js";
+import { readRequestBody, writeJson, writeText } from "./http-utils.js";
+import { authorizedPrincipal, unauthorizedHeaders } from "./oauth.js";
+import { Admission, BodyLimitError , guardJsonStructure, JsonStructureError } from "./admission.js";
+import { uploads } from "./uploads.js";
+import { UploadError } from "./upload-store.js";
+import { companions } from "./companion-service.js";
+import { DomainError } from "./companion-domain.js";
+import { legacyLink } from "./legacy-compat.js";
+import { pairingQr } from "./pairing-qr.js";
+import { publicRequest, setInteractiveWebhook } from "./telegram-interactive.js";
+import { notificationChannels } from "./notification-channels.js";
+import { mcpManagementActor } from "./management-actor.js";
+const mcpAdmission = new Admission(MCP_MAX_CONCURRENT, MCP_MAX_PER_PRINCIPAL);
+const telegramAdmission = new Admission(TELEGRAM_MAX_PENDING);
 import { stateStoreStatus } from "./state-store.js";
 import {
   formatResultSummary,
@@ -40,7 +61,9 @@ import {
   sendTelegramDocuments,
   sendTelegramMessage,
   sendTelegramPhoto,
-  sendTelegramPhotos
+  sendTelegramPhotos,
+  sendUploadedTelegramDocument,
+  sendTelegramFileId
 } from "./telegram.js";
 
 const parseModeSchema = z.enum(["plain", "MarkdownV2", "Markdown", "HTML", "markdownv2", "markdown", "html", "mdv2"]).optional().describe("Telegram parse mode. Use MarkdownV2 for modern Telegram markdown, HTML for simple tags, plain/omitted for no markup.");
@@ -66,8 +89,8 @@ const sendDocumentsInputSchema = { files: z.array(fileInputSchema).min(1).max(MA
 const sendPhotoInputSchema = { photo: fileInputSchema, caption: z.string().max(MAX_CAPTION_LENGTH).optional(), chat_id: z.string().optional(), parse_mode: parseModeSchema, disable_notification: z.boolean().optional() };
 const sendPhotosInputSchema = { photos: z.array(fileInputSchema).min(1).max(MAX_BATCH_ITEMS), caption: z.string().max(MAX_CAPTION_LENGTH).optional(), chat_id: z.string().optional(), parse_mode: parseModeSchema, disable_notification: z.boolean().optional(), continue_on_error: z.boolean().optional().describe("When true, keep sending remaining items and return per-item failures instead of stopping at first error.") };
 
-const telegramOutputSchema = { ok: z.boolean(), chat_id: z.union([z.string(), z.number()]).optional(), message_id: z.number().optional(), date: z.number().optional(), text_preview: z.string().optional(), caption_preview: z.string().optional(), file_name: z.string().optional(), error: z.string().optional() };
-const batchMessageSchema = z.object({ ok: z.boolean(), chat_id: z.union([z.string(), z.number()]).optional(), message_id: z.number().optional(), date: z.number().optional(), caption_preview: z.string().optional(), file_name: z.string().optional(), item_index: z.number().optional(), error: z.string().optional() });
+const telegramOutputSchema = { ok: z.boolean(), chat_id: z.union([z.string(), z.number()]).optional(), message_id: z.number().optional(), date: z.number().optional(), text_preview: z.string().optional(), caption_preview: z.string().optional(), file_name: z.string().optional(), file_id: z.string().optional(), error: z.string().optional() };
+const batchMessageSchema = z.object({ ok: z.boolean(), chat_id: z.union([z.string(), z.number()]).optional(), message_id: z.number().optional(), date: z.number().optional(), caption_preview: z.string().optional(), file_name: z.string().optional(), file_id: z.string().optional(), item_index: z.number().optional(), error: z.string().optional() });
 const batchOutputSchema = { ok: z.boolean(), count: z.number().optional(), failed: z.number().optional(), messages: z.array(batchMessageSchema).optional(), error: z.string().optional() };
 
 export function configStatus() {
@@ -107,8 +130,8 @@ function toolMeta(invoking, invoked) {
   return { securitySchemes, _meta: { securitySchemes, "openai/toolInvocation/invoking": invoking, "openai/toolInvocation/invoked": invoked } };
 }
 
-function createMcpServer() {
-  const server = new McpServer({ name: APP_NAME, version: APP_VERSION });
+function createMcpServer(principal, req, disconnectSignal) {
+  const server = new McpServer({ name: "MCP Notifier", version: APP_VERSION },{maxToolInputElements:10000});
 
   server.registerTool("get_config_status", {
     title: "Get config status",
@@ -173,11 +196,164 @@ function createMcpServer() {
     ...toolMeta("Sending Telegram photos…", "Telegram photos sent")
   }, async (args) => runTelegramTool("telegram photos", async () => sendTelegramPhotos({ chatId: sanitizeAndAuthorizeChatId(args.chat_id), photos: args.photos, caption: args.caption, parseMode: args.parse_mode, disableNotification: args.disable_notification, continueOnError: args.continue_on_error })));
 
+  server.registerTool("get_file_transport_capabilities", {
+    title: "Get file transport capabilities",
+    description: "Report Telegram provider limits and enabled streaming upload limits. The MCP client may have lower attachment or transport limits.",
+    inputSchema: {},
+    annotations: { readOnlyHint: true },
+    ...toolMeta("Checking file transport…", "File transport capabilities")
+  }, async () => {
+    const result = { mode: DOCUMENT_CAPABILITIES.mode, provider_max_document_bytes: DOCUMENT_CAPABILITIES.providerMaxBytes, max_stream_document_bytes: DOCUMENT_UPLOAD_ENABLED ? DOCUMENT_CAPABILITIES.documentBytes : 0, streaming_enabled: DOCUMENT_UPLOAD_ENABLED, base64_document_bytes: MAX_FILE_BYTES, base64_photo_bytes: MAX_PHOTO_BYTES, aggregate_mcp_body_bytes: MCP_MAX_BODY_BYTES, note: "Streaming requires an authenticated HTTP client that can supply the original bytes; chat attachments are not automatically accessible." };
+    return toolResponse("File transport capabilities.", result);
+  });
+  server.registerTool("send_telegram_file_id", {
+    title: "Send existing Telegram file",
+    description: "Reuse a Telegram file_id previously issued to this same bot. Does not read arbitrary filesystem paths.",
+    inputSchema: { file_id: z.string().regex(/^[A-Za-z0-9_-]{1,512}$/), kind: z.enum(["document", "photo"]), chat_id: z.string().optional(), caption: z.string().max(MAX_CAPTION_LENGTH).optional(), parse_mode: parseModeSchema, disable_notification: z.boolean().optional() },
+    outputSchema: telegramOutputSchema,
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+    ...toolMeta("Sending existing file…", "File sent")
+  }, async args => runTelegramTool("telegram file reference", () => sendTelegramFileId({ chatId: sanitizeAndAuthorizeChatId(args.chat_id), fileId: args.file_id, kind: args.kind, caption: args.caption, parseMode: args.parse_mode, disableNotification: args.disable_notification })));
+  if (uploads) {
+    const uploadId = z.string().regex(/^[a-f0-9]{48}$/);
+    const uploadCall = async (fn) => {
+      try { return toolResponse("Upload session.", await fn()); }
+      catch (error) { const message = error instanceof UploadError ? error.message : "Upload operation failed."; return toolResponse(message, { ok: false, error: message }, true); }
+    };
+    server.registerTool("create_document_upload", {
+      title: "Create document upload",
+      description: "Reserve an expiring upload session for raw bytes. PUT application/octet-stream to the returned URL with the same authorization; provide the exact size and SHA-256. No chat attachment URL is inferred.",
+      inputSchema: { filename: z.string().min(1).max(180), mime_type: z.string().max(120).optional(), size_bytes: z.number().int().positive().max(DOCUMENT_CAPABILITIES.documentBytes), sha256: z.string().regex(/^[a-fA-F0-9]{64}$/) },
+      annotations: { readOnlyHint: false, destructiveHint: false },
+      ...toolMeta("Reserving upload…", "Upload reserved")
+    }, async args => uploadCall(() => {
+      const origin = getExternalBaseUrl(req);
+      const session = uploads.create(principal, { filename: args.filename, mimeType: args.mime_type, size: args.size_bytes, sha256: args.sha256 });
+      return { ...session, upload_url: `${origin}/uploads/${session.upload_id}`, method: "PUT", content_type: "application/octet-stream" };
+    }));
+    server.registerTool("get_document_upload", {
+      title: "Get upload status", description: "Get progress and state of an authorized upload session.",
+      inputSchema: { upload_id: uploadId }, annotations: { readOnlyHint: true }, ...toolMeta("Checking upload…", "Upload status")
+    }, async args => uploadCall(() => uploads.status(principal, args.upload_id)));
+    server.registerTool("cancel_document_upload", {
+      title: "Cancel upload", description: "Cancel a pending or ready upload. Cannot guarantee cancellation after Telegram delivery starts.",
+      inputSchema: { upload_id: uploadId }, annotations: { readOnlyHint: false, destructiveHint: true }, ...toolMeta("Cancelling upload…", "Upload cancelled")
+    }, async args => uploadCall(() => uploads.cancel(principal, args.upload_id)));
+    server.registerTool("send_uploaded_document", {
+      title: "Send uploaded document", description: "Consume a ready authenticated upload once. On unconfirmed delivery inspect Telegram before creating another upload.",
+      inputSchema: { upload_id: uploadId, chat_id: z.string().optional(), caption: z.string().max(MAX_CAPTION_LENGTH).optional(), parse_mode: parseModeSchema, disable_notification: z.boolean().optional() },
+      outputSchema: telegramOutputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+      ...toolMeta("Sending uploaded document…", "Document sent")
+    }, async args => runTelegramTool("telegram streamed document", () => {
+      const chatId = sanitizeAndAuthorizeChatId(args.chat_id);
+      return uploads.send(principal, args.upload_id, upload => sendUploadedTelegramDocument({ chatId, upload, caption: args.caption, parseMode: args.parse_mode, disableNotification: args.disable_notification }));
+    }));
+  }
+  if(COMPANION_ENABLED||INTERACTIVE_ENABLED){
+    const actor=mcpManagementActor(principal);
+    const uid=z.string().min(1).max(128), rev=z.number().int().nonnegative();
+    const types=z.array(z.enum(["notification","confirmation","choice","text"])).max(4);
+    const route={device_ids:z.array(uid).max(32).optional(),group_ids:z.array(uid).max(32).optional(),profile_id:uid.optional(),all:z.boolean().optional()};
+    const common={...route,request_key:z.string().min(8).max(128),title:z.string().max(200),body:z.string().max(4000),ttl_seconds:z.number().int().min(15).max(86400).optional(),source:uid.optional(),project:uid.optional(),task:uid.optional(),correlation_id:uid.optional(),context:z.string().max(2000).optional(),resource_url:z.string().max(2048).optional(),chat_url:z.string().max(2048).optional(),preset_id:uid.optional()};
+    const wait=async(eventId,seconds,signal)=>{
+      const deadline=performance.now()+seconds*1000;
+      while(true){const result=await companions.execute({op:"get",input:{event_id:eventId}},actor);const view=publicRequest(result);if(view.state!=="pending"||performance.now()>=deadline||signal.aborted)return result;
+        await new Promise(resolve=>{let timer;const done=()=>{clearTimeout(timer);signal.removeEventListener("abort",done);resolve();};timer=setTimeout(done,Math.min(1000,Math.max(1,deadline-performance.now())));signal.addEventListener("abort",done,{once:true});if(signal.aborted)done();});}
+    };
+    const requestId=x=>{const v=x.request_id??x.event_id;if(!v)throw new DomainError(400,"Request ID required.");if(x.request_id&&x.event_id&&x.request_id!==x.event_id.replaceAll("-",""))throw new DomainError(400,"Request IDs conflict.");return /^[a-f0-9]{32}$/.test(v)?v.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/,"$1-$2-$3-$4-$5"):v;};
+    const register=(name,description,schema,op,map=x=>x,readOnly=false)=>{
+      server.registerTool(name,{title:name.replaceAll("_"," "),description,inputSchema:schema,annotations:{readOnlyHint:readOnly,destructiveHint:!readOnly},...toolMeta("Processing companion request…","Companion operation completed")},async(args,extra)=>{
+        try { let input=map(args);
+          if(op==="create")input=await notificationChannels.prepare(input,req);
+          if(op==="invite"&&input.telegram_delivery){
+            if(input.confirmed!==true)throw new DomainError(400,"Explicit invitation delivery confirmation required.");
+            input.chat_id=sanitizeAndAuthorizeChatId(input.chat_id);
+          }
+          let result=await companions.execute({op,input},actor);
+          if(op==="invite"){
+            const origin=getExternalBaseUrl(req);
+            if(origin.startsWith("https://")){
+              const link=new URL("mcpnotifier://pair");link.searchParams.set("origin",origin);link.searchParams.set("token",result.invitation_token);result={...result,pairing_link:link.href};
+              if(input.include_qr===true)result.qr_png_base64=pairingQr(link.href).toString("base64");
+              if(input.telegram_delivery){
+                const release=telegramAdmission.acquire("telegram");
+                if(!release)result.telegram_delivery={state:"not_sent",reason:"busy"};
+                else try{
+                  const mode=input.telegram_delivery;
+                  const caption="Single-use MCP Notifier pairing invitation. Expires in five minutes. Verify this server: "+origin+(mode==="both"?"\n"+link.href:"");
+                  const delivery=mode==="link"?await sendTelegramMessage({chatId:input.chat_id,text:caption+"\n"+link.href}):await sendTelegramPhoto({chatId:input.chat_id,photo:{filename:"notifier-pairing.png",mime_type:"image/png",data_base64:pairingQr(link.href).toString("base64")},caption});
+                  result.telegram_delivery={state:"accepted",message_id:delivery.message_id};
+                }catch{result.telegram_delivery={state:"uncertain",reason:"provider_result_not_confirmed"};}finally{release();}
+              }
+            }else if(input.telegram_delivery||input.include_qr===true)result.telegram_delivery={state:"not_sent",reason:"https_origin_required"};
+          }
+          if(op==="create"&&result.event){let event=await notificationChannels.dispatch(result.event);if(input.wait_seconds>0&&input.type!=="notification")event=await wait(event.id,input.wait_seconds,extra?.signal?AbortSignal.any([disconnectSignal,extra.signal]):disconnectSignal);const view=publicRequest(event);result={ok:view.ok!==false,request_id:view.request_id,state:view.state,decision_current:view.decision_current,...result,event:view,...(event.legacy_contract?{...view,duplicate:result.reused,event:view}:{})};}
+          if(op==="get"||op==="cancel"||op==="update"){if(op==="cancel")await notificationChannels.terminal(result);if(op==="update")try{result=await notificationChannels.update(result);}catch{}result=publicRequest(result);}
+          return toolResponse("Companion operation completed.",result); }
+        catch(error){const message=error instanceof DomainError?error.message:"Companion state unavailable.";return toolResponse(message,{ok:false,error:message},true);}
+      });
+    };
+    if(COMPANION_ENABLED){
+    register("create_pairing_invitation","Create a single-use native invitation (manual code, high-entropy link and optional local QR), valid for five minutes. Treat it as a credential. Admin grants and optional delivery to an authorized Telegram chat require explicit confirmation.",{admin:z.boolean().optional(),confirmed:z.boolean().optional(),include_qr:z.boolean().optional(),telegram_delivery:z.enum(["qr","link","both"]).optional(),chat_id:z.string().optional()},"invite");
+    register("revoke_pairing_invitation","Revoke an unused invitation created by this connection.",{invitation_id:uid},"revoke_invitation");
+    register("set_companion_device_subscriptions","Set central device subscriptions with configuration revision. Local opt-out remains authoritative.",{device_id:uid,types,revision:rev},"device_subscriptions");
+    register("rename_companion_device","Rename a paired device with a configuration revision.",{device_id:uid,name:z.string().max(100),revision:rev},"rename");
+    register("grant_companion_admin","Grant or remove native management permission; requires explicit user confirmation.",{device_id:uid,admin:z.boolean(),confirmed:z.literal(true),revision:rev},"grant_admin");
+    register("list_companion_configuration","Read devices, presets, groups, profiles and revision; no credentials.",{},"config",x=>x,true);
+    register("revoke_companion_device","Revoke a paired device and its credential.",{device_id:uid,revision:rev},"revoke");
+    register("pause_companion_reception","Pause device or group reception only. Null seconds means indefinite, zero restores.",{device_id:uid.optional(),group_id:uid.optional(),seconds:z.number().int().min(0).max(604800).nullable(),revision:rev},"pause");
+    register("set_companion_group","Create/update/delete a routing group using configuration revision.",{id:uid.optional(),name:z.string().max(100).optional(),device_ids:z.array(uid).max(32).optional(),delete:z.boolean().optional(),revision:rev},"group");
+    register("set_routing_profile","Create/update/delete a presence profile.",{id:uid.optional(),name:z.string().max(100).optional(),device_ids:z.array(uid).max(32).optional(),group_ids:z.array(uid).max(32).optional(),types:types.optional(),delete:z.boolean().optional(),revision:rev},"profile");
+    register("activate_presence_profile","Select a presence profile.",{profile_id:uid,revision:rev},"activate");
+    register("export_companion_configuration","Export nonsecret groups and presence profiles with device names, not reusable identities.",{},"export",x=>x,true);
+    register("import_companion_configuration","Preview or explicitly commit a configuration backup. Unresolved names are reported; credentials are never imported.",{backup:z.object({version:z.literal(1),groups:z.array(z.object({id:uid,name:uid,device_names:z.array(uid).max(32)})).max(32),profiles:z.array(z.object({id:uid,name:uid,device_names:z.array(uid).max(32),group_ids:z.array(uid).max(32),types})).max(32),active_profile:uid,device_subscriptions:z.array(z.object({name:z.string().min(1).max(100),types})).max(32).optional(),ambiguous_device_names:z.array(z.string().min(1).max(100)).max(32).optional()}),mode:z.enum(["merge","replace"]),preview:z.boolean().default(true),revision:rev},"import");
+    register("preview_companion_route","Preview eligible companion recipients without sending.",{...route,type:z.enum(["notification","confirmation","choice","text"])},"preview",x=>x,true);
+    register("send_companion_notification","Queue an informational event for eligible paired companions. Queued is not displayed. Telegram is independent.",{...common,status:z.enum(["ok","warning","error","info"]).optional()},"create",x=>({...x,type:"notification"}));
+    register("send_routed_notification","Send one informational event to explicitly selected Telegram and/or companion channels. Queued and accepted do not mean displayed.",{...common,channel:z.enum(["companion","telegram","both"]),chat_id:z.string().optional(),status:z.enum(["ok","warning","error","info"]).optional()},"create",x=>({...x,type:"notification"}));
+    register("update_companion_notification","Update an existing pending notification without replaying sound.",{event_id:uid,revision:rev,body:z.string().max(4000).optional(),progress:z.number().int().min(0).max(100).optional()},"update");
+    register("get_notification_correlation","Read bounded delivery status for an exact correlation ID owned by this connection.",{correlation_id:uid,limit:z.number().int().min(1).max(100).optional()},"correlation",x=>x,true);
+    register("get_companion_event","Read event and delivery receipts by exact ID.",{event_id:uid},"get",x=>x,true);
+    }
+    if(INTERACTIVE_ENABLED){
+      const interactive={...common,title:common.title.optional(),body:common.body.optional(),question:z.string().min(1).max(1500).optional(),source_service:z.string().max(100).optional(),source_workflow_id:z.string().max(200).optional(),resource_link:z.string().max(500).optional(),risk_level:z.enum(["low","medium","high"]).optional(),channel:z.enum(["companion","telegram","both"]).optional(),chat_id:z.string().optional(),wait_seconds:z.number().int().min(0).max(210).default(0),escalation:z.object({delay_seconds:z.number().int().positive(),device_ids:z.array(uid).max(32).optional(),telegram_chat_id:z.string().optional(),remind_existing:z.boolean().optional()}).optional()};
+      const normalizeInteractive=(x,type)=>{
+        const title=x.title??(type==="confirmation"?"Confirmation required":type==="choice"?"Choose an option":"Clarification required");
+        const body=x.body??x.question;
+        if(!body)throw new DomainError(400,"Question or body required.");
+        const legacy=x.question!==undefined&&x.body===undefined;
+        let resource=x.resource_url??x.resource_link;
+        if(x.resource_link!==undefined)try{resource=legacyLink(x.resource_link);}catch{throw new DomainError(400,"Use a nonsecret HTTPS resource link without query or fragment.");}
+        if(legacy&&type==="confirmation"&&!x.risk_level)throw new DomainError(400,"Confirmation requires risk_level.");
+        const normalized={...x,type,title,body,legacy_contract:legacy,source:x.source??x.source_service,task:x.task??x.source_workflow_id,resource_url:resource};
+        normalized.risk=x.risk_level??(legacy?"low":undefined);
+        if(type==="confirmation"){normalized.action=x.action??x.question;if(!normalized.action)throw new DomainError(400,"Exact action required.");normalized.risk=x.risk??x.risk_level??(legacy?"low":undefined);}
+        if(type==="choice"){normalized.choices=x.choices.map((c,i)=>typeof c==="string"?{id:String(i),label:c}:c);}
+        return normalized;
+      };
+      const requestSchema={request_id:z.string().regex(/^[a-f0-9]{32}$/).optional(),event_id:uid.optional()};
+      server.registerTool("health_check",{title:"Interactive health",description:"Read interactive transport readiness without secrets.",inputSchema:{},annotations:{readOnlyHint:true},...toolMeta("Checking health…","Health status")},async()=>toolResponse("Interactive health.",{...await notificationChannels.health(req),...stateStoreStatus()}));
+      server.registerTool("set_webhook",{title:"Set Telegram webhook",description:"Explicitly register this server webhook; refuses unrelated existing URL.",inputSchema:{},annotations:{readOnlyHint:false,destructiveHint:true},...toolMeta("Registering webhook…","Webhook status")},async()=>{try{return toolResponse("Webhook status.",await setInteractiveWebhook(req));}catch(error){return toolResponse("Webhook setup failed.",{ok:false,error:error instanceof DomainError?error.message:"Provider unavailable."},true);}});
+      register("create_confirmation_request","Queue explicit approval/rejection/clarification for a precisely described action. Explicitly choose Telegram, companion or both.",{...interactive,action:z.string().max(2000).optional(),risk:z.string().max(1000).optional()},"create",x=>normalizeInteractive(x,"confirmation"));
+      register("create_choice_request","Queue a 2–6 choice request for explicitly selected channels.",{...interactive,choices:z.array(z.union([z.string().min(1).max(64),z.object({id:uid,label:z.string().max(200)})])).min(2).max(6)},"create",x=>normalizeInteractive(x,"choice"));
+      register("create_text_request","Queue a nonsecret text request for selected channels.",interactive,"create",x=>normalizeInteractive(x,"text"));
+      register("import_legacy_control_records","Explicitly preview or import historical legacy requests; no live webhook, credential or current authorization is imported. Active records require cancel_pending.",{records:z.array(z.object({id:z.string(),kind:z.enum(["confirmation","choice","text"]),state:z.enum(["answered","cancelled","expired","delivery_failed","pending"]),question:z.string(),risk_level:z.enum(["low","medium","high"]).optional(),source_service:z.string().nullable().optional(),source_workflow_id:z.string().nullable().optional(),resource_link:z.string().nullable().optional(),ttl:z.number().int(),created:z.number().int(),expires:z.number().int(),delivery:z.string().optional(),choices:z.array(z.string()).nullable().optional(),decision:z.object({type:z.enum(["confirmation","choice","text"]),value:z.string(),index:z.number().int().optional()}).nullable().optional(),answered_at:z.number().int().nullable().optional()})).min(1).max(50),confirmed:z.literal(true),preview:z.boolean().default(true),cancel_pending:z.boolean().default(false)},"import_legacy");
+      register("get_request_status","Read exact decision and expiry; an expired decision is not authorization.",requestSchema,"get",x=>({event_id:requestId(x)}),true);
+      server.registerTool("wait_for_response",{title:"Wait for response",description:"Wait for an existing request up to 240 seconds; no downstream action is authorized by waiting alone. Reuse the same request ID after timeout.",inputSchema:{...requestSchema,wait_seconds:z.number().int().min(0).max(240).default(240)},annotations:{readOnlyHint:true},...toolMeta("Waiting for response…","Request status")},async(args,extra)=>{
+        try{const signal=extra?.signal?AbortSignal.any([disconnectSignal,extra.signal]):disconnectSignal;return toolResponse("Request status.",publicRequest(await wait(requestId(args),args.wait_seconds,signal)));}
+        catch(error){const message=error instanceof DomainError?error.message:"Companion state unavailable.";return toolResponse(message,{ok:false,error:message},true);}
+      });
+      register("cancel_request","Cancel an unresolved request.",requestSchema,"cancel",x=>({event_id:requestId(x)}));
+      register("list_pending_requests","List bounded pending request metadata, without question or answer content.",{limit:z.number().int().min(1).max(100).optional(),cursor:uid.optional(),source:uid.optional(),source_service:uid.optional(),source_workflow_id:z.string().max(200).optional()},"pending",x=>({...x,source:x.source??x.source_service,task:x.source_workflow_id,limit:x.limit??20}),true);
+    }
+  }
   return server;
 }
 
 async function runTelegramTool(label, fn) {
   const requestId = randomUUID();
+  const release = telegramAdmission.acquire("telegram");
+  if (!release) return toolResponse("Telegram is busy; retry later.", { ok: false, error: "Telegram is busy; retry later." }, true);
   try {
     const result = await fn();
     log("info", `${label} sent`, { requestId, count: result.count, failed: result.failed, chat_id: result.chat_id, message_id: result.message_id });
@@ -189,22 +365,47 @@ async function runTelegramTool(label, fn) {
     const failure = { ok: false, error: error.message };
     log("error", `${label} failed`, { requestId, error: error.message });
     return toolResponse(`Telegram was not sent: ${error.message}`, failure, true);
-  }
+  } finally { release(); }
 }
 
 export async function handleMcpRequest(req, res) {
   const corsHeaders = getCorsHeaders(req);
   if (!isOriginAllowed(req)) return writeJson(res, 403, { ok: false, error: "Origin is not allowed." }, corsHeaders);
-  if (!(await isAuthorized(req))) return writeJson(res, 401, { ok: false, error: "Unauthorized." }, unauthorizedHeaders(req, corsHeaders));
+  const principal = await authorizedPrincipal(req);
+  if (!principal) return writeJson(res, 401, { ok: false, error: "Unauthorized." }, unauthorizedHeaders(req, corsHeaders));
+  const release = mcpAdmission.acquire(principal);
+  if (!release) return writeJson(res, 429, { ok: false, error: "Request limit reached." }, { ...corsHeaders, "retry-after": "2" });
+  res.once("finish", release);
+  res.once("close", release);
   for (const [name, value] of Object.entries(corsHeaders)) res.setHeader(name, value);
-  const server = createMcpServer();
-  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+  let body;
+  if (req.method === "POST") {
+    if (!/^application\/json(?:\s*;|$)/i.test(String(req.headers["content-type"] || ""))) {
+      return writeJson(res, 415, { jsonrpc: "2.0", error: { code: -32600, message: "Expected application/json." }, id: null }, { connection: "close" });
+    }
+    try {
+      const raw=await readRequestBody(req, MCP_MAX_BODY_BYTES);
+      guardJsonStructure(raw);
+      body = JSON.parse(raw);
+      if (Array.isArray(body) && body.length > 16) return writeJson(res, 400, { jsonrpc: "2.0", error: { code: -32600, message: "JSON-RPC batch exceeds limit." }, id: null });
+    } catch (error) {
+      if (res.destroyed) return;
+      const tooLarge = error instanceof BodyLimitError;
+      if(error instanceof JsonStructureError)return writeJson(res,400,{jsonrpc:"2.0",error:{code:-32600,message:"JSON structure exceeds limit."},id:null},{connection:"close"});
+      return writeJson(res, tooLarge ? 413 : 400, { jsonrpc: "2.0", error: { code: tooLarge ? -32600 : -32700, message: tooLarge ? "Request body exceeds limit." : "Invalid JSON." }, id: null }, { connection: "close" });
+    }
+  }
+  if (res.destroyed) return;
+  const disconnect=new AbortController();res.once("close",()=>disconnect.abort());
+  const server = createMcpServer(principal, req, disconnect.signal);
+  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true, maxRequestBodySize:MCP_MAX_BODY_BYTES });
   res.on("close", () => { transport.close(); server.close(); });
   try {
     await server.connect(transport);
-    await transport.handleRequest(req, res);
+    await transport.handleRequest(req, res, body);
   } catch (error) {
     log("error", "mcp request failed", { error: error.message });
     if (!res.headersSent) writeText(res, 500, "Internal server error");
+    else if (!res.writableEnded) res.destroy();
   }
 }

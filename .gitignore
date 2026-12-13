@@ -10,3 +10,12 @@ yarn-error.log*
 .vscode/
 coverage/
 dist/
+
+android/.gradle/
+android/**/build/
+android/local.properties
+**/*.jks
+**/*.keystore
+**/*.p12
+**/bin/
+**/obj/

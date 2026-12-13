@@ -1,5 +1,7 @@
 export const APP_NAME = env("APP_NAME", "telegram-notifier-mcp");
 import { createRequire } from "node:module";
+import { canonicalOrigin, clientAddress, isLoopback, originAllowed, requestOrigin, safeLogFields } from "./security.js";
+import { telegramBase, telegramCapabilities } from "./telegram-transport.js";
 
 export const APP_VERSION = createRequire(import.meta.url)("../package.json").version;
 export const PORT = clamp(numberEnv("PORT", 8787), 1, 65535);
@@ -16,12 +18,13 @@ const allowedRaw = parseCsv(env("ALLOWED_CHAT_IDS", ""));
 export const ALLOWED_CHAT_IDS = allowedRaw.length > 0 ? allowedRaw : (DEFAULT_CHAT_ID ? [DEFAULT_CHAT_ID] : []);
 export const ALLOW_ANY_CHAT_ID = boolEnv("ALLOW_ANY_CHAT_ID", false);
 
-export const MCP_AUTH_MODE = normalizeAuthMode(env("MCP_AUTH_MODE", env("MCP_AUTH_TOKEN", "") ? "bearer" : "noauth"));
+export const MCP_AUTH_MODE = normalizeAuthMode(env("MCP_AUTH_MODE", env("MCP_AUTH_TOKEN", "") ? "bearer" : "oauth"));
 export const MCP_AUTH_TOKEN = env("MCP_AUTH_TOKEN", "");
 export const OAUTH_LOGIN_PASSWORD = env("OAUTH_LOGIN_PASSWORD", "");
 export const OAUTH_ACCESS_TOKEN_TTL_SECONDS = clamp(numberEnv("OAUTH_ACCESS_TOKEN_TTL_SECONDS", 3600), 60, 86400);
 export const OAUTH_REFRESH_TOKEN_TTL_SECONDS = clamp(numberEnv("OAUTH_REFRESH_TOKEN_TTL_SECONDS", 2592000), 3600, 7776000);
 export const OAUTH_CODE_TTL_SECONDS = clamp(numberEnv("OAUTH_CODE_TTL_SECONDS", 300), 60, 900);
+export const OAUTH_MAX_CLIENTS = clamp(numberEnv("OAUTH_MAX_CLIENTS", 2000), 16, 20000);
 export const OAUTH_CLIENT_TTL_SECONDS = clamp(numberEnv("OAUTH_CLIENT_TTL_SECONDS", 0), 0, 31536000);
 export const OAUTH_REQUIRE_RESOURCE = boolEnv("OAUTH_REQUIRE_RESOURCE", false);
 export const OAUTH_ALLOW_CLIENT_RECOVERY = boolEnv("OAUTH_ALLOW_CLIENT_RECOVERY", false);
@@ -33,12 +36,29 @@ export const STATE_PREFIX = env("STATE_PREFIX", `${APP_NAME}:`);
 export const REDIS_URL = env("REDIS_URL", "");
 export const REDIS_SOCKET_PATH = env("REDIS_SOCKET_PATH", "");
 
-export const ALLOWED_ORIGINS = parseCsv(env("ALLOWED_ORIGINS", ""));
+export const ALLOWED_ORIGINS = parseCsv(env("ALLOWED_ORIGINS", "https://chatgpt.com,https://chat.openai.com")).map(canonicalOrigin);
+export const TRUSTED_PROXY_IPS = parseCsv(env("TRUSTED_PROXY_IPS", ""));
+export const LOCAL_DEBUG_NOAUTH = boolEnv("LOCAL_DEBUG_NOAUTH", false);
 export const MAX_MESSAGE_LENGTH = clamp(numberEnv("MAX_MESSAGE_LENGTH", 3900), 100, 4096);
 export const MAX_CAPTION_LENGTH = clamp(numberEnv("MAX_CAPTION_LENGTH", 1024), 100, 1024);
-export const MAX_FILE_BYTES = clamp(numberEnv("MAX_FILE_BYTES", 15 * MIB), KIB, 50 * MIB);
-export const MAX_PHOTO_BYTES = clamp(numberEnv("MAX_PHOTO_BYTES", 10 * MIB), KIB, 20 * MIB);
+export const MAX_FILE_BYTES = clamp(numberEnv("MAX_FILE_BYTES", 15 * MIB), KIB, 50_000_000);
+export const MAX_PHOTO_BYTES = clamp(numberEnv("MAX_PHOTO_BYTES", 10 * MIB), KIB, 10_000_000);
+export const TELEGRAM_API_MODE = env("TELEGRAM_API_MODE", "cloud");
+export const TELEGRAM_API_BASE = telegramBase(TELEGRAM_API_MODE, env("TELEGRAM_API_BASE_URL", ""));
+export const DOCUMENT_CAPABILITIES = telegramCapabilities(TELEGRAM_API_MODE, env("DOCUMENT_UPLOAD_PRESET", "50mb"));
+export const DOCUMENT_UPLOAD_ENABLED = boolEnv("DOCUMENT_UPLOAD_ENABLED", false);
+export const UPLOAD_QUOTA_BYTES = clamp(numberEnv("UPLOAD_QUOTA_BYTES", DOCUMENT_CAPABILITIES.documentBytes * 2), DOCUMENT_CAPABILITIES.documentBytes, 4_000_000_000);
+export const UPLOAD_TTL_SECONDS = clamp(numberEnv("UPLOAD_TTL_SECONDS", 1800), 60, 1800);
+export const UPLOAD_SEND_TIMEOUT_MS = clamp(numberEnv("UPLOAD_SEND_TIMEOUT_MS", 600000), 10000, 1200000);
 export const MAX_BATCH_ITEMS = clamp(numberEnv("MAX_BATCH_ITEMS", 10), 1, 10);
+export const MCP_MAX_BODY_BYTES = clamp(numberEnv("MCP_MAX_BODY_BYTES", 32 * MIB), 64 * KIB, 128 * MIB);
+export const COMPANION_ENABLED = boolEnv("COMPANION_ENABLED", false);
+export const INTERACTIVE_ENABLED = boolEnv("INTERACTIVE_ENABLED", false);
+export const TELEGRAM_WEBHOOK_SECRET = env("TELEGRAM_WEBHOOK_SECRET", "");
+export const TELEGRAM_DECISION_MAKER_IDS = parseCsv(env("TELEGRAM_DECISION_MAKER_IDS", ""));
+export const MCP_MAX_CONCURRENT = clamp(numberEnv("MCP_MAX_CONCURRENT", 4), 1, 16);
+export const MCP_MAX_PER_PRINCIPAL = clamp(numberEnv("MCP_MAX_PER_PRINCIPAL", 2), 1, MCP_MAX_CONCURRENT);
+export const TELEGRAM_MAX_PENDING = clamp(numberEnv("TELEGRAM_MAX_PENDING", 4), 1, 16);
 export const TELEGRAM_TIMEOUT_MS = clamp(numberEnv("TELEGRAM_TIMEOUT_MS", 10000), 1000, 60000);
 export const TELEGRAM_MIN_INTERVAL_MS = clamp(numberEnv("TELEGRAM_MIN_INTERVAL_MS", 750), 0, 60000);
 export const LOG_LEVEL = normalizeLogLevel(env("LOG_LEVEL", "info"));
@@ -72,7 +92,7 @@ export function parseCsv(value) {
 export function log(level, message, extra = {}) {
   const levels = { debug: 10, info: 20, warn: 30, error: 40 };
   if ((levels[level] ?? 20) < (levels[LOG_LEVEL] ?? 20)) return;
-  console.log(JSON.stringify({ ts: new Date().toISOString(), level, message, ...extra }));
+  console.log(JSON.stringify({ ts: new Date().toISOString(), level, message, ...safeLogFields(extra) }));
 }
 
 function normalizePath(value) {
@@ -89,8 +109,7 @@ function trimTrailingSlash(value) {
 function normalizePublicBaseUrl(value) {
   const trimmed = trimTrailingSlash(value);
   if (!trimmed) return "";
-  if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) return trimmed;
-  return `https://${trimmed}`;
+  return canonicalOrigin(trimmed);
 }
 
 function inferCoolifyPublicBaseUrl() {
@@ -120,15 +139,23 @@ function normalizeLogLevel(value) {
   return ["debug", "info", "warn", "error"].includes(normalized) ? normalized : "info";
 }
 
-function forwardedHeader(req, name) {
-  return String(req.headers[name] || "").split(",")[0]?.trim() || "";
+export function getExternalBaseUrl(req) {
+  return requestOrigin(req, PUBLIC_BASE_URL, TRUSTED_PROXY_IPS);
 }
 
-export function getExternalBaseUrl(req) {
-  if (PUBLIC_BASE_URL) return PUBLIC_BASE_URL;
-  const proto = forwardedHeader(req, "x-forwarded-proto") || forwardedHeader(req, "x-forwarded-scheme") || "http";
-  const host = forwardedHeader(req, "x-forwarded-host") || req.headers.host || `localhost:${PORT}`;
-  return normalizePublicBaseUrl(`${proto}://${host}`);
+export function getClientAddress(req) {
+  return clientAddress(req, TRUSTED_PROXY_IPS);
+}
+
+export function validateStartupAuth() {
+  if (MCP_AUTH_MODE === "noauth" && (!LOCAL_DEBUG_NOAUTH || !isLoopback(HOST))) {
+    throw new Error("noauth requires LOCAL_DEBUG_NOAUTH=true and a loopback HOST.");
+  }
+  if (!authReady()) throw new Error("Authentication is not configured.");
+  if(TELEGRAM_WEBHOOK_SECRET&&!/^[A-Za-z0-9_-]{32,256}$/.test(TELEGRAM_WEBHOOK_SECRET))throw new Error("Telegram webhook secret must be 32–256 URL-safe characters.");
+  if(TELEGRAM_DECISION_MAKER_IDS.some(x=>!/^\d{1,20}$/.test(x)))throw new Error("Invalid Telegram decision-maker ID.");
+  if ((COMPANION_ENABLED || INTERACTIVE_ENABLED) && MCP_AUTH_MODE === "noauth") throw new Error("Companion and interactive features require authentication.");
+  if (DOCUMENT_UPLOAD_ENABLED && MCP_AUTH_MODE === "noauth") throw new Error("Document uploads require authentication.");
 }
 
 export function getResourceUrl(req) {
@@ -151,7 +178,7 @@ export function isValidHttpUrl(value) {
 export function isValidHttpsOrLocalUrl(value) {
   try {
     const url = new URL(String(value));
-    return url.protocol === "https:" || (url.protocol === "http:" && ["localhost", "127.0.0.1", "::1"].includes(url.hostname));
+    return !url.username && !url.password && !url.hash && (url.protocol === "https:" || (url.protocol === "http:" && isLoopback(url.hostname)));
   } catch {
     return false;
   }
@@ -164,7 +191,7 @@ export function normalizeResourceUri(value) {
 export function resolveOAuthResource(req, requestedResource) {
   const expected = getResourceUrl(req);
   const requested = String(requestedResource || "").trim();
-  if (!requested) return { resource: expected };
+  if (!requested) return OAUTH_REQUIRE_RESOURCE ? { error: "invalid_target", description: "resource is required" } : { resource: expected };
   if (!isValidHttpsOrLocalUrl(requested)) return { error: "invalid_target", description: "resource must be an HTTPS URL or localhost URL" };
   if (normalizeResourceUri(requested) !== normalizeResourceUri(expected)) return { error: "invalid_target", description: "resource does not match this MCP server" };
   return { resource: normalizeResourceUri(requested) };
@@ -194,12 +221,11 @@ export function getCorsHeaders(req) {
 
 export function isOriginAllowed(req) {
   const origin = req.headers.origin;
-  if (!origin || ALLOWED_ORIGINS.length === 0) return true;
-  return ALLOWED_ORIGINS.includes(origin);
+  return originAllowed(origin, ALLOWED_ORIGINS);
 }
 
 export function authReady() {
-  if (MCP_AUTH_MODE === "noauth") return true;
+  if (MCP_AUTH_MODE === "noauth") return LOCAL_DEBUG_NOAUTH && isLoopback(HOST);
   if (MCP_AUTH_MODE === "bearer") return Boolean(MCP_AUTH_TOKEN);
   if (MCP_AUTH_MODE === "oauth") return Boolean(OAUTH_LOGIN_PASSWORD);
   return false;

@@ -1,0 +1,11 @@
+app.js
+main.js
+package.json
+package-lock.json
+Dockerfile
+.dockerignore
+docker-compose.yml
+docker-compose.coolify.yml
+docker-compose.local.yml
+src/**
+scripts/health-check.mjs

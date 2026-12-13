@@ -2,9 +2,9 @@
 
 <img src="docs/assets/readme-mark.svg" width="88" alt="Telegram Notifier MCP">
 
-# Telegram Notifier MCP
+# MCP Notifier
 
-**Send messages, task results and files directly to Telegram.**
+**Send task results to Telegram and optional native companions; request explicit human decisions.**
 
 A self-hosted, open-source MCP server for ChatGPT and compatible MCP clients.
 
@@ -24,10 +24,18 @@ A self-hosted, open-source MCP server for ChatGPT and compatible MCP clients.
 - OAuth authentication with persistent Redis-backed state and refresh-token rotation.
 - Restrict Telegram delivery to an explicit chat allowlist.
 - Run with Docker Compose, Coolify or Node.js.
+- The v1.0.0 release branch adds opt-in Android and Windows native companions, direct event delivery, presence profiles and interactive decisions. These features are not yet a verified stable release.
 
 ```text
 MCP client → Telegram Notifier MCP → Telegram Bot API → Telegram chat
 ```
+
+<details>
+<summary><strong>Optional native companions and interactive requests (v1.0.0 candidate)</strong></summary>
+
+Existing Telegram-only installations require no companion configuration. Set `COMPANION_ENABLED=true` to expose device pairing and routing tools; create a five-minute invitation through `create_pairing_invitation`, then enter the canonical HTTPS origin and code in the native client. Configure device/group routing explicitly. Enable `INTERACTIVE_ENABLED=true` independently; Telegram interactions additionally require a dedicated `TELEGRAM_WEBHOOK_SECRET` and explicit numeric `TELEGRAM_DECISION_MAKER_IDS`. Call `set_webhook` only after confirming the configured bot is not used by an unrelated webhook. Ordinary Telegram notifications remain independent. Decisions are bound to an exact request and expiry; receiving a message, timeout or closing a native overlay is never approval. See [protocol](protocol/README.md), [Android](android/README.md), [Windows](desktop/windows/README.md), and [release engineering](docs/RELEASE.md).
+
+</details>
 
 ## Quick start
 
@@ -107,10 +115,11 @@ Use a trusted local network or restrict access with your firewall. The local ove
 <summary><strong>Coolify</strong></summary>
 
 1. Add the GitHub repository as a Docker Compose resource.
-2. Select `docker-compose.coolify.yml` as the Compose file.
+2. Select `docker-compose.coolify.yml` from a verified stable release on `master`. It pulls the tested public GHCR image by immutable digest, without a Docker build.
 3. Set the three required environment variables in the environment settings.
 4. Attach an HTTPS domain to the `telegram-notifier-mcp` service, using container port `8787`.
-5. Check `/ready` and add the resulting HTTPS `/mcp` URL to your client.
+5. Set Watch Paths to `docker-compose.coolify.yml` so only verified server promotions trigger deployment; native-client and documentation changes do not.
+6. Check `/ready` and add the resulting HTTPS `/mcp` URL to your client.
 
 The Compose file starts Redis with persistent storage. Do not publish a Redis port or add a host port mapping for the app. Coolify URL/FQDN variables are supported for automatic public URL detection. If metadata reports an incorrect URL, explicitly set `PUBLIC_BASE_URL`.
 
@@ -133,17 +142,28 @@ File/photo items accept either a public HTTP(S) `url` (fetched by Telegram) or `
 
 Both single and batch media tools support captions and parse modes; per-item values override top-level values. Batches send sequentially and support `continue_on_error`.
 
-Default limits in v0.6.1:
+Default limits (legacy inline upload path):
 
 | Setting | Default |
 | --- | --- |
 | `MAX_MESSAGE_LENGTH` | 3,900 characters |
 | `MAX_CAPTION_LENGTH` | 1,024 characters |
 | `MAX_FILE_BYTES` | 15 MiB |
-| `MAX_PHOTO_BYTES` | 10 MiB |
+| `MAX_PHOTO_BYTES` | 10 MB (provider limit) |
 | `MAX_BATCH_ITEMS` | 10 |
 
-The Base64 caps do not guarantee that the MCP client can transfer files of that size; Telegram and client-side limits also apply. Prefer URL delivery when appropriate. For formatted text use Telegram-compatible HTML or escaped MarkdownV2. Oversized formatted content is rejected; plain text may be truncated.
+The Base64 caps do not guarantee that the MCP client can transfer files of that size; Telegram and client-side limits also apply. The aggregate MCP JSON body is bounded by `MCP_MAX_BODY_BYTES` (32 MiB by default). Prefer URL delivery when appropriate. For formatted text use Telegram-compatible HTML or escaped MarkdownV2. Oversized formatted content is rejected; plain text may be truncated.
+
+</details>
+
+<details>
+<summary><strong>Optional streaming document uploads</strong></summary>
+
+The existing Telegram URL/Base64 tools work independently. Streaming is disabled unless `DOCUMENT_UPLOAD_ENABLED=true`. `get_file_transport_capabilities` reports limits; `create_document_upload` reserves an expiring handle bound to the authenticated MCP principal, declared size and SHA-256. PUT original bytes to the returned HTTPS URL with the same authorization and `Content-Type: application/octet-stream`; use `get_document_upload` for progress, then `send_uploaded_document` once. The server deletes the spool after consumption, cancellation or expiry. Do not retry unconfirmed delivery automatically. No arbitrary filesystem or server-side URL fetching is offered. A client that cannot send raw HTTP bytes cannot use this path merely by providing a chat attachment.
+
+Cloud Bot API caps documents at 50 MB. For an explicitly configured local Bot API server, set `TELEGRAM_API_MODE=local` and `TELEGRAM_API_BASE_URL` to its trusted operator-managed origin; presets are `50mb`, `512mib`, `1gib`, or `provider` (maximum 2,000 MB in local mode). Presets are clamped to provider limits. See [Telegram Bot API local mode](https://core.telegram.org/bots/api#using-a-local-bot-api-server) and [migration](https://core.telegram.org/bots/features#local-bot-api): log out of the cloud endpoint before migrating and follow provider rollback guidance. Never switch an active bot automatically. Local API traffic must remain private or use TLS.
+
+Upload metadata and temporary disk spool are single-process and intentionally ephemeral; handles expire on restart and do not alter OAuth state. Ensure sufficient private disk space for `UPLOAD_QUOTA_BYTES`; clean stale temporary directories after abrupt host termination before restarting a direct Node installation. The existing persistent Redis volume must be retained. No companion attachment support is included here.
 
 </details>
 
@@ -164,25 +184,25 @@ See [`.env.example`](.env.example) for supported settings and defaults. The supp
 | `MCP_AUTH_MODE` | OAuth (standard Compose), bearer or local debug noauth |
 | `STATE_STORE` / `REDIS_URL` | Persistent OAuth state configuration |
 
-Use OAuth and HTTPS for remote access. The current OAuth flow is a single-user password gate, not a multi-user identity provider. OAuth codes and refresh tokens are consumed atomically using Redis GETDEL; token keys use SHA-256 fingerprints. Tokens are bound to the MCP resource even when the explicit resource parameter is optional. Retain the Redis volume across upgrades. Do not expose Redis publicly or use noauth for an internet-facing service.
+Use OAuth and HTTPS for remote access. The current OAuth flow is a single-user password gate, not a multi-user identity provider. OAuth codes and refresh tokens are validated before an atomic compare-and-replace transaction; invalid requests do not consume valid grants. Token keys use SHA-256 fingerprints. Tokens are bound to the MCP resource even when the explicit resource parameter is optional. Retain the Redis volume across upgrades. Do not expose Redis publicly or use noauth for an internet-facing service.
 
-The current version permits any browser Origin when the allowlist is empty. Configure explicit trusted origins for browser clients; server-to-server requests may omit Origin. Use a trusted reverse proxy that sanitizes forwarded headers. Keep `.env` and tokens out of source control. For vulnerabilities, use GitHub's private security reporting if enabled or contact the maintainer without posting exploit details publicly.
+The default browser Origin allowlist is `https://chatgpt.com,https://chat.openai.com`. Server-to-server requests may omit Origin. Set `ALLOWED_ORIGINS` to an explicit list for other clients. Set `PUBLIC_BASE_URL` when automatic Coolify discovery is unavailable; only exact `TRUSTED_PROXY_IPS` peers may supply forwarded headers, and those proxies must sanitize them. New authorization grants use PKCE S256. Local `noauth` requires `LOCAL_DEBUG_NOAUTH=true` and a loopback `HOST`. Keep `.env` and tokens out of source control. For vulnerabilities, use GitHub's private security reporting if enabled or contact the maintainer without posting exploit details publicly.
 
 </details>
 
 <details>
 <summary><strong>Local Node.js development</strong></summary>
 
-Requires Node.js 20.11+ (Node.js 22 recommended) and npm.
+Requires Node.js 22.16+ within the Node 22 line and npm. The release branch requires a genuine reviewed `package-lock.json`; do not bypass the missing-lockfile gate.
 
 ```bash
-npm install
+npm ci
 cp .env.example .env
 # Edit .env; use a reachable Redis instance or STATE_STORE=memory for local testing.
 node --env-file=.env main.js
 ```
 
-For direct local development, set `HOST=127.0.0.1` and retain OAuth or a deliberately configured local-only auth mode. In-memory OAuth state is lost on restart.
+For direct local development, set `HOST=127.0.0.1` and retain OAuth or a deliberately configured local-only auth mode. In-memory OAuth state is lost on restart. The unauthenticated smoke test opts into local-only debug mode.
 
 ```bash
 npm run check
@@ -227,3 +247,45 @@ If readiness fails, check required variables and Redis connectivity. If authoriz
 Issues and pull requests are welcome. Use synthetic test data, keep existing integrations backward-compatible, and run the relevant checks. Changes are reviewed through pull requests against `master` and GitHub-hosted CI.
 
 See [CHANGELOG.md](CHANGELOG.md) for version history and [MIT License](LICENSE) for licensing.
+
+<details>
+<summary><strong>Upgrade and OAuth state compatibility</strong></summary>
+
+Retain the existing Redis volume, effective `STATE_PREFIX`, canonical public URL and MCP path. The Compose files explicitly forward these settings and OAuth lifetimes. Before an existing installation is upgraded, compare the effective runtime settings with the proposed configuration; a previously configured but unused ENV value must not silently change the namespace or issuer. On upgrade, the registration index records legacy clients without modifying their values or TTLs. `OAUTH_MAX_CLIENTS` defaults to 2,000 and rejects new allocations rather than evicting active clients. Explicit legacy recovery remains opt-in and now requires a successful login before creating a record. Existing code/refresh records are validated using their stored bindings; legacy refresh records may omit client ID where previously supported. New token exchanges atomically consume the validated grant and write the new token pair. Do not enable strict resource mode without checking the client. Back up Redis before migration and test the same issuer/resource after upgrade. No live migration has been verified yet.
+
+</details>
+
+<details>
+<summary><strong>Routing and pause behavior</strong></summary>
+
+`send_routed_notification` explicitly targets Telegram, companion, or both. Existing Telegram-only send tools remain independent. Companion group pause and direct device pause are independent; queued alerts suppressed during a pause are not replayed when it expires. For interactive requests, optional escalation can select a different eligible device set or an explicitly configured Telegram chat; it never creates another decision or extends the original expiry. The server distinguishes queued/accepted/received/displayed and suppressed states.
+
+</details>
+
+<details>
+<summary><strong>Native downloads and updates (after stable v1.0.0 is published)</strong></summary>
+
+- [Android APK](https://github.com/lgg/mcp-telegram-notifier/releases/latest/download/MCP-Notifier-Android.apk)
+- [Import into Obtainium](https://apps.obtainium.imranr.dev/redirect?r=obtainium://app/%7B%22id%22%3A%22space.mcpnotifier%22%2C%22url%22%3A%22https%3A%2F%2Fgithub.com%2Flgg%2Fmcp-telegram-notifier%22%2C%22author%22%3A%22lgg%22%2C%22name%22%3A%22MCP%20Notifier%22%7D)
+- [Windows x64 Portable ZIP](https://github.com/lgg/mcp-telegram-notifier/releases/latest/download/MCP-Notifier-Windows-x64-Portable.zip)
+- [Component version and checksum manifest](https://github.com/lgg/mcp-telegram-notifier/releases/latest/download/component-manifest.json)
+
+Extract the Windows ZIP into its own folder and launch McpNotifier.exe. Android uses the same application ID, but changed APKs are signed with a fresh disposable certificate generated in hosted CI (no signing secrets or paid account). If the certificate differs, Android requires uninstall/reinstall: export presets/settings first, then pair again; local history may be lost. Unchanged APKs are republished exactly, with no signing or rebuild. Obtainium can track versions/downloads but cannot bypass Android's signature checks. In Obtainium, add `https://github.com/lgg/mcp-telegram-notifier`, select the Android APK asset and use the installed APK version rather than the repository release tag as the component version. The latest stable release always carries both verified packages, even when only one changes. These URLs are intentionally inactive until the initial stable release exists.
+
+</details>
+
+<details>
+<summary><strong>Pairing invitations</strong></summary>
+
+`create_pairing_invitation` returns an 8-digit code and a single-use high-entropy link. `include_qr=true` generates an offline PNG; `telegram_delivery=qr|link|both` with `confirmed=true` optionally sends the invitation only to a configured allowed chat. No external QR service is used. Treat the invitation as a credential, verify the displayed HTTPS server, and redeem it within five minutes. Either method consumes the same reservation. If the device camera cannot open the unverified custom scheme, paste the link in the app or use the manual code. `revoke_pairing_invitation` cancels an unused invitation. Provider acceptance is not evidence that a device paired.
+
+</details>
+
+The streaming transport is exercised by a synthetic spool-to-loopback HTTP fixture at 15 MiB, 50 MB, 512 MiB and 1 GiB. The fixture checks the exact document SHA-256, multipart framing, content length, bounded memory and single-use upload reservation; it does not depend on a live Telegram bot or promise an MCP attachment size. Successful file/photo sends expose the provider's `file_id` when returned, for reuse with the same bot.
+
+<details>
+<summary>Streaming spool crash recovery</summary>
+
+The runtime image creates a private, container-local `notifier-upload-spool` directory. When streaming is enabled, startup removes abandoned upload directories from that exclusive spool before accepting new reservations. It refuses insecure permissions or a symlink root and never follows a symlink to another directory. **Do not mount or share this spool across running instances.** Outside Docker, the default system temporary-directory mode never sweeps other processes' directories. An operator can explicitly set `NOTIFIER_UPLOAD_EXCLUSIVE_SPOOL` to a private absolute directory named `notifier-upload-spool` used exclusively by one process. Do not point it at existing data. Crash recovery intentionally invalidates old upload handles; it never resends a document.
+
+</details>

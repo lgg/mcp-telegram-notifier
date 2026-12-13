@@ -1,0 +1,33 @@
+import { DOCUMENT_UPLOAD_ENABLED, DOCUMENT_CAPABILITIES, UPLOAD_QUOTA_BYTES, UPLOAD_TTL_SECONDS, isOriginAllowed, getCorsHeaders } from "./config.js";
+import { UploadStore, UploadError } from "./upload-store.js";
+import { authorizedPrincipal, unauthorizedHeaders } from "./oauth.js";
+import { writeJson } from "./http-utils.js";
+
+const exclusiveSpool=process.env.NOTIFIER_UPLOAD_EXCLUSIVE_SPOOL;
+export const uploads = DOCUMENT_UPLOAD_ENABLED ? new UploadStore({ maxBytes: DOCUMENT_CAPABILITIES.documentBytes, quotaBytes: UPLOAD_QUOTA_BYTES, ttlMs: UPLOAD_TTL_SECONDS * 1000, ...(exclusiveSpool?{spoolBase:exclusiveSpool,exclusiveSpool:true}:{}) }) : null;
+
+export async function handleUploadHttp(req, res, path) {
+  if (!uploads) return writeJson(res, 404, { ok: false, error: "Not found." });
+  const cors = getCorsHeaders(req);
+  if (!isOriginAllowed(req)) return writeJson(res, 403, { ok: false, error: "Origin is not allowed." });
+  if (req.method === "OPTIONS") {
+    res.writeHead(204, { ...cors, "access-control-allow-methods": "GET,PUT,DELETE,OPTIONS" }); return res.end();
+  }
+  const owner = await authorizedPrincipal(req);
+  if (!owner) return writeJson(res, 401, { ok: false, error: "Unauthorized." }, { ...unauthorizedHeaders(req, cors), connection: "close" });
+  const match = /^\/uploads\/([a-f0-9]{48})$/.exec(path);
+  if (!match) return writeJson(res, 404, { ok: false, error: "Not found." }, cors);
+  const id = match[1];
+  try {
+    let result;
+    if (req.method === "PUT") {
+      if (String(req.headers["content-type"] || "").split(";")[0].trim().toLowerCase() !== "application/octet-stream") return writeJson(res, 415, { ok: false, error: "Use application/octet-stream." }, { ...cors, connection: "close" });
+      result = await uploads.put(owner, id, req);
+    } else if (req.method === "GET") result = uploads.status(owner, id);
+    else if (req.method === "DELETE") result = await uploads.cancel(owner, id);
+    else return writeJson(res, 405, { ok: false, error: "Method not allowed." }, { ...cors, allow: "GET,PUT,DELETE,OPTIONS" });
+    if (!res.destroyed) return writeJson(res, 200, { ok: true, ...result }, cors);
+  } catch (error) {
+    if (!res.destroyed && !res.headersSent) return writeJson(res, error instanceof UploadError ? error.status : 500, { ok: false, error: error instanceof UploadError ? error.message : "Upload operation failed." }, { ...cors, connection: "close" });
+  }
+}

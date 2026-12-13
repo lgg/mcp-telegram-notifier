@@ -1,0 +1,551 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://mcp-notifier.example/protocol/v1",
+  "title": "MCP Notifier companion v1",
+  "type": "object",
+  "required": [
+    "protocol_version",
+    "server_time",
+    "device",
+    "events"
+  ],
+  "properties": {
+    "protocol_version": {
+      "const": 1
+    },
+    "server_time": {
+      "type": "integer"
+    },
+    "device": {
+      "$ref": "#/$defs/device"
+    },
+    "events": {
+      "type": "array",
+      "maxItems": 512,
+      "items": {
+        "$ref": "#/$defs/event"
+      }
+    }
+  },
+  "$defs": {
+    "device": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "platform",
+        "types",
+        "paused_until"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "platform": {
+          "enum": [
+            "android",
+            "windows"
+          ]
+        },
+        "types": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "notification",
+              "confirmation",
+              "choice",
+              "text"
+            ]
+          }
+        },
+        "paused_until": {
+          "type": "integer",
+          "minimum": -1
+        },
+        "reception_enabled": {
+          "type": "boolean"
+        },
+        "local_types": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "notification",
+              "confirmation",
+              "choice",
+              "text"
+            ]
+          }
+        },
+        "effective_types": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "notification",
+              "confirmation",
+              "choice",
+              "text"
+            ]
+          }
+        },
+        "admin": {
+          "type": "boolean"
+        },
+        "direct_paused_until": {
+          "type": "integer",
+          "minimum": -1
+        }
+      }
+    },
+    "event": {
+      "type": "object",
+      "required": [
+        "id",
+        "type",
+        "title",
+        "body",
+        "revision",
+        "expires_at",
+        "state",
+        "receipt",
+        "created_at"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "type": {
+          "enum": [
+            "notification",
+            "confirmation",
+            "choice",
+            "text"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "body": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "expires_at": {
+          "type": "integer"
+        },
+        "state": {
+          "enum": [
+            "pending",
+            "answered",
+            "cancelled",
+            "expired"
+          ]
+        },
+        "receipt": {
+          "$ref": "#/$defs/receipt"
+        },
+        "choices": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 6,
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "label"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              }
+            }
+          }
+        },
+        "decision": {
+          "type": "object",
+          "required": [
+            "kind",
+            "at"
+          ],
+          "properties": {
+            "kind": {
+              "enum": [
+                "approve",
+                "reject",
+                "clarify",
+                "choice",
+                "text"
+              ]
+            },
+            "at": {
+              "type": "integer"
+            }
+          }
+        },
+        "resource_url": {
+          "type": "string",
+          "format": "uri"
+        },
+        "chat_url": {
+          "type": "string",
+          "format": "uri"
+        },
+        "progress": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "reminder_at": {
+          "type": "integer"
+        },
+        "created_at": {
+          "type": "integer"
+        },
+        "source": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "project": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "task": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "context": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "correlation_id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "action": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "risk": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "status": {
+          "enum": [
+            "ok",
+            "warning",
+            "error",
+            "info"
+          ]
+        },
+        "preset_id": {
+          "type": "string",
+          "maxLength": 128
+        }
+      }
+    },
+    "receipt": {
+      "type": "object",
+      "required": [
+        "state",
+        "at"
+      ],
+      "properties": {
+        "state": {
+          "enum": [
+            "queued",
+            "received",
+            "displayed",
+            "playback_completed",
+            "playback_failed",
+            "suppressed",
+            "acknowledged",
+            "expired"
+          ]
+        },
+        "at": {
+          "type": "integer"
+        },
+        "acknowledged_at": {
+          "type": "integer"
+        },
+        "playback": {
+          "type": "object",
+          "required": [
+            "state",
+            "at"
+          ],
+          "properties": {
+            "state": {
+              "enum": [
+                "playback_completed",
+                "playback_failed",
+                "playback_stopped"
+              ]
+            },
+            "at": {
+              "type": "integer"
+            }
+          }
+        }
+      }
+    },
+    "pair_request": {
+      "type": "object",
+      "required": [
+        "name",
+        "platform",
+        "protocol_version"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "platform": {
+          "enum": [
+            "android",
+            "windows"
+          ]
+        },
+        "protocol_version": {
+          "const": 1
+        },
+        "types": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "notification",
+              "confirmation",
+              "choice",
+              "text"
+            ]
+          }
+        },
+        "code": {
+          "type": "string",
+          "pattern": "^[0-9]{8}$"
+        },
+        "invitation_token": {
+          "type": "string",
+          "pattern": "^npi_[a-f0-9]{64}$"
+        }
+      },
+      "oneOf": [
+        {
+          "required": [
+            "code"
+          ],
+          "not": {
+            "required": [
+              "invitation_token"
+            ]
+          }
+        },
+        {
+          "required": [
+            "invitation_token"
+          ],
+          "not": {
+            "required": [
+              "code"
+            ]
+          }
+        }
+      ]
+    },
+    "pair_result": {
+      "type": "object",
+      "required": [
+        "protocol_version",
+        "device",
+        "token"
+      ],
+      "properties": {
+        "protocol_version": {
+          "const": 1
+        },
+        "device": {
+          "$ref": "#/$defs/device"
+        },
+        "token": {
+          "type": "string",
+          "pattern": "^ndv_[a-f0-9]{64}$"
+        }
+      }
+    },
+    "device_group": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "device_ids",
+        "paused_until"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "device_ids": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
+        },
+        "paused_until": {
+          "type": "integer",
+          "minimum": -1
+        }
+      }
+    },
+    "routing_profile": {
+      "type": "object",
+      "required": [
+        "id",
+        "name",
+        "device_ids",
+        "group_ids",
+        "types"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "device_ids": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
+        },
+        "group_ids": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": {
+            "type": "string"
+          }
+        },
+        "types": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "notification",
+              "confirmation",
+              "choice",
+              "text"
+            ]
+          }
+        },
+        "eligible_by_type": {
+          "type": "object",
+          "properties": {
+            "notification": {
+              "type": "array",
+              "maxItems": 32,
+              "uniqueItems": true,
+              "items": {
+                "type": "string"
+              }
+            },
+            "confirmation": {
+              "type": "array",
+              "maxItems": 32,
+              "uniqueItems": true,
+              "items": {
+                "type": "string"
+              }
+            },
+            "choice": {
+              "type": "array",
+              "maxItems": 32,
+              "uniqueItems": true,
+              "items": {
+                "type": "string"
+              }
+            },
+            "text": {
+              "type": "array",
+              "maxItems": 32,
+              "uniqueItems": true,
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "management_config": {
+      "type": "object",
+      "required": [
+        "revision",
+        "devices",
+        "groups",
+        "profiles",
+        "active_profile"
+      ],
+      "properties": {
+        "revision": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "server_time": {
+          "type": "integer"
+        },
+        "devices": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/device"
+          }
+        },
+        "groups": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/device_group"
+          }
+        },
+        "profiles": {
+          "type": "array",
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/routing_profile"
+          }
+        },
+        "active_profile": {
+          "type": "string"
+        }
+      }
+    }
+  }
+}

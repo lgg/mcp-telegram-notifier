@@ -8,6 +8,7 @@ const child = spawn(process.execPath, ["main.js"], {
     PORT: port,
     HOST: "127.0.0.1",
     MCP_AUTH_MODE: "noauth",
+    LOCAL_DEBUG_NOAUTH: "true",
     TELEGRAM_BOT_TOKEN: "",
     DEFAULT_CHAT_ID: "",
     ALLOWED_CHAT_IDS: "",
@@ -65,6 +66,8 @@ try {
     throw new Error(`/ready should be 503 without Telegram env, got ${ready.status}`);
   }
 
+  const rejected = await fetch(`${baseUrl}/mcp`, { method: "POST", headers: { origin: "https://untrusted.example" } });
+  if (rejected.status !== 403) throw new Error(`Untrusted origin accepted: ${rejected.status}`);
   const init = await postMcp({
     jsonrpc: "2.0",
     id: 1,

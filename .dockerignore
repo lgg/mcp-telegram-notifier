@@ -11,3 +11,21 @@ yarn-error.log*
 coverage
 dist
 telegram-notifier-mcp.zip
+
+android/
+desktop/
+apple/
+**/.gradle/
+**/build/
+**/bin/
+**/obj/
+**/*.apk
+**/*.jks
+**/*.keystore
+
+# Documentation and test-only sources never enter the runtime build context.
+**/*.md
+**/*.rst
+**/*.adoc
+docs/
+tests/

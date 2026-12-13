@@ -1,67 +1,544 @@
-name: Smoke
+name: Final candidate
 
 on:
-  pull_request:
-    branches: [master]
+  push:
+    branches: ['release/v*']
+    paths: [.github/prepare-lockfile-request.json, .github/final-candidate-request.json, .github/android-apk-request.json, .github/publication-request.json]
   workflow_dispatch:
+    inputs:
+      operation:
+        description: Final candidate, Android test APK, preparation or publication
+        type: choice
+        options: [final, android-apk, prepare-lockfile, publish]
+        default: final
+      candidate_sha:
+        description: Exact immutable release candidate SHA
+        required: true
+        type: string
+      previous_release_tag:
+        description: Optional trusted stable tag with verified component manifest
+        required: false
+        type: string
+      publication_run_id:
+        description: Original successful verification run (publish only)
+        type: string
+        required: false
+      publication_source_sha:
+        description: Original verified SHA (publish only)
+        type: string
+        required: false
+      publication_tag:
+        description: Stable tag (publish only)
+        type: string
+        required: false
+      deployed_server_digest:
+        description: Verified active server digest (native-only publication)
+        type: string
+        required: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: smoke-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: final-candidate-${{ github.repository }}
+  cancel-in-progress: false
 
 jobs:
-  node-check:
+  plan:
+    if: ((github.event_name == 'push' && github.event.head_commit.message == 'Request final release candidate verification') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'final')) && github.actor == github.repository_owner && startsWith(github.ref, 'refs/heads/release/')
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      server: ${{ steps.plan.outputs.server_affected }}
+      android: ${{ steps.plan.outputs.android_affected }}
+      windows: ${{ steps.plan.outputs.windows_affected }}
+      server_digest: ${{ steps.plan.outputs.server_digest }}
+      android_digest: ${{ steps.plan.outputs.android_digest }}
+      windows_digest: ${{ steps.plan.outputs.windows_digest }}
+      previous_tag: ${{ steps.plan.outputs.previous_tag }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - name: Verify candidate and plan component work
+        id: plan
+        env:
+          CANDIDATE_SHA: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
+          PREVIOUS_TAG: ${{ inputs.previous_release_tag }}
+          GH_TOKEN: ${{ github.token }}
+          PLAN_FILE: ${{ runner.temp }}/reuse/plan.json
+          REUSE_DIR: ${{ runner.temp }}/reuse
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$CANDIDATE_SHA" == "$GITHUB_SHA" && "$CANDIDATE_SHA" == "$(git rev-parse HEAD)" ]]
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            [[ "$(git diff-tree --no-commit-id --name-only -r HEAD)" == .github/final-candidate-request.json ]]
+            PREVIOUS_TAG="$(node --input-type=module -e 'import {readFileSync} from "node:fs";import {execFileSync} from "node:child_process";const x=JSON.parse(readFileSync(".github/final-candidate-request.json","utf8"));const parent=execFileSync("git",["rev-parse","HEAD^"],{encoding:"utf8"}).trim();if(x.schema!==1||x.operation!=="final"||x.sourceSha!==parent||typeof (x.previousReleaseTag??"")!=="string"||!/^([A-Za-z0-9._-]+)?$/.test(x.previousReleaseTag??""))throw Error("Invalid final request");process.stdout.write(x.previousReleaseTag??"")')"
+          fi
+          [[ "$PREVIOUS_TAG" =~ ^([A-Za-z0-9._-]+)?$ ]]
+          if [[ -z "$PREVIOUS_TAG" ]]; then
+            if latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null)"; then
+              if [[ "$latest" =~ ^((server|android|windows)-)?v[1-9][0-9]*\. ]]; then PREVIOUS_TAG="$latest"; fi
+            else
+              stable="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq '.[] | select(.draft==false and .prerelease==false) | .tag_name')"
+              if grep -Eq '^((server|android|windows)-)?v[1-9][0-9]*\.' <<< "$stable"; then echo "Stable channel lookup failed" >&2; exit 1; fi
+            fi
+          fi
+          printf 'previous_tag=%s\n' "$PREVIOUS_TAG" >> "$GITHUB_OUTPUT"
+          if [[ -n "$PREVIOUS_TAG" ]]; then
+            [[ "$PREVIOUS_TAG" =~ ^[A-Za-z0-9._-]+$ ]]
+            gh release view "$PREVIOUS_TAG" --json isDraft,isPrerelease --jq 'select(.isDraft==false and .isPrerelease==false)' | grep -q .
+            gh release download "$PREVIOUS_TAG" --pattern component-manifest.json --dir "$RUNNER_TEMP"
+            export PREVIOUS_MANIFEST="$RUNNER_TEMP/component-manifest.json"
+          fi
+          mkdir -p "$REUSE_DIR"
+          GITHUB_OUTPUT= node scripts/component-digests.mjs
+          node scripts/release/reuse-components.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-plan
+          path: ${{ runner.temp }}/reuse/
+          if-no-files-found: error
+      - name: Verify release orchestration policy (no application build)
+        run: node --test tests/component-digests.test.js tests/publication-policy.test.js tests/component-reuse.test.js
+      - name: Scan tracked source and history for secrets
+        run: bash scripts/release/check-secrets.sh
+
+  server:
+    needs: plan
+    if: needs.plan.outputs.server == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
     services:
       redis:
         image: redis:7-alpine
-        ports:
-          - 6379:6379
+        ports: [6379:6379]
         options: >-
           --health-cmd "redis-cli ping"
           --health-interval 10s
           --health-timeout 3s
           --health-retries 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          node-version: 22
-      - run: npm install --no-audit --no-fund
+          ref: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - run: node scripts/release/validate-lockfile.mjs
+      - run: npm ci --no-audit --no-fund
+      - run: npm audit --omit=dev --audit-level=high
       - run: npm run check
-      - if: ${{ !cancelled() }}
-        run: npm run smoke:telegram-helpers
-      - if: ${{ !cancelled() }}
-        run: npm run smoke:server
-      - if: ${{ !cancelled() }}
-        run: npm run smoke:oauth
-      - if: ${{ !cancelled() }}
-        run: STATE_STORE=redis REDIS_URL=redis://127.0.0.1:6379/0 OAUTH_SMOKE_PORT=18789 npm run smoke:oauth
+      - run: node --test $(find tests -maxdepth 1 -name '*.test.js' ! -name 'component-digests.test.js' ! -name 'publication-policy.test.js' ! -name 'component-reuse.test.js' | sort)
+      - run: npm run smoke:telegram-helpers
+      - run: npm run smoke:server
+      - run: npm run smoke:oauth
+      - run: STATE_STORE=redis REDIS_URL=redis://127.0.0.1:6379/0 OAUTH_SMOKE_PORT=18789 npm run smoke:oauth
+      - run: REDIS_URL=redis://127.0.0.1:6379/0 node scripts/smoke-companions.mjs
+      - name: Build once and test the exact local image
+        env:
+          TELEGRAM_BOT_TOKEN: ci-placeholder
+          DEFAULT_CHAT_ID: '123'
+          OAUTH_LOGIN_PASSWORD: ci-placeholder-password
+          PUBLIC_BASE_URL: https://notifier.example.test
+          STATE_PREFIX: 'fixture-compose:'
+          INPUT_DIGEST: ${{ needs.plan.outputs.server_digest }}
+        run: |
+          set -euo pipefail
+          [[ "$INPUT_DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          image="ghcr.io/lgg/mcp-telegram-notifier:input-$INPUT_DIGEST"
+          docker build --label org.opencontainers.image.source=https://github.com/lgg/mcp-telegram-notifier --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$image" .
+          printf 'services:\n  telegram-notifier-mcp:\n    image: %s\n    pull_policy: never\n' "$image" > "$RUNNER_TEMP/compose-ci.yml"
+          docker compose -f docker-compose.coolify.yml -f "$RUNNER_TEMP/compose-ci.yml" config --quiet
+          docker compose -f docker-compose.coolify.yml -f "$RUNNER_TEMP/compose-ci.yml" up --no-build --wait --wait-timeout 90
+          docker compose -f docker-compose.coolify.yml -f "$RUNNER_TEMP/compose-ci.yml" exec -T telegram-notifier-mcp node --input-type=module -e 'const r = await fetch("http://127.0.0.1:8787/.well-known/oauth-authorization-server"); if (!r.ok || !(await r.json()).token_endpoint) throw new Error("OAuth discovery unavailable"); if(process.env.STATE_PREFIX !== "fixture-compose:") throw new Error("State namespace not forwarded");'
+      - if: always()
+        env:
+          TELEGRAM_BOT_TOKEN: ci-placeholder
+          DEFAULT_CHAT_ID: '123'
+          OAUTH_LOGIN_PASSWORD: ci-placeholder-password
+          PUBLIC_BASE_URL: https://notifier.example.test
+          STATE_PREFIX: 'fixture-compose:'
+        run: |
+          if [[ -f "$RUNNER_TEMP/compose-ci.yml" ]]; then
+            docker compose -f docker-compose.coolify.yml -f "$RUNNER_TEMP/compose-ci.yml" down -v
+          fi
+      # component-evidence-only
+      - name: Retain the tested image before registry publication
+        env:
+          INPUT_DIGEST: ${{ needs.plan.outputs.server_digest }}
+        run: |
+          set -euo pipefail
+          [[ "$INPUT_DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          dir="$RUNNER_TEMP/tested-server"
+          mkdir -p "$dir"
+          image="ghcr.io/lgg/mcp-telegram-notifier:input-$INPUT_DIGEST"
+          docker image inspect --format '{{.Id}}' "$image" > "$dir/image-id"
+          docker save "$image" | gzip -1 > "$dir/image.tar.gz"
+          (cd "$dir" && sha256sum image.tar.gz image-id > SHA256SUMS)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: tested-server-${{ needs.plan.outputs.server_digest }}
+          path: ${{ runner.temp }}/tested-server/
+          if-no-files-found: error
+          retention-days: 7
 
-  docker-build:
+  server_publish:
+    needs: [plan, server]
+    if: needs.plan.outputs.server == 'true' && needs.server.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: tested-server-${{ needs.plan.outputs.server_digest }}
+          path: ${{ runner.temp }}/tested-server
+      - name: Restore exact tested image (no build)
+        env:
+          INPUT_DIGEST: ${{ needs.plan.outputs.server_digest }}
+        run: |
+          set -euo pipefail
+          [[ "$INPUT_DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          cd "$RUNNER_TEMP/tested-server"
+          sha256sum --strict -c SHA256SUMS
+          docker load -i image.tar.gz
+          image="ghcr.io/lgg/mcp-telegram-notifier:input-$INPUT_DIGEST"
+          [[ "$(docker image inspect --format '{{.Id}}' "$image")" == "$(cat image-id)" ]]
+      - name: Push the already tested image to GHCR (no rebuild)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_DIGEST: ${{ needs.plan.outputs.server_digest }}
+        run: |
+          set -euo pipefail
+          image="ghcr.io/lgg/mcp-telegram-notifier:input-$INPUT_DIGEST"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io >/dev/null' EXIT
+          docker push "$image" | tee "$RUNNER_TEMP/ghcr-push.log"
+          digest="$(sed -nE 's/.*digest: (sha256:[a-f0-9]{64}).*/\1/p' "$RUNNER_TEMP/ghcr-push.log")"
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          echo "SERVER_IMAGE=ghcr.io/lgg/mcp-telegram-notifier@$digest" >> "$GITHUB_ENV"
+      # component-evidence-only
+      - name: Record verified server inputs
+        run: |
+          mkdir -p "$RUNNER_TEMP/server-proof"
+          node scripts/release/component-proof.mjs server '${{ needs.plan.outputs.server_digest }}' "$RUNNER_TEMP/server-proof"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: component-proof-server-${{ needs.plan.outputs.server_digest }}
+          path: ${{ runner.temp }}/server-proof/
+          if-no-files-found: error
+          retention-days: 90
+
+  android:
+    needs: plan
+    if: needs.plan.outputs.android == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: node --test android/ci/sideload-signing.test.js
+      - name: Build and verify signed APK
+        working-directory: android
+        run: |
+          set -euo pipefail
+          signing_dir="$(mktemp -d "$RUNNER_TEMP/notifier-signing.XXXXXX")"
+          trap 'rm -rf "$signing_dir"' EXIT
+          source ../scripts/release/prepare-sideload-signing.sh "$signing_dir"
+          printf '%s\n' "$ANDROID_CERT_SHA256" > "$RUNNER_TEMP/notifier-cert.sha256"
+          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          bash ci/ensure-sdk.sh
+          ./gradlew --no-daemon testReleaseUnitTest lintRelease assembleRelease
+          mkdir -p "$RUNNER_TEMP/android"
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/android/MCP-Notifier-Android.apk"
+          bash ../scripts/release/verify-android.sh "$RUNNER_TEMP/android/MCP-Notifier-Android.apk"
+          cd "$RUNNER_TEMP/android"
+          sha256sum MCP-Notifier-Android.apk > MCP-Notifier-Android.apk.sha256
+      # component-evidence-only
+      - name: Retain Android lint report on failure
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-lint-report-${{ github.run_attempt }}
+          path: android/app/build/intermediates/lint_intermediate_text_report/release/lintReportRelease/lint-results-release.txt
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Record verified Android artifact
+        run: ANDROID_CERT_SHA256="$(cat "$RUNNER_TEMP/notifier-cert.sha256")" node scripts/release/component-proof.mjs android '${{ needs.plan.outputs.android_digest }}' "$RUNNER_TEMP/android"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          retention-days: 90
+          name: component-proof-android-${{ needs.plan.outputs.android_digest }}
+          path: ${{ runner.temp }}/android/
+          if-no-files-found: error
+
+  windows:
+    needs: plan
+    if: needs.plan.outputs.windows == 'true'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+        with:
+          dotnet-version: '8.0.x'
+      - name: Verify and package Windows Portable
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet test desktop/windows/McpNotifier.Tests/McpNotifier.Tests.csproj -c Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          dotnet publish desktop/windows/McpNotifier/McpNotifier.csproj -c Release -r win-x64 --self-contained true -o "$env:RUNNER_TEMP/portable"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Test-Path "$env:RUNNER_TEMP/portable/McpNotifier.exe")) { throw "Portable executable missing" }
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/windows" | Out-Null
+          $zip = "$env:RUNNER_TEMP/windows/MCP-Notifier-Windows-x64-Portable.zip"
+          Compress-Archive -Path "$env:RUNNER_TEMP/portable/*" -DestinationPath $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  MCP-Notifier-Windows-x64-Portable.zip" | Set-Content "$zip.sha256" -Encoding ascii
+      # component-evidence-only
+      - name: Record verified Windows artifact
+        shell: pwsh
+        run: node scripts/release/component-proof.mjs windows '${{ needs.plan.outputs.windows_digest }}' "$env:RUNNER_TEMP/windows"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          retention-days: 90
+          name: component-proof-windows-${{ needs.plan.outputs.windows_digest }}
+          path: ${{ runner.temp }}/windows/
+          if-no-files-found: error
+
+
+  prepare_lockfile:
+    name: Prepare npm lockfile (no CI tests or builds)
+    if: ((github.event_name == 'push' && github.event.head_commit.message == 'Request registry-only dependency preparation') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'prepare-lockfile')) && github.actor == github.repository_owner && startsWith(github.ref, 'refs/heads/release/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    env:
-      TELEGRAM_BOT_TOKEN: ci-placeholder
-      DEFAULT_CHAT_ID: '123'
-      OAUTH_LOGIN_PASSWORD: ci-placeholder-password
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
-      - run: docker compose -f docker-compose.coolify.yml config --quiet
-      - run: docker compose -f docker-compose.coolify.yml up --build --wait --wait-timeout 90
-      - name: Verify OAuth discovery in the built image
-        run: >-
-          docker compose -f docker-compose.coolify.yml exec -T telegram-notifier-mcp
-          node --input-type=module -e 'const r = await fetch("http://127.0.0.1:8787/.well-known/oauth-authorization-server"); if (!r.ok || !(await r.json()).token_endpoint) throw new Error("OAuth discovery unavailable");'
-      - if: failure()
-        run: docker compose -f docker-compose.coolify.yml logs --no-color --tail 100
-      - if: failure()
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
+          fetch-depth: 2
+          persist-credentials: true
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - name: Resolve authentic registry lockfile and fast-forward release branch
+        env:
+          CANDIDATE_SHA: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
         run: |
-          id=$(docker compose -f docker-compose.coolify.yml ps -a -q telegram-notifier-mcp)
-          if [ -n "$id" ]; then docker inspect --format '{{json .State.Health}}' "$id"; fi
-      - if: always()
-        run: docker compose -f docker-compose.coolify.yml down -v
+          set -euo pipefail
+          [[ "$CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$CANDIDATE_SHA" == "$GITHUB_SHA" && "$CANDIDATE_SHA" == "$(git rev-parse HEAD)" ]]
+          [[ "$GITHUB_REF" == refs/heads/release/* ]]
+          [[ "$(git ls-remote --exit-code origin "$GITHUB_REF" | cut -f1)" == "$CANDIDATE_SHA" ]]
+          [[ -z "$(git status --porcelain)" ]]
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            [[ "$(git diff-tree --no-commit-id --name-only -r HEAD)" == .github/prepare-lockfile-request.json ]]
+            node --input-type=module -e 'import {readFileSync} from "node:fs";import {execFileSync} from "node:child_process";const x=JSON.parse(readFileSync(".github/prepare-lockfile-request.json","utf8"));const parent=execFileSync("git",["rev-parse","HEAD^"],{encoding:"utf8"}).trim();if(x.schema!==1||x.operation!=="prepare-lockfile"||x.sourceSha!==parent)throw Error("Invalid preparation request")'
+          fi
+          bash scripts/release/prepare-lockfile.sh
+          node scripts/release/validate-lockfile.mjs
+          git add -- package-lock.json
+          if git diff --cached --quiet; then
+            echo "Existing reviewed-format lockfile retained; nothing to commit."
+            exit 0
+          fi
+          [[ "$(git diff --cached --name-only)" == package-lock.json ]]
+          [[ -z "$(git diff --name-only)" ]]
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Prepare registry-resolved npm lockfile'
+          git push origin "HEAD:$GITHUB_REF"
+          echo "Lockfile prepared. Review exact dependencies and candidate SHA before final verification."
+
+  android_apk:
+    name: Android installable APK (no signing secrets)
+    if: ((github.event_name == 'push' && github.event.head_commit.message == 'Request installable Android test APK') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'android-apk')) && github.actor == github.repository_owner && startsWith(github.ref, 'refs/heads/release/')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Confirm exact source
+        env:
+          CANDIDATE_SHA: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$CANDIDATE_SHA" == "$GITHUB_SHA" && "$CANDIDATE_SHA" == "$(git rev-parse HEAD)" ]]
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            [[ "$(git diff-tree --no-commit-id --name-only -r HEAD)" == .github/android-apk-request.json ]]
+            node --input-type=module -e 'import {readFileSync} from "node:fs";import {execFileSync} from "node:child_process";const x=JSON.parse(readFileSync(".github/android-apk-request.json","utf8"));if(x.schema!==1||x.operation!=="android-apk"||x.sourceSha!==execFileSync("git",["rev-parse","HEAD^"],{encoding:"utf8"}).trim())throw Error("Invalid Android APK request")'
+          fi
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build installable test APK
+        working-directory: android
+        run: |
+          set -euo pipefail
+          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          bash ci/ensure-sdk.sh
+          ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk"
+          badging="$("$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk")"
+          grep -q "^package: name='space.mcpnotifier.preview'" <<< "$badging"
+          mkdir -p "$RUNNER_TEMP/installable"
+          cp "$apk" "$RUNNER_TEMP/installable/MCP-Notifier-Android-Test.apk"
+          cd "$RUNNER_TEMP/installable"
+          sha256sum MCP-Notifier-Android-Test.apk > MCP-Notifier-Android-Test.apk.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-installable-${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
+          path: ${{ runner.temp }}/installable/
+          if-no-files-found: error
+          retention-days: 7
+
+  seal:
+    needs: [plan, server, server_publish, android, windows]
+    if: always() && needs.plan.result == 'success' && (needs.server.result == 'success' || needs.server.result == 'skipped') && (needs.server_publish.result == 'success' || needs.server_publish.result == 'skipped') && (needs.android.result == 'success' || needs.android.result == 'skipped') && (needs.windows.result == 'success' || needs.windows.result == 'skipped')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: release-plan
+          path: ${{ runner.temp }}/sealed
+      - if: needs.plan.outputs.server == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: component-proof-server-${{ needs.plan.outputs.server_digest }}
+          path: ${{ runner.temp }}/sealed
+      - if: needs.plan.outputs.android == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: component-proof-android-${{ needs.plan.outputs.android_digest }}
+          path: ${{ runner.temp }}/sealed
+      - if: needs.plan.outputs.windows == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: component-proof-windows-${{ needs.plan.outputs.windows_digest }}
+          path: ${{ runner.temp }}/sealed
+      - name: Verify unchanged artifacts and seal candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS_TAG: ${{ needs.plan.outputs.previous_tag }}
+          CANDIDATE_SHA: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
+          SEALED_DIR: ${{ runner.temp }}/sealed
+          SERVER_RESULT: ${{ needs.server_publish.result }}
+          ANDROID_RESULT: ${{ needs.android.result }}
+          WINDOWS_RESULT: ${{ needs.windows.result }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$PREVIOUS_TAG" ]]; then
+            gh release download "$PREVIOUS_TAG" --pattern component-manifest.json --dir "$RUNNER_TEMP"
+            export PREVIOUS_MANIFEST="$RUNNER_TEMP/component-manifest.json"
+            if [[ "$ANDROID_RESULT" == skipped && ! -f "$SEALED_DIR/MCP-Notifier-Android.apk" ]]; then
+              gh release download "$PREVIOUS_TAG" --pattern MCP-Notifier-Android.apk --pattern MCP-Notifier-Android.apk.sha256 --dir "$SEALED_DIR"
+            fi
+            if [[ "$WINDOWS_RESULT" == skipped && ! -f "$SEALED_DIR/MCP-Notifier-Windows-x64-Portable.zip" ]]; then
+              gh release download "$PREVIOUS_TAG" --pattern MCP-Notifier-Windows-x64-Portable.zip --pattern MCP-Notifier-Windows-x64-Portable.zip.sha256 --dir "$SEALED_DIR"
+            fi
+          fi
+          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          bash android/ci/ensure-sdk.sh
+          node scripts/release/seal-candidate.mjs
+          export ANDROID_CERT_SHA256="$(node -p 'require(process.env.SEALED_DIR+"/component-manifest.json").components.android.certificate_sha256')"
+          bash scripts/release/verify-android.sh "$SEALED_DIR/MCP-Notifier-Android.apk"
+          # Anonymous registry check: private/missing packages block sealing, not reuse of successful component jobs.
+          image="$(node -p 'require(process.env.SEALED_DIR+"/component-manifest.json").components.server.image')"
+          bash scripts/release/check-public-image.sh "$image"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verified-release-${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
+          path: ${{ runner.temp }}/sealed
+          if-no-files-found: error
+
+  publish:
+    name: Publish previously verified artifacts (no build)
+    if: ((github.event_name == 'push' && github.event.head_commit.message == 'Request verified release publication') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'publish')) && github.actor == github.repository_owner && startsWith(github.ref, 'refs/heads/release/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
+      - name: Publish exact verified assets without application checks or builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUEST_SHA: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
+          VERIFIED_RUN_ID: ${{ inputs.publication_run_id }}
+          VERIFIED_SOURCE_SHA: ${{ inputs.publication_source_sha }}
+          RELEASE_TAG: ${{ inputs.publication_tag }}
+          DEPLOYED_SERVER_DIGEST: ${{ inputs.deployed_server_digest }}
+        run: |
+          set -euo pipefail
+          [[ "$REQUEST_SHA" =~ ^[a-f0-9]{40}$ && "$REQUEST_SHA" == "$GITHUB_SHA" && "$REQUEST_SHA" == "$(git rev-parse HEAD)" ]]
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            [[ "$(git diff-tree --no-commit-id --name-only -r HEAD)" == .github/publication-request.json ]]
+            request="$(node --input-type=module -e 'import {readFileSync} from "node:fs";import {execFileSync} from "node:child_process";const x=JSON.parse(readFileSync(".github/publication-request.json","utf8"));if(x.schema!==1||x.operation!=="publish"||x.sourceSha!==execFileSync("git",["rev-parse","HEAD^"],{encoding:"utf8"}).trim()||typeof x.runId!=="string"||!/^\d+$/.test(x.runId)||typeof x.verifiedSourceSha!=="string"||! /^[a-f0-9]{40}$/.test(x.verifiedSourceSha)||typeof x.tag!=="string"||! /^(?:(server|android|windows)-)?v\d+\.\d+\.\d+$/.test(x.tag)||typeof (x.deployedServerDigest??"")!=="string"||! /^(?:[a-f0-9]{64})?$/.test(x.deployedServerDigest??""))throw Error("Invalid publication request");console.log([x.runId,x.verifiedSourceSha,x.tag,x.deployedServerDigest??""].join("\n"))')"
+            mapfile -t values <<< "$request"
+            VERIFIED_RUN_ID="${values[0]}"
+            VERIFIED_SOURCE_SHA="${values[1]}"
+            RELEASE_TAG="${values[2]}"
+            DEPLOYED_SERVER_DIGEST="${values[3]:-}"
+          fi
+          export DEPLOYED_SERVER_DIGEST
+          bash scripts/release/publish-candidate.sh "$VERIFIED_RUN_ID" "$VERIFIED_SOURCE_SHA" "$RELEASE_TAG"

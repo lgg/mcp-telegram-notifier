@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased — v1.0.0 candidate
+
+- Build and verify the server image once on GitHub-hosted CI, push the same image to GHCR, and record its immutable digest in the verified release manifest. Coolify consumes a promoted image pointer without rebuilding; client-only and documentation merges do not trigger deployment.
+
+- Separate native local reception from central subscriptions, add revision-checked administrator subscription editing, preserve opt-outs across reconnect, and implement independent Android routing modes and quiet-hour exceptions. Native acceptance tests remain pending.
+
+- Harden OAuth and request admission; add optional Telegram-only streamed document delivery.
+- Add versioned companion protocol, pairing, direct SSE, routing groups, presence profiles, receipts and atomic interactive decisions.
+- Add isolated native Android and Windows projects and explicit final-candidate component planning. Builds and complete verification remain pending.
+- Add offline QR pairing, bounded response readers, local action reconciliation, native preset backup and localization, priority playback and interactive reminders.
+- Automatically sign the stable Android sideload APK in hosted CI without manual secrets; record the certificate and checksum, reuse identical APKs, and document reinstall on certificate changes.
+- Add safe historical request import, provider webhook ownership validation, bounded response parsing and explicit confirmed/uncertain delivery outcomes.
+- Add spool-to-HTTP synthetic transfer verification up to 1 GiB and reusable Telegram file references; include named device subscriptions in nonsecret configuration backups.
+
 ## 0.6.1 — 2026-12-10
 
 - Run Smoke on pull requests, not again on merge to master; verify production Compose startup and readiness.
