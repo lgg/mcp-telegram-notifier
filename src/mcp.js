@@ -300,6 +300,7 @@ function createMcpServer(principal, req, disconnectSignal) {
     if(COMPANION_ENABLED){
     register("create_pairing_invitation","Create a single-use native invitation (manual code, high-entropy link and optional local QR), valid for five minutes. Treat it as a credential. Admin grants and optional delivery to an authorized Telegram chat require explicit confirmation.",{admin:z.boolean().optional(),confirmed:z.boolean().optional(),include_qr:z.boolean().optional(),telegram_delivery:z.enum(["qr","link","both"]).optional(),chat_id:z.string().optional()},"invite");
     register("revoke_pairing_invitation","Revoke an unused invitation created by this connection.",{invitation_id:uid},"revoke_invitation");
+    register("set_companion_device_subscriptions","Set central device subscriptions with configuration revision. Local opt-out remains authoritative.",{device_id:uid,types,revision:rev},"device_subscriptions");
     register("rename_companion_device","Rename a paired device with a configuration revision.",{device_id:uid,name:z.string().max(100),revision:rev},"rename");
     register("grant_companion_admin","Grant or remove native management permission; requires explicit user confirmation.",{device_id:uid,admin:z.boolean(),confirmed:z.literal(true),revision:rev},"grant_admin");
     register("list_companion_configuration","Read devices, presets, groups, profiles and revision; no credentials.",{},"config",x=>x,true);

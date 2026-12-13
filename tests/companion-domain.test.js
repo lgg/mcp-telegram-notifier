@@ -273,3 +273,20 @@ test("local reception opt-outs intersect central subscriptions and do not replay
   assert.deepEqual(recovered.effective_types,["confirmation"]);
   assert.deepEqual(recovered.types,["confirmation"]);
 });
+
+test("admin edits central subscriptions without overriding local opt-outs",()=>{
+  const {run,pair}=fixture();const p=pair(),actor={kind:"device",token:p.token};
+  const rev=run("config").revision;
+  assert.throws(()=>run("manage",{operation:"device_subscriptions",confirmed:true,arguments:{device_id:p.device.id,types:["confirmation"],revision:rev}},actor),/administrator/);
+  run("reception",{enabled:true,types:["notification"]},actor);
+  const old=run("config").revision;
+  const inv=run("invite",{admin:true,confirmed:true});
+  const adminDevice=run("pair",{code:inv.code,protocol_version:1,platform:"windows",name:"manager"},{kind:"anonymous"});
+  const manager={kind:"device",token:adminDevice.token};
+  const args={device_id:p.device.id,types:["confirmation"],revision:run("config").revision};
+  assert.throws(()=>run("manage",{operation:"device_subscriptions",arguments:args},manager),/Explicit confirmation/);
+  assert.throws(()=>run("device_subscriptions",{...args,revision:old}),/revision/);
+  run("manage",{operation:"device_subscriptions",confirmed:true,arguments:args},manager);
+  const device=run("snapshot",{},actor).device;
+  assert.deepEqual(device.types,["confirmation"]);assert.deepEqual(device.local_types,["notification"]);assert.deepEqual(device.effective_types,[]);
+});

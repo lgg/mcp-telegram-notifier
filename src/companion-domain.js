@@ -250,7 +250,7 @@ export function transition(previous,command,actor,now=Date.now()) {
     if(command.op==="manage") {
       if(!d.admin)fail(403,"Explicit device administrator grant required.");
       const op=input.operation;
-      if(!["config","preview","export","import","group","profile","activate","pause","rename","revoke"].includes(op))fail(403,"Management operation not allowed.");
+      if(!["config","preview","export","import","group","profile","activate","pause","rename","revoke","device_subscriptions"].includes(op))fail(403,"Management operation not allowed.");
       if(!["config","preview","export"].includes(op)&&input.confirmed!==true)fail(400,"Explicit confirmation required.");
       return transition(s,{op,input:input.arguments??{}},{kind:"admin",id:"device:"+d.id},now);
     } else if(command.op==="rotate") {
@@ -340,6 +340,9 @@ export function transition(previous,command,actor,now=Date.now()) {
       if(!own(profiles,active)||Object.keys(groups).length>MAX_GROUPS||Object.keys(profiles).length>MAX_PROFILES)fail(400,"Invalid profile or quota.");
       if(input.preview!==true){bumpConfig(s,input.revision);s.groups=groups;s.profiles=profiles;s.active_profile=active;for(const [id,types] of subscriptions)s.devices[id].types=types;suppressQueued(s,now);}
       result={preview:input.preview===true,unresolved:[...new Set(unresolved)],group_count:Object.keys(groups).length,profile_count:Object.keys(profiles).length,subscription_count:subscriptions.size,revision:s.config_revision};
+    }
+    else if(command.op==="device_subscriptions") {
+      bumpConfig(s,input.revision);const d=getDevice(s,input.device_id);d.types=subset(input.types,TYPES,"central subscriptions");suppressQueued(s,now);result=config(s,now);
     }
     else if(command.op==="rename"||command.op==="grant_admin") {
       bumpConfig(s,input.revision);const d=getDevice(s,input.device_id);
