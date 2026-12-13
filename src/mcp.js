@@ -41,7 +41,7 @@ import {
 } from "./config.js";
 import { readRequestBody, writeJson, writeText } from "./http-utils.js";
 import { authorizedPrincipal, unauthorizedHeaders } from "./oauth.js";
-import { Admission, BodyLimitError } from "./admission.js";
+import { Admission, BodyLimitError , guardJsonStructure, JsonStructureError } from "./admission.js";
 import { uploads } from "./uploads.js";
 import { UploadError } from "./upload-store.js";
 import { companions } from "./companion-service.js";
@@ -127,7 +127,7 @@ function toolMeta(invoking, invoked) {
 }
 
 function createMcpServer(principal, req, disconnectSignal) {
-  const server = new McpServer({ name: "MCP Notifier", version: APP_VERSION });
+  const server = new McpServer({ name: "MCP Notifier", version: APP_VERSION },{maxToolInputElements:10000});
 
   server.registerTool("get_config_status", {
     title: "Get config status",
@@ -356,18 +356,21 @@ export async function handleMcpRequest(req, res) {
       return writeJson(res, 415, { jsonrpc: "2.0", error: { code: -32600, message: "Expected application/json." }, id: null }, { connection: "close" });
     }
     try {
-      body = JSON.parse(await readRequestBody(req, MCP_MAX_BODY_BYTES));
+      const raw=await readRequestBody(req, MCP_MAX_BODY_BYTES);
+      guardJsonStructure(raw);
+      body = JSON.parse(raw);
       if (Array.isArray(body) && body.length > 16) return writeJson(res, 400, { jsonrpc: "2.0", error: { code: -32600, message: "JSON-RPC batch exceeds limit." }, id: null });
     } catch (error) {
       if (res.destroyed) return;
       const tooLarge = error instanceof BodyLimitError;
+      if(error instanceof JsonStructureError)return writeJson(res,400,{jsonrpc:"2.0",error:{code:-32600,message:"JSON structure exceeds limit."},id:null},{connection:"close"});
       return writeJson(res, tooLarge ? 413 : 400, { jsonrpc: "2.0", error: { code: tooLarge ? -32600 : -32700, message: tooLarge ? "Request body exceeds limit." : "Invalid JSON." }, id: null }, { connection: "close" });
     }
   }
   if (res.destroyed) return;
   const disconnect=new AbortController();res.once("close",()=>disconnect.abort());
   const server = createMcpServer(principal, req, disconnect.signal);
-  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+  const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true, maxRequestBodySize:MCP_MAX_BODY_BYTES });
   res.on("close", () => { transport.close(); server.close(); });
   try {
     await server.connect(transport);

@@ -56,3 +56,29 @@ export class BoundedSpacing {
     return slot - now;
   }
 }
+
+
+export class JsonStructureError extends Error {
+  constructor(){super("JSON structure exceeds limit.");this.name="JsonStructureError";}
+}
+// Inspect lexical structure before JSON.parse allocates large arrays and objects.
+// JSON.parse remains responsible for complete syntax validation. Quotes and
+// escaped characters in strings, including large Base64 values, are ignored.
+export function guardJsonStructure(text,{maxDepth=32,maxElements=20000}={}){
+  let depth=0,items=0,quoted=false,escaped=false;
+  for(let i=0;i<text.length;i++){
+    const c=text.charCodeAt(i);
+    if(quoted){
+      if(escaped){escaped=false;continue;}
+      if(c===92){escaped=true;continue;}
+      if(c===34)quoted=false;
+      continue;
+    }
+    if(c===34){quoted=true;continue;}
+    if(c===123||c===91){depth++;items++;if(depth>maxDepth)throw new JsonStructureError();}
+    else if(c===125||c===93)depth--;
+    else if(c===44||c===58)items++;
+    if(items>maxElements)throw new JsonStructureError();
+    if(depth<0)break;
+  }
+}

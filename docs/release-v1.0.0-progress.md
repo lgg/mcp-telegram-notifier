@@ -108,3 +108,6 @@ Final local checkpoint: after feature-flag guard, all 11 companion domain/CAS te
 ## Native quick controls and routing editors checkpoint
 - Added Windows group/profile editor with revision-aware explicit changes and group pause/restore. Added Android reboot opt-in, compact app widget and Quick Settings tile; hardened stale action handling and snooze concurrency, stop on connection loss, and terminal notification cleanup. No connected-device or native build verification.
 - Local verification: publication policy 3/3 tests passed on exact blobs 44ba59a / 8698438; affected companion suite 12/12 passed after correlation read-only optimization on repository blob 9bb93a9. Six new Kotlin TTL/snooze/repeat assertions passed with exact policy blobs c51d91e / 2f65ffb. These are isolated tests, not native builds or the final CI.
+
+## SDK advisory checkpoint
+- Reviewed current upstream SDK maintenance releases/advisories; pinned published SDK 1.32.2, Redis 4.7.0 and Zod 3.25.76; restricted server engine to Node 22. Added pre-parse JSON depth/structure bounds and explicit SDK tool input and body limits, with three targeted tests. No npm lockfile or dependency audit has been generated/executed, and SDK integration remains unverified. Do not treat this as a completed security audit.
