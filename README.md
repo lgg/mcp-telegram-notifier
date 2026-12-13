@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="docs/assets/readme-mark.svg" width="88" alt="MCP Notifier">
+<img src="docs/assets/readme-mark.svg" width="88" alt="Notifier MCP">
 
-# MCP Notifier
+# Notifier MCP
 
 **Send task results to Telegram and optional native companions; request explicit human decisions.**
 
@@ -27,7 +27,7 @@ A self-hosted, open-source MCP server for ChatGPT and compatible MCP clients.
 - The 1.0.x line supports opt-in Android and Windows native companions, direct event delivery, presence profiles and interactive decisions. Server 1.0.2 adds incremental collected replies and attachment retrieval before Finish, truthful wait status, configurable Telegram time formatting, linked clarification, native audio and opt-in private recognition; unchanged native packages retain their verified versions. See the [release notes](CHANGELOG.md) for verification scope.
 
 ```text
-MCP client → Telegram Notifier MCP → Telegram Bot API → Telegram chat
+MCP client → Notifier MCP → Telegram Bot API → Telegram chat
 ```
 
 <details>
@@ -149,6 +149,10 @@ The Compose file starts Redis with persistent storage. Do not publish a Redis po
 In ChatGPT settings, enable the developer features for custom apps/connectors if available on your account. Create a custom MCP app with the HTTPS endpoint ending in `/mcp`, select OAuth, and enter the setup password when prompted. Select the app in a chat.
 
 First call `get_config_status`; then ask the assistant to send a test message. Persistent Redis state supports reconnects and refresh tokens. Available settings and app support vary by account and client.
+
+Use **Notifier MCP** as the display name and **Productivity** as the category if supported. If your ChatGPT app editor offers an Advanced Editor, use the [recommended metadata example](docs/chatgpt-metadata.example.json) and [safe editing instructions](docs/CHATGPT_SETUP.md#optional-advanced-editor-metadata). Keep the existing app identifier, manifest version, app reference and authentication configuration intact. After a server upgrade that changes tools, use Refresh Tools and review the available actions; do not recreate a working OAuth connection just to update tool schemas.
+
+The repository/package/service identifiers retain their original names for installation, OAuth, persistent state and release compatibility. Notifier MCP is the public display name.
 
 </details>
 
