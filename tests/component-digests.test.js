@@ -27,6 +27,9 @@ jobs:
   prepare_lockfile:
     runs-on: ubuntu-latest
     steps: []
+  signing_preflight:
+    runs-on: ubuntu-latest
+    steps: []
   seal:
     runs-on: ubuntu-latest
     steps: []

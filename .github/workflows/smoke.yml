@@ -3,13 +3,13 @@ name: Final candidate
 on:
   push:
     branches: ['release/v*']
-    paths: [.github/prepare-lockfile-request.json, .github/final-candidate-request.json]
+    paths: [.github/prepare-lockfile-request.json, .github/final-candidate-request.json, .github/signing-preflight-request.json]
   workflow_dispatch:
     inputs:
       operation:
         description: Final candidate, installable Android test APK or dependency preparation
         type: choice
-        options: [final, android-apk, prepare-lockfile]
+        options: [final, android-apk, prepare-lockfile, signing-preflight]
         default: final
       candidate_sha:
         description: Exact immutable release candidate SHA
@@ -263,6 +263,60 @@ jobs:
           git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Prepare registry-resolved npm lockfile'
           git push origin "HEAD:$GITHUB_REF"
           echo "Lockfile prepared. Review exact dependencies and candidate SHA before final verification."
+
+  signing_preflight:
+    name: Android signing availability (no build)
+    if: ((github.event_name == 'push' && github.event.head_commit.message == 'Request Android signing preflight') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'signing-preflight')) && github.actor == github.repository_owner && startsWith(github.ref, 'refs/heads/release/v')
+    runs-on: ubuntu-latest
+    environment: android-release
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Confirm exact preflight request
+        env:
+          CANDIDATE_SHA: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$CANDIDATE_SHA" == "$GITHUB_SHA" && "$CANDIDATE_SHA" == "$(git rev-parse HEAD)" ]]
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            [[ "$(git diff-tree --no-commit-id --name-only -r HEAD)" == .github/signing-preflight-request.json ]]
+            node --input-type=module -e 'import {readFileSync} from "node:fs";import {execFileSync} from "node:child_process";const x=JSON.parse(readFileSync(".github/signing-preflight-request.json","utf8"));if(x.schema!==1||x.operation!=="signing-preflight"||x.sourceSha!==execFileSync("git",["rev-parse","HEAD^"],{encoding:"utf8"}).trim())throw Error("Invalid signing preflight request")'
+          fi
+      - name: Check protected signing availability without exposing key material
+        env:
+          ANDROID_KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_CERT_SHA256: ${{ secrets.ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          missing=0
+          for name in ANDROID_KEYSTORE_B64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD ANDROID_CERT_SHA256; do
+            if [[ -z "${!name}" ]]; then echo "Missing protected signing input: $name"; missing=1; fi
+          done
+          if [[ "$missing" != 0 ]]; then
+            echo "Signing identity is not available; no APK built and no keys created."
+            exit 1
+          fi
+          [[ "$ANDROID_CERT_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          dir="$(mktemp -d "$RUNNER_TEMP/signing-preflight.XXXXXX")"
+          trap 'rm -rf "$dir"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_B64" | base64 -d > "$dir/key.p12"
+          actual="$(keytool -exportcert -keystore "$dir/key.p12" -storepass:env ANDROID_KEYSTORE_PASSWORD -alias "$ANDROID_KEY_ALIAS" | openssl dgst -sha256 -r | cut -d' ' -f1)"
+          [[ "$actual" == "$ANDROID_CERT_SHA256" ]] || { echo "Signing certificate mismatch"; exit 1; }
+          # Verify the private key can be opened by signing a synthetic jar.
+          printf 'nonsecret signing preflight fixture\n' > "$dir/fixture.txt"
+          jar --create --file "$dir/fixture.jar" -C "$dir" fixture.txt
+          jarsigner -keystore "$dir/key.p12" -storepass:env ANDROID_KEYSTORE_PASSWORD -keypass:env ANDROID_KEY_PASSWORD "$dir/fixture.jar" "$ANDROID_KEY_ALIAS" >/dev/null
+          jarsigner -verify "$dir/fixture.jar" >/dev/null
+          echo "Protected signing inputs available and certificate matches. Recovery storage must be confirmed separately."
 
   android_apk:
     name: Android installable APK (no signing secrets)
