@@ -129,5 +129,7 @@
   "admin.import.preview": "Mode: {mode}\nGroups: {groups}\nProfiles: {profiles}\nDevice subscriptions: {subscriptions}\nUnresolved: {unresolved}\nApply these changes?",
   "admin.choose.mode": "Yes: Merge. No: Replace. Cancel: no change.",
   "admin.name.invalid": "Enter a valid device name.",
-  "admin.duration.invalid": "Enter a duration between 1 and 10,080 minutes."
+  "admin.duration.invalid": "Enter a duration between 1 and 10,080 minutes.",
+  "ui.confirm": "Confirm",
+  "ui.cancel": "Cancel"
 }
