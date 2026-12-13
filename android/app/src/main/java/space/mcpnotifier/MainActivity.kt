@@ -61,6 +61,7 @@ class MainActivity:ComponentActivity(){
         var message by remember{mutableStateOf("")}
         var tab by remember{mutableIntStateOf(if(paired)0 else 2)}
         var filter by remember{mutableStateOf("")}
+        var grouping by remember{mutableStateOf("none")}
         val events by RuntimeState.events.collectAsState();val status by RuntimeState.status.collectAsState()
         val history by RuntimeState.history.collectAsState();val admin by RuntimeState.admin.collectAsState()
         val historyStore=remember{HistoryStore(this)}
@@ -83,12 +84,21 @@ class MainActivity:ComponentActivity(){
                     if(message.isNotEmpty())item{Text(message,color=MaterialTheme.colorScheme.secondary)}
                     when(tab){
                         0,1->{
-                            if(tab==1)item{OutlinedTextField(filter,{filter=it},label={Text(L10n.t("ui.search.history"))},modifier=Modifier.fillMaxWidth())}
-                            val selected=(if(tab==0)events else history).filter{if(tab==0)it.interactive&&it.active(now)&&interactive else listOf(it.title,it.body,it.source,it.project,it.task).any{s->s?.contains(filter,true)==true}}.sortedByDescending{it.createdAt}
-                            if(selected.isEmpty())item{Text(if(tab==0)"No pending requests." else "No notifications yet.")}
-                            items(selected,key={it.id}){e->EventCard(e,now,tab==0&&status=="Connected"){kind,value->
-                                try{api().post("answer",JSONObject().put("event_id",e.id).put("kind",kind).apply{value?.let{put("value",it)}});message=L10n.t("ui.response.recorded");true}catch(_:Exception){message=L10n.t("ui.response.not.confirmed.wait.for.synchronization");false}
+                            item{Column{
+                                OutlinedTextField(filter,{filter=it},label={Text(L10n.t("history.search"))},modifier=Modifier.fillMaxWidth())
+                                Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(4.dp)){listOf("none","project","task","source").forEach{mode->FilterChip(selected=grouping==mode,onClick={grouping=mode},label={Text(L10n.t("history.group."+mode))})}}
                             }}
+                            val selected=(if(tab==0)events else history).filter{(tab!=0||it.interactive&&it.active(now)&&interactive)&&HistoryPolicy.matches(it,filter)}.sortedByDescending{it.observedAt?:it.createdAt}
+                            if(selected.isEmpty())item{Text(L10n.t(if(tab==0)"history.empty.inbox" else "history.empty.history"))}
+                            val groups=selected.groupBy{HistoryPolicy.group(it,grouping)}
+                            groups.forEach{(group,records)->
+                                if(grouping!="none")item{Text(group?:L10n.t("history.unassigned"),style=MaterialTheme.typography.titleMedium)}
+                                items(records,key={it.id}){e->
+                                    val delete: (()->Unit)? = if(tab==1) { { scope.launch { try{RuntimeState.history.value=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){historyStore.delete(e.id)}}catch(_:Exception){message=L10n.t("history.delete.failed")} }; Unit } } else null
+                                    EventCard(e,now,tab==0&&status=="Connected",delete){kind,value->
+                                    try{api().post("answer",JSONObject().put("event_id",e.id).put("kind",kind).apply{value?.let{put("value",it)}});message=L10n.t("ui.response.recorded");true}catch(_:Exception){message=L10n.t("ui.response.not.confirmed.wait.for.synchronization");false}
+                                }}
+                            }
                         }
                         2->item{
                             Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
@@ -150,14 +160,15 @@ class MainActivity:ComponentActivity(){
         }
     }
     @Composable fun Setting(label:String,checked:Boolean,change:(Boolean)->Unit){Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(label,Modifier.weight(1f));Switch(checked,change)}}
-    @Composable fun EventCard(e:Event,now:Long,actions:Boolean,answer:suspend (String,String?)->Boolean){
+    @Composable fun EventCard(e:Event,now:Long,actions:Boolean,onDelete:(()->Unit)?=null,answer:suspend (String,String?)->Boolean){
         var input by remember(e.id){mutableStateOf("")};var sent by remember(e.id){mutableStateOf(false)}
         val scope=rememberCoroutineScope()
         fun submit(kind:String,value:String?){if(sent)return;sent=true;scope.launch{if(!answer(kind,value))sent=false}}
         Card(Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
             Text(e.title,style=MaterialTheme.typography.titleLarge)
-            listOf(e.project,e.source,e.body,e.action,e.risk,e.context).filterNotNull().filter{it.isNotBlank()}.forEach{Text(it)}
-            Text(if(e.active(now))"Pending · "+((e.expiresAt-now)/1000).coerceAtLeast(0)+"s remaining" else e.state,style=MaterialTheme.typography.labelMedium)
+            listOf(e.project,e.task,e.source,e.body,e.action,e.risk,e.context).filterNotNull().filter{it.isNotBlank()}.forEach{Text(it)}
+            Text(if(e.active(now))L10n.t("history.pending","seconds" to ((e.expiresAt-now)/1000).coerceAtLeast(0).toString()) else e.state,style=MaterialTheme.typography.labelMedium)
+            if(onDelete!=null){e.observedAt?.let{Text(L10n.t("history.observed","time" to java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it))),style=MaterialTheme.typography.labelMedium)};e.appliedPresetName?.let{Text(L10n.t("history.applied","preset" to it),style=MaterialTheme.typography.labelMedium)};Text(L10n.t("history.receipt","state" to e.receipt),style=MaterialTheme.typography.labelMedium);TextButton(onClick=onDelete){Text(L10n.t("history.delete"))}}
             e.progress?.let{LinearProgressIndicator(progress={it/100f},modifier=Modifier.fillMaxWidth())}
             listOf(e.resourceUrl,e.chatUrl).mapNotNull{Policy.link(it)}.forEach{url->TextButton(onClick={runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}}){Text(L10n.t("ui.open.link"))}}
             if(actions&&e.active(now)&&!sent){

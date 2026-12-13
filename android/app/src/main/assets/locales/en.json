@@ -156,5 +156,19 @@
   "admin.import.preview": "Mode: {mode}\nGroups: {groups}\nProfiles: {profiles}\nDevice subscriptions: {subscriptions}\nUnresolved: {unresolved}\nApply these changes?",
   "admin.choose.mode": "Yes: Merge. No: Replace. Cancel: no change.",
   "admin.name.invalid": "Enter a valid device name.",
-  "admin.duration.invalid": "Enter a duration between 1 and 10,080 minutes."
+  "admin.duration.invalid": "Enter a duration between 1 and 10,080 minutes.",
+  "history.search": "Search events",
+  "history.group.none": "All",
+  "history.group.project": "Project",
+  "history.group.task": "Task",
+  "history.group.source": "Source",
+  "history.unassigned": "Unassigned",
+  "history.empty.inbox": "No pending requests.",
+  "history.empty.history": "No notifications yet.",
+  "history.delete": "Delete local record",
+  "history.delete.failed": "Could not delete the local record. Clear history to remove all records.",
+  "history.observed": "Received locally: {time}",
+  "history.applied": "Applied preset: {preset}",
+  "history.receipt": "Delivery: {state}",
+  "history.pending": "Pending · {seconds}s remaining"
 }

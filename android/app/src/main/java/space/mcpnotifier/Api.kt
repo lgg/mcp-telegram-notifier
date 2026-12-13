@@ -49,6 +49,8 @@ class Api(private val origin:String,private val token:String?=null){
     companion object{
         fun strings(a:JSONArray)=(0 until a.length()).map{a.getString(it)}
         fun subscriptions(interactive:Boolean)=JSONArray(if(interactive)listOf("notification","confirmation","choice","text")else listOf("notification"))
+        fun encodeHistoryEvent(e:Event)=encodeEvent(e).put("local_observed_at",e.observedAt).put("local_applied_preset",e.appliedPresetName)
+        fun historyEvent(j:JSONObject)=event(j).copy(observedAt=if(j.has("local_observed_at")&&!j.isNull("local_observed_at"))j.getLong("local_observed_at") else null,appliedPresetName=if(j.has("local_applied_preset")&&!j.isNull("local_applied_preset"))j.getString("local_applied_preset") else null)
         fun encodeEvent(e:Event)=JSONObject().put("id",e.id).put("type",e.type).put("title",e.title).put("body",e.body).put("revision",e.revision)
             .put("created_at",e.createdAt).put("expires_at",e.expiresAt).put("state",e.state).put("receipt",JSONObject().put("state",e.receipt))
             .put("project",e.project).put("source",e.source).put("context",e.context).put("action",e.action).put("risk",e.risk)

@@ -27,3 +27,5 @@ Explicit interactive reminders use one durable local marker per request and resp
 Native response readers cap the body/line before full allocation. Local informational acknowledgement retains its marker until the original server deadline and reconciles missing received/acknowledged receipts on snapshots and periodic reconnect retry; a fresh snapshot is required before interactive UI reports Connected.
 
 Admin-granted clients can rename/revoke paired devices, choose a bounded timed or indefinite reception pause for a device/group, and preview either central backup merge or replace including subscription counts and unresolved names. Changes require explicit confirmation and current configuration revision.
+
+Local history records first observed time separately from the server creation time and the first locally presented preset name (not the requested preset). Inbox and history can search/group by project, task or source. Individual local deletion suppresses replay of the retained server record; it never cancels a pending decision. Metadata and deletion markers remain in encrypted local history, not uploaded or backed up.

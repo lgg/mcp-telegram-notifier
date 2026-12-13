@@ -205,3 +205,6 @@ Remaining gates (do not repeat completed implementation or unchanged successful 
 - #17 remaining: actual persistent signing identity provision in protected environment, complete release audit and version bump, authentic exact final CI, sealed APK and Portable ZIP, verified merge/publish/deploy. BrowserOS tunnel is offline; GitHub MCP has no authorized Secrets write, dispatch or release publication operations. Local keytool is present but no durable authorized recovery/secret-write path, so no signing key generated. No intermediate CI, release, or production mutation. Server version remains 0.6.1 and later roadmaps untouched.
 
 - Static check of new admin UI locale references found two missing WPF keys (Confirm/Cancel); both added. Android admin literal keys were present. This is not a native runtime verification.
+
+## Android local history checkpoint
+- Added pure HistoryPolicy with local observation time, first actually presented preset attribution, revision preservation, bounded per-record deletion tombstones and search/grouping. Encrypted history remains backward compatible with earlier records; server cannot supply local attribution. UI includes group/filter and individual deletion. Pure Kotlin verification pending; full native build still unavailable.

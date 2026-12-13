@@ -158,6 +158,7 @@ class DirectService:Service(){
                         if(e.interactive||preset.showBody)builder.setContentText(e.body).setStyle(Notification.BigTextStyle().bigText(e.body))
                         e.progress?.let{builder.setProgress(100,it,false)}
                         manager.notify(e.id,2,builder.build());displayedRevisions[e.id]=e.revision
+                        runCatching{RuntimeState.history.value=HistoryStore(this).markPresented(e.id,preset.name)}
                         if(!update&&!replay&&!reminder)runCatching{api.post("receipt",JSONObject().put("event_id",e.id).put("state","displayed"))}
                         if(!silent){
                             lastSoundAt=now
