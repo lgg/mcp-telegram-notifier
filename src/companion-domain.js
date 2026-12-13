@@ -63,6 +63,7 @@ function expire(s,now) {
       e.revision++;
     }
     if(e.expires_at<=now && e.state==="pending") { e.state="expired"; e.revision++; for(const [device,receipt] of Object.entries(e.receipts))if(receipt.state==="queued")e.receipts[device]={state:"expired",at:e.expires_at}; }
+    const waits=e.telegram?.waits;if(waits){const active=Object.keys(waits).length>0;for(const [id,until] of Object.entries(waits))if(until<=now||e.state!=="pending")delete waits[id];if(!Object.keys(waits).length){delete e.telegram.waits;if(active&&e.state==="pending")e.revision++;}}
     if(e.state!=="pending"&&e.state!=="answered"&&e.telegram?.collection)delete e.telegram.collection;
     if(e.expires_at+2*DAY<=now) delete s.events[k];
   }
@@ -191,7 +192,7 @@ function queueCollectionAck(e,messageId,finish=false){
   ack.version++;ack.reply_to=messageId;ack.finish_prompt=finish;
 }
 function replyTarget(e,messageId,callback){
-  const t=e.telegram;if(!t)return false;
+  const t=e.telegram;if(!t||!Number.isSafeInteger(messageId)||messageId<1)return false;
   return t.message_id===messageId||(e.reply_mode==="collect"&&(callback?t.ack?.latest_id===messageId:t.ack?.bound_ids?.includes(messageId)));
 }
 function ackWork(e){
@@ -399,8 +400,10 @@ export function transition(previous,command,actor,now=Date.now()) {
     else if(command.op==="unpair") {d.revoked=true;delete d.token_hash;for(const x of [...Object.values(s.groups),...Object.values(s.profiles)]) x.device_ids=x.device_ids.filter(i=>i!==d.id);s.config_revision++;result={revoked:true};}
     else fail(403,"Device operation not allowed.");
   } else if(actor.kind==="maintenance") {
-    if(command.op!=="sweep")fail(403,"Unauthorized maintenance operation.");
-    result=Object.values(s.events).filter(e=>(e.type==="notification"?input.notifications!==false:input.interactive!==false)&&(ackWork(e)||(e.state==="pending"&&e.telegram?.state==="queued")||((e.type==="notification"||e.reply_mode==="collect")&&e.state==="pending"&&e.telegram?.state==="accepted"&&!e.telegram.edit_claim&&(e.telegram.edit_retry_at??0)<=now&&(e.telegram.edited_revision??1)<e.revision)||(e.type!=="notification"&&e.state!=="pending"&&e.telegram?.state==="accepted"&&!e.telegram.terminal_updated&&!e.telegram.terminal_notice))).slice(0,8);
+    if(command.op==="reset_wait_presence"){
+      let reset=0;for(const e of Object.values(s.events))if(e.telegram?.waits){delete e.telegram.waits;if(e.state==="pending")e.revision++;reset++;}result={reset};
+    }else if(command.op==="sweep")result=Object.values(s.events).filter(e=>(e.type==="notification"?input.notifications!==false:input.interactive!==false)&&(ackWork(e)||(e.state==="pending"&&e.telegram?.state==="queued")||((e.type==="notification"||e.reply_mode==="collect")&&e.state==="pending"&&e.telegram?.state==="accepted"&&!e.telegram.edit_claim&&(e.telegram.edit_retry_at??0)<=now&&(e.telegram.edited_revision??1)<e.revision)||(e.type!=="notification"&&e.state!=="pending"&&e.telegram?.state==="accepted"&&!e.telegram.terminal_updated&&!e.telegram.terminal_notice))).slice(0,8);
+    else fail(403,"Unauthorized maintenance operation.");
   } else if(actor.kind==="admin") {
     if(command.op==="invite") {
       if(Object.keys(s.invites).length>=MAX_INVITES) fail(429,"Invitation quota exhausted.");
@@ -501,6 +504,23 @@ export function transition(previous,command,actor,now=Date.now()) {
     else if(command.op==="correlation"){
       const correlation=str(input.correlation_id,128,"correlation ID");const limit=integer(input.limit??50,1,100,"limit");
       result={items:Object.values(s.events).filter(e=>e.owner===actor.id&&e.correlation_id===correlation).sort((a,b)=>b.created_at-a.created_at||(b.order??0)-(a.order??0)).slice(0,limit).map(e=>({id:e.id,type:e.type,state:e.state,revision:e.revision,created_at:e.created_at,expires_at:e.expires_at,receipts:e.receipts,telegram_delivery:e.telegram?{state:e.telegram.state}:undefined}))};
+    }
+    else if(command.op==="wait_begin"||command.op==="wait_end"){
+      const e=getEvent(s,input.event_id);if(e.owner!==actor.id)fail(404,"Event unavailable.");
+      if(!/^[a-f0-9-]{36}$/.test(input.lease_id??""))fail(400,"Invalid wait lease.");
+      if(e.reply_mode!=="collect"||e.state!=="pending"||e.telegram?.state!=="accepted"){result=e;}
+      else{
+        const t=e.telegram,waits=t.waits??={},before=Object.keys(waits).length;
+        if(command.op==="wait_begin"){
+          const until=integer(input.until,now+1,now+240000,"wait deadline");
+          if(!Object.hasOwn(waits,input.lease_id)&&before>=16)fail(429,"Wait lease limit reached.");
+          waits[input.lease_id]=Math.min(until,e.expires_at);
+        }else delete waits[input.lease_id];
+        const after=Object.keys(waits).length;
+        if((before===0)!==(after===0))e.revision++;
+        if(!after)delete t.waits;
+        result=e;
+      }
     }
     else if(command.op==="store_reply_transcript") {
       const e=getEvent(s,input.event_id);if(e.owner!==actor.id||!["pending","answered"].includes(e.state)||e.reply_mode!=="collect")fail(404,"Reply unavailable.");

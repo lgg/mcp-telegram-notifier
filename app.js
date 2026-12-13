@@ -88,7 +88,7 @@ httpServer.maxConnections = 128;
 validateStartupAuth();
 await initStateStore();
 if((COMPANION_ENABLED||INTERACTIVE_ENABLED)&&stateStoreKind()!=="redis")throw new Error("Durable companion and interactive features require Redis.");
-const stopInteractiveMaintenance=startInteractiveMaintenance();
+const stopInteractiveMaintenance=await startInteractiveMaintenance();
 await uploads?.init();
 httpServer.listen(PORT, HOST, () => log("info", "server started", { service: APP_NAME, version: APP_VERSION, url: `http://${HOST}:${PORT}${MCP_PATH}`, auth_mode: MCP_AUTH_MODE, public_base_url_configured: Boolean(PUBLIC_BASE_URL) }));
 process.on("SIGTERM", () => { void shutdown("SIGTERM"); });

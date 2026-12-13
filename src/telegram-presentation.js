@@ -23,7 +23,8 @@ export function renderTelegram(e,{terminal=false}={}){
    else{
      if(isCollected(e)){lines.push(c.reply);const mb=(REPLY_LIMITS.max_file_bytes/1000000).toLocaleString(e.locale==="ru"?"ru-RU":"en-US",{maximumFractionDigits:3});lines.push(e.locale==="ru"?`До ${REPLY_MAX_PARTS} частей · ${mb} МБ на файл`:`Up to ${REPLY_MAX_PARTS} parts · ${mb} MB per file`);lines.push("<b>"+c.received+": "+(e.telegram?.collection?.parts?.length??0)+" / "+REPLY_MAX_PARTS+" "+c.parts+"</b>");}
      else if(e.type==="text")lines.push(c.single);
-     lines.push(c.pending+" · "+c.deadline+" "+esc(formatDeadline(e.expires_at,e.presentation)));
+     const waiting=isCollected(e)?(Object.keys(e.telegram?.waits??{}).length>0?(e.locale==="ru"?"🟢 AI ожидает ответ":"🟢 AI actively waiting"):(e.locale==="ru"?"⏸ Ответы сохраняются · активное ожидание не наблюдается":"⏸ Replies saved · no active wait observed")):c.pending;
+     lines.push(waiting+" · "+c.deadline+" "+esc(formatDeadline(e.expires_at,e.presentation)));
    }
  }
  let text=lines.join("\n\n");

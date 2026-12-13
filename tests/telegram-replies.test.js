@@ -168,3 +168,15 @@ test("collection acknowledgement targets are exact; finish command is explicit a
   const cleared=a.run("telegram_ack_retired",{event_id:a.e.id,message_id:32},a.telegram);
   assert.equal(cleared.telegram.ack.latest_id,undefined);
 });
+
+test("wait indicator follows overlapping leases, expiry and restart without closing collection",()=>{
+  const a=fixture(),id=a.e.id,one="a".repeat(36),two="b".repeat(36);
+  const first=a.run("wait_begin",{event_id:id,lease_id:one,until:110000});
+  assert.equal(first.state,"pending");assert.ok(renderTelegram(first).includes("actively waiting"));
+  const both=a.run("wait_begin",{event_id:id,lease_id:two,until:120000});
+  assert.equal(both.revision,first.revision);
+  const still=a.run("wait_end",{event_id:id,lease_id:one});assert.equal(still.revision,first.revision);
+  const ended=a.run("wait_end",{event_id:id,lease_id:two});assert.equal(ended.state,"pending");assert.ok(renderTelegram(ended).includes("no active wait observed"));
+  a.run("wait_begin",{event_id:id,lease_id:one,until:101000});a.advance(1001);assert.equal(a.status().telegram.waits,undefined);
+  a.run("wait_begin",{event_id:id,lease_id:two,until:120000});a.run("reset_wait_presence",{}, {kind:"maintenance"});assert.equal(a.status().telegram.waits,undefined);assert.equal(a.status().state,"pending");
+});

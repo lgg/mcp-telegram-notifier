@@ -53,7 +53,7 @@ import { defaultPresentation } from "./presentation-preferences.js";
 import { createPrivateAsr } from "./reply-asr.js";
 import { legacyLink } from "./legacy-compat.js";
 import { pairingQr } from "./pairing-qr.js";
-import { publicRequest, setInteractiveWebhook } from "./telegram-interactive.js";
+import { publicRequest, setInteractiveWebhook, queueWaitPresence } from "./telegram-interactive.js";
 import { notificationChannels } from "./notification-channels.js";
 import { mcpManagementActor } from "./management-actor.js";
 const mcpAdmission = new Admission(MCP_MAX_CONCURRENT, MCP_MAX_PER_PRINCIPAL);
@@ -269,12 +269,23 @@ function createMcpServer(principal, req, disconnectSignal) {
     const route={device_ids:z.array(uid).max(32).optional(),group_ids:z.array(uid).max(32).optional(),profile_id:uid.optional(),all:z.boolean().optional()};
     const common={...route,presentation:z.object({timezone:z.string().min(1).max(100).optional(),date_format:z.enum(["DD.MM.YYYY","MM/DD/YYYY","YYYY-MM-DD"]).optional(),time_format:z.enum(["24h","12h"]).optional()}).strict().optional(),locale:z.enum(["en","ru"]).optional(),request_key:z.string().min(8).max(128),title:z.string().max(200),body:z.string().max(4000),ttl_seconds:z.number().int().min(15).max(86400).optional(),source:uid.optional(),project:uid.optional(),task:uid.optional(),correlation_id:uid.optional(),context:z.string().max(2000).optional(),resource_url:z.string().max(2048).optional(),chat_url:z.string().max(2048).optional(),preset_id:uid.optional()};
     const wait=async(eventId,seconds,signal,ready=()=>false)=>{
-      const deadline=performance.now()+seconds*1000;
-      while(true){
-        const generation=companions.observe(),result=await companions.execute({op:"get",input:{event_id:eventId}},actor);
-        const failed=result.telegram?.state==="delivery_failed"&&!result.recipients.length&&!result.escalation;
-        if(result.state!=="pending"||failed||ready(result)||performance.now()>=deadline||signal.aborted)return result;
-        await companions.waitForChange(generation,Math.max(1,Math.min(5000,deadline-performance.now(),result.expires_at-Date.now())),signal);
+      const deadline=performance.now()+seconds*1000;let leaseId;
+      try{
+        while(true){
+          const generation=companions.observe(),result=await companions.execute({op:"get",input:{event_id:eventId}},actor);
+          const failed=result.telegram?.state==="delivery_failed"&&!result.recipients.length&&!result.escalation;
+          if(result.state!=="pending"||failed||ready(result)||performance.now()>=deadline||signal.aborted)return result;
+          if(!leaseId&&result.reply_mode==="collect"&&result.telegram?.state==="accepted"){
+            const remaining=Math.floor(deadline-performance.now());if(remaining<=0)return result;
+            const candidate=randomUUID();
+            const observed=await companions.execute({op:"wait_begin",input:{event_id:eventId,lease_id:candidate,until:Date.now()+remaining}},actor);
+            if(observed.telegram?.waits?.[candidate]){leaseId=candidate;queueWaitPresence(observed);}
+            continue;
+          }
+          await companions.waitForChange(generation,Math.max(1,Math.min(5000,deadline-performance.now(),result.expires_at-Date.now())),signal);
+        }
+      }finally{
+        if(leaseId)try{const ended=await companions.execute({op:"wait_end",input:{event_id:eventId,lease_id:leaseId}},actor);queueWaitPresence(ended);}catch{ /* The bounded durable lease expires even if state storage is unavailable. */ }
       }
     };
     const requestId=x=>{const v=x.request_id??x.event_id;if(!v)throw new DomainError(400,"Request ID required.");if(x.request_id&&x.event_id&&x.request_id!==x.event_id.replaceAll("-",""))throw new DomainError(400,"Request IDs conflict.");return /^[a-f0-9]{32}$/.test(v)?v.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/,"$1-$2-$3-$4-$5"):v;};

@@ -84,7 +84,23 @@ async function reconcileCollectionAck(event){
 }
 export async function reconcileNotification(e){
   const updated=await reconcileOriginal(e);
-  return isCollected(updated)?reconcileCollectionAck(updated):updated;
+  return isCollected(updated)&&updated.state==="pending"?reconcileCollectionAck(updated):updated;
+}
+// Coalesce observed wait transitions for the original card, without blocking
+// the MCP response or generating a separate Telegram notification.
+const presenceUpdates=new Map();
+export function queueWaitPresence(event){
+  if(!isCollected(event)||event.state!=="pending"||event.telegram?.state!=="accepted")return;
+  const previous=presenceUpdates.get(event.id);
+  if(previous){if(event.revision>=previous.latest.revision)previous.latest=event;return;}
+  const entry={latest:event};presenceUpdates.set(event.id,entry);
+  void (async()=>{
+    try{
+      let seen;
+      do{seen=entry.latest;await reconcileOriginal(seen);}while(entry.latest!==seen);
+    }catch{ /* Durable edit revision is reconciled by maintenance. */ }
+    finally{presenceUpdates.delete(event.id);}
+  })();
 }
 export async function dispatchInteractive(e){
   if(!e.telegram||e.telegram.state!=="queued"||(e.type==="notification"?!COMPANION_ENABLED:!INTERACTIVE_ENABLED))return e;
@@ -149,11 +165,14 @@ export async function terminalTelegram(e){
     await companions.execute({op:"telegram_terminal_updated",input:{event_id:e.id}},actor);
   }catch{}
 }
-export function startInteractiveMaintenance(){
+export async function startInteractiveMaintenance(){
   if(!INTERACTIVE_ENABLED&&!COMPANION_ENABLED)return ()=>{};
+  // The supported Compose deployment has one Notifier process. No waiting
+  // HTTP call from the preceding process survives its restart.
+  if(INTERACTIVE_ENABLED)await companions.execute({op:"reset_wait_presence"},{kind:"maintenance"});
   let busy=false;
-  const timer=setInterval(async()=>{if(busy)return;busy=true;try{const events=await companions.execute({op:"sweep",input:{interactive:INTERACTIVE_ENABLED,notifications:COMPANION_ENABLED}},{kind:"maintenance"});const {notificationChannels}=await import("./notification-channels.js");for(const e of events){if(e.state==="pending"&&e.telegram?.state==="queued")await notificationChannels.dispatch(e);else if(e.type==="notification"||isCollected(e)&&e.state==="pending")await notificationChannels.update(e);else await notificationChannels.terminal(e);}}catch{}finally{busy=false;}},30000);
-  timer.unref();return ()=>clearInterval(timer);
+  const tick=async()=>{if(busy)return;busy=true;try{const events=await companions.execute({op:"sweep",input:{interactive:INTERACTIVE_ENABLED,notifications:COMPANION_ENABLED}},{kind:"maintenance"});const {notificationChannels}=await import("./notification-channels.js");for(const e of events){if(e.state==="pending"&&e.telegram?.state==="queued")await notificationChannels.dispatch(e);else if(e.type==="notification"||isCollected(e)&&e.state==="pending")await notificationChannels.update(e);else await notificationChannels.terminal(e);}}catch{}finally{busy=false;}};
+  const timer=setInterval(tick,30000);timer.unref();void tick();return ()=>clearInterval(timer);
 }
 function secretMatches(value){const a=Buffer.from(typeof value==="string"?value:""),b=Buffer.from(TELEGRAM_WEBHOOK_SECRET);return a.length===b.length&&timingSafeEqual(a,b);}
 export async function telegramWebhook(req,res){
@@ -186,7 +205,10 @@ export async function telegramWebhook(req,res){
   }catch(error){
     if(!(error instanceof DomainError))return writeJson(res,503,{error:"State unavailable."});
     if(callback?.id)try{await telegramInteraction("answerCallbackQuery",{callback_query_id:callback.id,text:error.status===400?"Send a valid reply before finishing.":"Request unavailable or already answered."});}catch{}
-    else if(input?.part_message_id&&[400,429].includes(error.status))try{await telegramInteraction("sendMessage",{chat_id:input.chat_id,text:"⚠️ "+error.message,reply_parameters:{message_id:input.part_message_id,allow_sending_without_reply:false}});}catch{}
+    else if(input?.part_message_id&&[400,404,409,429].includes(error.status)&&TELEGRAM_DECISION_MAKER_IDS.includes(input.sender_id))try{
+      const chat=sanitizeAndAuthorizeChatId(input.chat_id);
+      if(await incrementWithTtl(stateKey("telegram","reply-error",String(update.update_id)),300)===1)await telegramInteraction("sendMessage",{chat_id:chat,text:"⚠️ "+([404,409].includes(error.status)?"This reply was not collected. Reply to an active request or its acknowledgement.":error.message),disable_notification:true,reply_parameters:{message_id:input.part_message_id,allow_sending_without_reply:false}});
+    }catch{}
   }
   return writeJson(res,200,{ok:true});
 }

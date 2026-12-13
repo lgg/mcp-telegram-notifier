@@ -24,7 +24,7 @@ export class CompanionRepository {
       // Read-only commands can return the snapshot observed at read time. Expiry is
       // projected by transition; mutations still use CAS and cannot revive expired events.
       if(["config","get","pending","preview","export","telegram_get","correlation"].includes(command.op)||(command.op==="import_legacy"&&command.input?.preview!==false)) return result;
-      if(command.op==="snapshot"&&before){const {revision:_,...old}=before;const {revision:__,...next}=state;if(JSON.stringify(old)===JSON.stringify(next))return result;}
+      if(["snapshot","sweep","reset_wait_presence","wait_begin","wait_end"].includes(command.op)&&before){const {revision:_,...old}=before;const {revision:__,...next}=state;if(JSON.stringify(old)===JSON.stringify(next))return result;}
       if(await this.storage.compareAndSet(before?.revision??null,state)){
         this.changed();
         if(state.config_revision!==(before?.config_revision??0)){
