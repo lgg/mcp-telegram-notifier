@@ -8,6 +8,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
@@ -53,7 +55,8 @@ class MainActivity:ComponentActivity(){
         var snoozeSeconds by remember{mutableIntStateOf(prefs.getInt("snoozeSeconds",60))}
         var fallback by remember{mutableStateOf(prefs.getString("fallbackPreset","info")?:"info")}
         var historyDays by remember{mutableIntStateOf(prefs.getInt("historyDays",2))}
-        var dark by remember{mutableStateOf(prefs.getBoolean("dark",true))}
+        var appearance by remember{mutableStateOf(prefs.getString("appearance",if(prefs.getBoolean("dark",true))"dark"else"light")?:"dark")}
+        val dark=appearance=="dark"||(appearance=="system"&&isSystemInDarkTheme())
         var busy by remember{mutableStateOf(false)}
         var message by remember{mutableStateOf("")}
         var tab by remember{mutableIntStateOf(if(paired)0 else 2)}
@@ -71,73 +74,73 @@ class MainActivity:ComponentActivity(){
         LaunchedEffect(offeredLink){if(offeredLink!=null)tab=2}
         fun changeSubscription(enabled:Boolean){
             interactive=enabled;prefs.edit().putBoolean("interactive",enabled).apply()
-            if(paired)scope.launch{runCatching{api().post("subscriptions",JSONObject().put("types",Api.subscriptions(enabled)))}.onFailure{message="Server subscription not updated. Local preference applied."}}
+            if(paired)scope.launch{runCatching{api().post("subscriptions",JSONObject().put("types",Api.subscriptions(enabled)))}.onFailure{message=L10n.t("ui.server.subscription.not.updated.local.preference.applied")}}
         }
-        MaterialTheme(colorScheme=if(dark)darkColorScheme()else lightColorScheme()){
-            Scaffold(topBar={TopAppBar(title={Column{Text("MCP Notifier");Text(status,style=MaterialTheme.typography.labelMedium)}})},
-                bottomBar={NavigationBar{(listOf("Inbox","History","Connection","Presets","Settings")+if(admin)listOf("Devices")else emptyList()).forEachIndexed{i,label->NavigationBarItem(selected=tab==i,onClick={tab=i},icon={Text(listOf("▤","◷","↔","♫","⚙","▦")[i])},label={Text(label)})}}}){padding->
+        MaterialTheme(colorScheme=if(dark)darkColorScheme(background=Color.Black,surface=Color.Black,surfaceVariant=Color(0xFF202124),primary=Color(0xFFE0E0E0),onPrimary=Color.Black,secondary=Color(0xFFBDBDBD),onBackground=Color.White,onSurface=Color.White)else lightColorScheme(background=Color.White,surface=Color.White,surfaceVariant=Color(0xFFF0F0F0),primary=Color(0xFF303030),onPrimary=Color.White,secondary=Color(0xFF555555),onBackground=Color(0xFF151515),onSurface=Color(0xFF151515))){
+            Scaffold(topBar={TopAppBar(title={Column{Text(L10n.t("app"));Text(L10n.connectionStatus(status),style=MaterialTheme.typography.labelMedium)}})},
+                bottomBar={NavigationBar{(listOf("inbox","history","connection","presets","settings")+if(admin)listOf("devices")else emptyList()).forEachIndexed{i,label->NavigationBarItem(selected=tab==i,onClick={tab=i},icon={Text(listOf("▤","◷","↔","♫","⚙","▦")[i])},label={Text(L10n.t(label))})}}}){padding->
                 LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(vertical=12.dp)){
                     if(message.isNotEmpty())item{Text(message,color=MaterialTheme.colorScheme.secondary)}
                     when(tab){
                         0,1->{
-                            if(tab==1)item{OutlinedTextField(filter,{filter=it},label={Text("Search history")},modifier=Modifier.fillMaxWidth())}
+                            if(tab==1)item{OutlinedTextField(filter,{filter=it},label={Text(L10n.t("ui.search.history"))},modifier=Modifier.fillMaxWidth())}
                             val selected=(if(tab==0)events else history).filter{if(tab==0)it.interactive&&it.active(now)&&interactive else listOf(it.title,it.body,it.source,it.project,it.task).any{s->s?.contains(filter,true)==true}}.sortedByDescending{it.createdAt}
                             if(selected.isEmpty())item{Text(if(tab==0)"No pending requests."else"No notifications yet.")}
                             items(selected,key={it.id}){e->EventCard(e,now,tab==0&&status=="Connected"){kind,value->
-                                try{api().post("answer",JSONObject().put("event_id",e.id).put("kind",kind).apply{value?.let{put("value",it)}});message="Response recorded";true}catch(_:Exception){message="Response not confirmed. Wait for synchronization.";false}
+                                try{api().post("answer",JSONObject().put("event_id",e.id).put("kind",kind).apply{value?.let{put("value",it)}});message=L10n.t("ui.response.recorded");true}catch(_:Exception){message=L10n.t("ui.response.not.confirmed.wait.for.synchronization");false}
                             }}
                         }
                         2->item{
                             Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
-                                Text("Connect your server",style=MaterialTheme.typography.headlineSmall)
-                                OutlinedTextField(server,{server=it;linkToken=null},label={Text("HTTPS server URL")},singleLine=true,modifier=Modifier.fillMaxWidth(),enabled=!paired)
-                                OutlinedTextField(name,{name=it},label={Text("Device name")},singleLine=true,modifier=Modifier.fillMaxWidth(),enabled=!paired)
-                                offeredLink?.let{link->AlertDialog(onDismissRequest={pendingLink.value=null},title={Text("Review pairing invitation")},text={Text(if(paired)"Disconnect the current device before using another invitation." else "Only continue if you trust this exact server:\n"+link.origin+"\nThe link is not a verified App Link. No request has been sent.")},confirmButton={TextButton(enabled=!paired,onClick={server=link.origin;code="";linkToken=link.token;pendingLink.value=null}){Text("Use invitation")}},dismissButton={TextButton(onClick={pendingLink.value=null}){Text("Cancel")}})}
+                                Text(L10n.t("ui.connect.your.server"),style=MaterialTheme.typography.headlineSmall)
+                                OutlinedTextField(server,{server=it;linkToken=null},label={Text(L10n.t("ui.https.server.url"))},singleLine=true,modifier=Modifier.fillMaxWidth(),enabled=!paired)
+                                OutlinedTextField(name,{name=it},label={Text(L10n.t("name"))},singleLine=true,modifier=Modifier.fillMaxWidth(),enabled=!paired)
+                                offeredLink?.let{link->AlertDialog(onDismissRequest={pendingLink.value=null},title={Text(L10n.t("ui.review.pairing.invitation"))},text={Text(if(paired)"Disconnect the current device before using another invitation." else "Only continue if you trust this exact server:\n"+link.origin+"\nThe link is not a verified App Link. No request has been sent.")},confirmButton={TextButton(enabled=!paired,onClick={server=link.origin;code="";linkToken=link.token;pendingLink.value=null}){Text(L10n.t("ui.use.invitation"))}},dismissButton={TextButton(onClick={pendingLink.value=null}){Text(L10n.t("ui.cancel"))}})}
                                 if(!paired){
-                                    if(linkToken==null){OutlinedTextField(pasteLink,{pasteLink=it.take(4096)},label={Text("Paste pairing link (optional)")},visualTransformation=PasswordVisualTransformation(),singleLine=true,modifier=Modifier.fillMaxWidth());TextButton(enabled=pasteLink.isNotBlank(),onClick={val parsed=PairingLink.parse(pasteLink);pasteLink="";if(parsed==null)message="Invalid invitation link." else pendingLink.value=parsed}){Text("Review link")}}
-                                    if(linkToken!=null){Text("Secure invitation selected. Verify server before pairing.");TextButton(onClick={linkToken=null}){Text("Use manual code instead")}}
-                                    if(linkToken==null)OutlinedTextField(code,{code=it.filter(Char::isDigit).take(8)},label={Text("8-digit invitation")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword),visualTransformation=PasswordVisualTransformation(),singleLine=true)
+                                    if(linkToken==null){OutlinedTextField(pasteLink,{pasteLink=it.take(4096)},label={Text(L10n.t("ui.paste.pairing.link.optional"))},visualTransformation=PasswordVisualTransformation(),singleLine=true,modifier=Modifier.fillMaxWidth());TextButton(enabled=pasteLink.isNotBlank(),onClick={val parsed=PairingLink.parse(pasteLink);pasteLink="";if(parsed==null)message=L10n.t("ui.invalid.invitation.link") else pendingLink.value=parsed}){Text(L10n.t("ui.review.link"))}}
+                                    if(linkToken!=null){Text(L10n.t("ui.secure.invitation.selected.verify.server.before.pairing"));TextButton(onClick={linkToken=null}){Text(L10n.t("ui.use.manual.code.instead"))}}
+                                    if(linkToken==null)OutlinedTextField(code,{code=it.filter(Char::isDigit).take(8)},label={Text(L10n.t("code"))},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword),visualTransformation=PasswordVisualTransformation(),singleLine=true)
                                     Button(enabled=(code.length==8||linkToken!=null)&&!busy,onClick={busy=true;scope.launch{
                                         try{val origin=Policy.origin(server);val result=Api(origin).post("pair",JSONObject().apply{val token=linkToken;if(token!=null)put("invitation_token",token)else put("code",code)}.put("name",name).put("platform","android").put("protocol_version",1).put("types",Api.subscriptions(interactive)))
                                             historyStore.reset();LocalActions(this@MainActivity).clear();RuntimeState.history.value=emptyList();vault.save(origin,result.getString("token"));prefs.edit().putString("name",name).apply();server=origin;code="";linkToken=null;paired=true;start();tab=0
-                                        }catch(_:Exception){linkToken=null;message="Pairing failed. Verify URL and invitation."}finally{busy=false}
-                                    }}){Text("Pair device")}
+                                        }catch(_:Exception){linkToken=null;message=L10n.t("ui.pairing.failed.verify.url.and.invitation")}finally{busy=false}
+                                    }}){Text(L10n.t("pair"))}
                                 }else{
-                                    Button(onClick={start()}){Text("Start direct connection")}
-                                    OutlinedButton(onClick={stop()}){Text("Stop direct connection")}
-                                    OutlinedButton(onClick={scope.launch{runCatching{api().post("unpair",JSONObject())}.onSuccess{stop();vault.clear();LocalActions(this@MainActivity).clear();historyStore.reset();RuntimeState.history.value=emptyList();paired=false;RuntimeState.events.value=emptyList();message="Device disconnected."}.onFailure{message="Could not revoke device. Retry or revoke via MCP."}}}){Text("Disconnect device")}
+                                    Button(onClick={start()}){Text(L10n.t("ui.start.direct.connection"))}
+                                    OutlinedButton(onClick={stop()}){Text(L10n.t("stop"))}
+                                    OutlinedButton(onClick={scope.launch{runCatching{api().post("unpair",JSONObject())}.onSuccess{stop();vault.clear();LocalActions(this@MainActivity).clear();historyStore.reset();RuntimeState.history.value=emptyList();paired=false;RuntimeState.events.value=emptyList();message=L10n.t("ui.device.disconnected")}.onFailure{message=L10n.t("ui.could.not.revoke.device.retry.or.revoke.via.mcp")}}}){Text(L10n.t("unpair"))}
                                 }
-                                Text("Direct mode uses an ongoing foreground notification. Android or device battery restrictions may interrupt delivery.",style=MaterialTheme.typography.bodySmall)
+                                Text(L10n.t("ui.direct.mode.uses.an.ongoing.foreground.notification.android.or.device.battery.restrictions.may.inter"),style=MaterialTheme.typography.bodySmall)
                                 val manager=getSystemService(android.app.NotificationManager::class.java)
                                 val power=getSystemService(android.os.PowerManager::class.java)
-                                Text("Notifications: "+if(manager.areNotificationsEnabled())"enabled" else "blocked")
-                                Text("Battery optimization: "+if(power.isIgnoringBatteryOptimizations(packageName))"exempt" else "managed by Android")
-                                OutlinedButton(onClick={startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))}){Text("Battery settings")}
+                                Text(L10n.t("ui.notifications")+if(manager.areNotificationsEnabled())"enabled" else "blocked")
+                                Text(L10n.t("ui.battery.optimization")+if(power.isIgnoringBatteryOptimizations(packageName))"exempt" else "managed by Android")
+                                OutlinedButton(onClick={startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))}){Text(L10n.t("ui.battery.settings"))}
                             }
                         }
-                        3->item{PresetScreen(this@MainActivity,remember{PresetStore(this@MainActivity)}){items->if(paired)scope.launch{runCatching{api().post("presets",JSONObject().put("presets",PresetStore(this@MainActivity).catalog(items)))}.onFailure{message="Preset catalog sync pending."}}}}
+                        3->item{PresetScreen(this@MainActivity,remember{PresetStore(this@MainActivity)}){items->if(paired)scope.launch{runCatching{api().post("presets",JSONObject().put("presets",PresetStore(this@MainActivity).catalog(items)))}.onFailure{message=L10n.t("ui.preset.catalog.sync.pending")}}}}
                         4->item{
                             Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
-                                Text("Local preferences",style=MaterialTheme.typography.headlineSmall)
-                                Setting("Receive interactive requests",interactive,::changeSubscription)
-                                Setting("Reconnect after reboot (when Android permits)",startAfterBoot){startAfterBoot=it;prefs.edit().putBoolean("startAfterBoot",it).apply()}
-                                Setting("Show notifications",notifications){notifications=it;prefs.edit().putBoolean("notifications",it).apply();if(!it)AlertPlayer.stop()}
-                                Setting("Allow vibration",vibrationEnabled){vibrationEnabled=it;prefs.edit().putBoolean("vibrationEnabled",it).apply()}
-                                Setting("Mute sound",mute){mute=it;prefs.edit().putBoolean("mute",it).apply();if(it)AlertPlayer.stop()}
-                                Text("Snooze: "+snoozeSeconds+" seconds");Slider(snoozeSeconds.toFloat(),{snoozeSeconds=it.toInt();prefs.edit().putInt("snoozeSeconds",snoozeSeconds).apply()},valueRange=15f..600f)
-                                Text("Fallback preset");PresetStore(this@MainActivity).list().forEach{p->FilterChip(selected=fallback==p.id,onClick={fallback=p.id;prefs.edit().putString("fallbackPreset",fallback).apply()},label={Text(p.name)})}
-                                Setting("Allow remote preset selection",remote){remote=it;prefs.edit().putBoolean("remotePreset",it).apply()}
-                                Text("Fixed preset (takes precedence)")
+                                Text(L10n.t("ui.local.preferences"),style=MaterialTheme.typography.headlineSmall)
+                                Setting(L10n.t("ui.receive.interactive.requests"),interactive,::changeSubscription)
+                                Setting(L10n.t("ui.reconnect.after.reboot.when.android.permits"),startAfterBoot){startAfterBoot=it;prefs.edit().putBoolean("startAfterBoot",it).apply()}
+                                Setting(L10n.t("ui.show.notifications"),notifications){notifications=it;prefs.edit().putBoolean("notifications",it).apply();if(!it)AlertPlayer.stop()}
+                                Setting(L10n.t("ui.allow.vibration"),vibrationEnabled){vibrationEnabled=it;prefs.edit().putBoolean("vibrationEnabled",it).apply()}
+                                Setting(L10n.t("quiet"),mute){mute=it;prefs.edit().putBoolean("mute",it).apply();if(it)AlertPlayer.stop()}
+                                Text(L10n.t("ui.snooze")+snoozeSeconds+" seconds");Slider(snoozeSeconds.toFloat(),{snoozeSeconds=it.toInt();prefs.edit().putInt("snoozeSeconds",snoozeSeconds).apply()},valueRange=15f..600f)
+                                Text(L10n.t("ui.fallback.preset"));PresetStore(this@MainActivity).list().forEach{p->FilterChip(selected=fallback==p.id,onClick={fallback=p.id;prefs.edit().putString("fallbackPreset",fallback).apply()},label={Text(p.name)})}
+                                Setting(L10n.t("ui.allow.remote.preset.selection"),remote){remote=it;prefs.edit().putBoolean("remotePreset",it).apply()}
+                                Text(L10n.t("ui.fixed.preset.takes.precedence"))
                                 listOf(Preset("","Automatic")) .plus(PresetStore(this@MainActivity).list()).forEach{p->FilterChip(selected=fixed==p.id,onClick={fixed=p.id;prefs.edit().putString("fixedPreset",fixed).apply()},label={Text(p.name)})}
-                                Setting("Quiet hours",quiet){quiet=it;prefs.edit().putBoolean("quiet",it).apply()}
-                                if(quiet){Text("From "+quietStart+":00");Slider(quietStart.toFloat(),{quietStart=it.toInt();prefs.edit().putInt("quietStart",quietStart).apply()},valueRange=0f..23f,steps=22);Text("Until "+quietEnd+":00");Slider(quietEnd.toFloat(),{quietEnd=it.toInt();prefs.edit().putInt("quietEnd",quietEnd).apply()},valueRange=0f..23f,steps=22)}
-                                OutlinedButton(onClick={RuntimeState.stopPlayback?.invoke()?:AlertPlayer.stop()}){Text("Stop active sound")}
-                                Setting("Dark appearance",dark){dark=it;prefs.edit().putBoolean("dark",it).apply()}
-                                Text("History retention: "+historyDays+" days (0 disables storage)")
+                                Setting(L10n.t("ui.quiet.hours"),quiet){quiet=it;prefs.edit().putBoolean("quiet",it).apply()}
+                                if(quiet){Text(L10n.t("ui.from")+quietStart+":00");Slider(quietStart.toFloat(),{quietStart=it.toInt();prefs.edit().putInt("quietStart",quietStart).apply()},valueRange=0f..23f,steps=22);Text(L10n.t("ui.until")+quietEnd+":00");Slider(quietEnd.toFloat(),{quietEnd=it.toInt();prefs.edit().putInt("quietEnd",quietEnd).apply()},valueRange=0f..23f,steps=22)}
+                                OutlinedButton(onClick={RuntimeState.stopPlayback?.invoke()?:AlertPlayer.stop()}){Text(L10n.t("ui.stop.active.sound"))}
+                                Text(L10n.t("ui.appearance"));Row{listOf("system","light","dark").forEach{mode->FilterChip(selected=appearance==mode,onClick={appearance=mode;prefs.edit().putString("appearance",mode).apply()},label={Text(L10n.t("appearance."+mode))})}}
+                                Text(L10n.t("ui.history.retention")+historyDays+" days (0 disables storage)")
                                 Slider(historyDays.toFloat(),{historyDays=it.toInt();prefs.edit().putInt("historyDays",historyDays).apply();scope.launch{RuntimeState.history.value=historyStore.merge(emptyList(),historyDays)}},valueRange=0f..30f,steps=29)
-                                OutlinedButton(onClick={historyStore.clear();RuntimeState.history.value=emptyList()}){Text("Clear local history")}
-                                Text("Notification permission and channel settings are controlled by Android.")
-                                OutlinedButton(onClick={startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,packageName))}){Text("Notification settings")}
+                                OutlinedButton(onClick={historyStore.clear();RuntimeState.history.value=emptyList()}){Text(L10n.t("ui.clear.local.history"))}
+                                Text(L10n.t("ui.notification.permission.and.channel.settings.are.controlled.by.android"))
+                                OutlinedButton(onClick={startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,packageName))}){Text(L10n.t("ui.notification.settings"))}
                             }
                         }
                         5->item{if(admin)ManagementScreen(this@MainActivity,api())}
@@ -156,12 +159,12 @@ class MainActivity:ComponentActivity(){
             listOf(e.project,e.source,e.body,e.action,e.risk,e.context).filterNotNull().filter{it.isNotBlank()}.forEach{Text(it)}
             Text(if(e.active(now))"Pending · "+((e.expiresAt-now)/1000).coerceAtLeast(0)+"s remaining" else e.state,style=MaterialTheme.typography.labelMedium)
             e.progress?.let{LinearProgressIndicator(progress={it/100f},modifier=Modifier.fillMaxWidth())}
-            listOf(e.resourceUrl,e.chatUrl).mapNotNull{Policy.link(it)}.forEach{url->TextButton(onClick={runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}}){Text("Open link")}}
+            listOf(e.resourceUrl,e.chatUrl).mapNotNull{Policy.link(it)}.forEach{url->TextButton(onClick={runCatching{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}}){Text(L10n.t("ui.open.link"))}}
             if(actions&&e.active(now)&&!sent){
                 when(e.type){
-                    "confirmation"->{Button(onClick={submit("approve",null)}){Text("Approve")};OutlinedButton(onClick={submit("reject",null)}){Text("Reject")};TextButton(onClick={submit("clarify",null)}){Text("Clarify")}}
+                    "confirmation"->{Button(onClick={submit("approve",null)}){Text(L10n.t("approve"))};OutlinedButton(onClick={submit("reject",null)}){Text(L10n.t("reject"))};TextButton(onClick={submit("clarify",null)}){Text(L10n.t("clarify"))}}
                     "choice"->e.choices.forEach{(id,label)->OutlinedButton(onClick={submit("choice",id)}){Text(label)}}
-                    "text"->{OutlinedTextField(input,{input=it.take(2000)},label={Text("Nonsecret response")});Button(enabled=input.isNotBlank(),onClick={submit("text",input)}){Text("Submit")}}
+                    "text"->{OutlinedTextField(input,{input=it.take(2000)},label={Text(L10n.t("ui.nonsecret.response"))});Button(enabled=input.isNotBlank(),onClick={submit("text",input)}){Text(L10n.t("submit"))}}
                 }
             }
         }}

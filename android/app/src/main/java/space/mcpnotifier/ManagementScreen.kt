@@ -23,9 +23,9 @@ import org.json.JSONObject
     var backup by remember{mutableStateOf<JSONObject?>(null)}
     var editor by remember{mutableStateOf<Pair<String,JSONObject>?>(null)}
     var exportData by remember{mutableStateOf<JSONObject?>(null)}
-    suspend fun refresh(){try{config=api.manage("config");error=""}catch(_:Exception){error="Could not read configuration. Check your admin grant and connection."}}
+    suspend fun refresh(){try{config=api.manage("config");error=""}catch(_:Exception){error=L10n.t("ui.could.not.read.configuration.check.your.admin.grant.and.connection")}}
     val exportPicker=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){uri->
-        if(uri!=null)scope.launch{try{val data=exportData?:return@launch;withContext(Dispatchers.IO){context.contentResolver.openOutputStream(uri)?.use{it.write(data.toString(2).toByteArray())}?:error("No output")};exportData=null}catch(_:Exception){error="Backup export failed."}}
+        if(uri!=null)scope.launch{try{val data=exportData?:return@launch;withContext(Dispatchers.IO){context.contentResolver.openOutputStream(uri)?.use{it.write(data.toString(2).toByteArray())}?:error("No output")};exportData=null}catch(_:Exception){error=L10n.t("ui.backup.export.failed")}}
     }
     val importPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
         if(uri!=null)scope.launch{try{
@@ -34,45 +34,45 @@ import org.json.JSONObject
             val preview=api.manage("import",JSONObject().put("backup",data).put("mode","merge").put("preview",true).put("revision",rev),true)
             val unresolved=preview.getJSONArray("unresolved")
             confirm=Triple("Merge backup? Unresolved devices: "+(if(unresolved.length()==0)"none"else unresolved.toString()),"import",JSONObject().put("backup",data).put("mode","merge").put("preview",false).put("revision",rev))
-        }catch(_:Exception){error="Backup validation failed."}}
+        }catch(_:Exception){error=L10n.t("ui.backup.validation.failed")}}
     }
     LaunchedEffect(Unit){refresh()}
     fun ask(label:String,op:String,args:JSONObject){args.put("revision",config?.getLong("revision")?:-1);confirm=Triple(label,op,args)}
     Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
-        Text("Central routing",style=MaterialTheme.typography.headlineSmall)
-        Text("Only explicitly granted administrators can edit shared configuration. Local settings still take precedence.")
+        Text(L10n.t("ui.central.routing"),style=MaterialTheme.typography.headlineSmall)
+        Text(L10n.t("ui.only.explicitly.granted.administrators.can.edit.shared.configuration.local.settings.still.take.prece"))
         if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
-        OutlinedButton(onClick={scope.launch{refresh()}}){Text("Refresh")}
+        OutlinedButton(onClick={scope.launch{refresh()}}){Text(L10n.t("ui.refresh"))}
         val current=config
         if(current!=null){
-            Text("Presence profiles",style=MaterialTheme.typography.titleLarge)
+            Text(L10n.t("ui.presence.profiles"),style=MaterialTheme.typography.titleLarge)
             val active=current.getString("active_profile");val profiles=current.getJSONArray("profiles")
             for(i in 0 until profiles.length()){
                 val item=profiles.getJSONObject(i);val id=item.getString("id");val name=item.getString("name")
                 Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
                     Text(name+if(id==active)" · active"else "")
-                    Row{TextButton(enabled=id!=active,onClick={ask("Activate "+name+"?","activate",JSONObject().put("profile_id",id))}){Text("Activate")};TextButton(onClick={editor="profile" to JSONObject(item.toString())}){Text("Edit")};TextButton(enabled=id!=active,onClick={ask("Delete "+name+"?","profile",JSONObject().put("id",id).put("delete",true))}){Text("Delete")}}
+                    Row{TextButton(enabled=id!=active,onClick={ask("Activate "+name+"?","activate",JSONObject().put("profile_id",id))}){Text(L10n.t("ui.activate"))};TextButton(onClick={editor="profile" to JSONObject(item.toString())}){Text(L10n.t("ui.edit"))};TextButton(enabled=id!=active,onClick={ask("Delete "+name+"?","profile",JSONObject().put("id",id).put("delete",true))}){Text(L10n.t("ui.delete"))}}
                 }}
             }
-            OutlinedButton(onClick={editor="profile" to JSONObject().put("name","").put("device_ids",JSONArray()).put("group_ids",JSONArray()).put("types",JSONArray(listOf("notification","confirmation","choice","text")))}){Text("New profile")}
-            Text("Groups",style=MaterialTheme.typography.titleLarge)
+            OutlinedButton(onClick={editor="profile" to JSONObject().put("name","").put("device_ids",JSONArray()).put("group_ids",JSONArray()).put("types",JSONArray(listOf("notification","confirmation","choice","text")))}){Text(L10n.t("ui.new.profile"))}
+            Text(L10n.t("ui.groups"),style=MaterialTheme.typography.titleLarge)
             val groups=current.getJSONArray("groups")
             for(i in 0 until groups.length()){
                 val g=groups.getJSONObject(i);val id=g.getString("id");val name=g.getString("name")
                 Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
                     Text(name)
-                    Row{TextButton(onClick={editor="group" to JSONObject(g.toString())}){Text("Edit")};TextButton(onClick={ask("Delete "+name+"?","group",JSONObject().put("id",id).put("delete",true))}){Text("Delete")}}
-                    Row{TextButton(onClick={ask("Pause "+name+"?","pause",JSONObject().put("group_id",id).put("seconds",1800))}){Text("Pause 30 min")};TextButton(onClick={ask("Restore "+name+"?","pause",JSONObject().put("group_id",id).put("seconds",0))}){Text("Restore")}}
+                    Row{TextButton(onClick={editor="group" to JSONObject(g.toString())}){Text(L10n.t("ui.edit"))};TextButton(onClick={ask("Delete "+name+"?","group",JSONObject().put("id",id).put("delete",true))}){Text(L10n.t("ui.delete"))}}
+                    Row{TextButton(onClick={ask("Pause "+name+"?","pause",JSONObject().put("group_id",id).put("seconds",1800))}){Text(L10n.t("ui.pause.30.min"))};TextButton(onClick={ask("Restore "+name+"?","pause",JSONObject().put("group_id",id).put("seconds",0))}){Text(L10n.t("ui.restore"))}}
                 }}
             }
-            OutlinedButton(onClick={editor="group" to JSONObject().put("name","").put("device_ids",JSONArray())}){Text("New group")}
-            Text("Devices",style=MaterialTheme.typography.titleLarge)
+            OutlinedButton(onClick={editor="group" to JSONObject().put("name","").put("device_ids",JSONArray())}){Text(L10n.t("ui.new.group"))}
+            Text(L10n.t("devices"),style=MaterialTheme.typography.titleLarge)
             val devices=current.getJSONArray("devices")
             for(i in 0 until devices.length()){
                 val d=devices.getJSONObject(i);val id=d.getString("id");val name=d.getString("name");val until=d.getLong("paused_until")
                 Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
                     Text(name+" · "+d.getString("platform")+if(until==-1L||until>System.currentTimeMillis())" · paused"else "")
-                    Row{TextButton(onClick={ask("Pause "+name+"?","pause",JSONObject().put("device_id",id).put("seconds",1800))}){Text("Pause 30 min")};TextButton(onClick={ask("Restore "+name+"?","pause",JSONObject().put("device_id",id).put("seconds",0))}){Text("Restore")}}
+                    Row{TextButton(onClick={ask("Pause "+name+"?","pause",JSONObject().put("device_id",id).put("seconds",1800))}){Text(L10n.t("ui.pause.30.min"))};TextButton(onClick={ask("Restore "+name+"?","pause",JSONObject().put("device_id",id).put("seconds",0))}){Text(L10n.t("ui.restore"))}}
                 }}
             }
             editor?.let{(op,item)->
@@ -80,8 +80,8 @@ import org.json.JSONObject
                 var ids by remember(item){mutableStateOf(Api.strings(item.optJSONArray("device_ids")?:JSONArray()).toSet())}
                 var groupIds by remember(item){mutableStateOf(Api.strings(item.optJSONArray("group_ids")?:JSONArray()).toSet())}
                 var types by remember(item){mutableStateOf(Api.strings(item.optJSONArray("types")?:JSONArray()).toSet())}
-                Text("Edit "+op,style=MaterialTheme.typography.titleLarge)
-                OutlinedTextField(name,{name=it.take(100)},label={Text("Name")})
+                Text(L10n.t("ui.edit.1")+op,style=MaterialTheme.typography.titleLarge)
+                OutlinedTextField(name,{name=it.take(100)},label={Text(L10n.t("ui.name"))})
                 for(i in 0 until devices.length()){
                     val d=devices.getJSONObject(i);val id=d.getString("id")
                     Row{Checkbox(id in ids,{ids=if(it)ids+id else ids-id});Text(d.getString("name"),Modifier.padding(top=12.dp))}
@@ -93,12 +93,12 @@ import org.json.JSONObject
                     }
                     listOf("notification","confirmation","choice","text").forEach{t->Row{Checkbox(t in types,{types=if(it)types+t else types-t});Text(t,Modifier.padding(top=12.dp))}}
                 }
-                Row{Button(enabled=name.isNotBlank(),onClick={val args=JSONObject().put("name",name).put("device_ids",JSONArray(ids.toList()));if(item.has("id"))args.put("id",item.getString("id"));if(op=="profile")args.put("group_ids",JSONArray(groupIds.toList())).put("types",JSONArray(types.toList()));ask("Save "+op+"? ",op,args);editor=null}){Text("Save")};TextButton(onClick={editor=null}){Text("Cancel")}}
+                Row{Button(enabled=name.isNotBlank(),onClick={val args=JSONObject().put("name",name).put("device_ids",JSONArray(ids.toList()));if(item.has("id"))args.put("id",item.getString("id"));if(op=="profile")args.put("group_ids",JSONArray(groupIds.toList())).put("types",JSONArray(types.toList()));ask("Save "+op+"? ",op,args);editor=null}){Text(L10n.t("ui.save"))};TextButton(onClick={editor=null}){Text(L10n.t("ui.cancel"))}}
             }
-            Text("Configuration backup",style=MaterialTheme.typography.titleLarge)
-            OutlinedButton(onClick={scope.launch{try{exportData=api.manage("export");exportPicker.launch("notifier-config.json")}catch(_:Exception){error="Backup export failed."}}}){Text("Export")}
-            OutlinedButton(onClick={importPicker.launch(arrayOf("application/json","text/plain"))}){Text("Preview and merge backup")}
+            Text(L10n.t("ui.configuration.backup"),style=MaterialTheme.typography.titleLarge)
+            OutlinedButton(onClick={scope.launch{try{exportData=api.manage("export");exportPicker.launch("notifier-config.json")}catch(_:Exception){error=L10n.t("ui.backup.export.failed")}}}){Text(L10n.t("ui.export"))}
+            OutlinedButton(onClick={importPicker.launch(arrayOf("application/json","text/plain"))}){Text(L10n.t("ui.preview.and.merge.backup"))}
         }
-        confirm?.let{(message,op,args)->AlertDialog(onDismissRequest={confirm=null},title={Text("Confirm change")},text={Text(message)},confirmButton={TextButton(onClick={confirm=null;scope.launch{try{api.manage(op,args,true);refresh()}catch(_:Exception){error="Operation denied or revision changed. Refresh and retry."}}}){Text("Confirm")}},dismissButton={TextButton(onClick={confirm=null}){Text("Cancel")}})}
+        confirm?.let{(message,op,args)->AlertDialog(onDismissRequest={confirm=null},title={Text(L10n.t("ui.confirm.change"))},text={Text(message)},confirmButton={TextButton(onClick={confirm=null;scope.launch{try{api.manage(op,args,true);refresh()}catch(_:Exception){error=L10n.t("ui.operation.denied.or.revision.changed.refresh.and.retry")}}}){Text(L10n.t("ui.confirm"))}},dismissButton={TextButton(onClick={confirm=null}){Text(L10n.t("ui.cancel"))}})}
     }
 }

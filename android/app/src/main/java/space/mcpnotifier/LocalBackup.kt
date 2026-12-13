@@ -27,9 +27,9 @@ class LocalBackup(private val context:Context){
             return context.contentResolver.openInputStream(Uri.parse(ref))?:error("Audio is unavailable.")
         }
         private fun id()=UUID.randomUUID().toString().replace("-","")
-        private val boolKeys=listOf("mute","notifications","remotePreset","quiet","dark")
+        private val boolKeys=listOf("mute","notifications","remotePreset","quiet","dark","vibrationEnabled")
         private val intRanges=mapOf("quietStart" to 0..23,"quietEnd" to 0..23,"historyDays" to 0..30,"snoozeSeconds" to 15..3600)
-        private val textKeys=listOf("fixedPreset","fallbackPreset")
+        private val textKeys=listOf("fixedPreset","fallbackPreset","appearance")
     }
     private fun copy(input:InputStream,out:OutputStream,limit:Long):Long{
         var total=0L;val buffer=ByteArray(65536)
@@ -47,7 +47,7 @@ class LocalBackup(private val context:Context){
         val result=JSONObject()
         for(k in boolKeys)if(j.has(k)){require(j.get(k) is Boolean);result.put(k,j.getBoolean(k))}
         for((k,range) in intRanges)if(j.has(k)){val n=j.get(k);require(n is Number&&n.toDouble()==n.toInt().toDouble()&&n.toInt() in range);result.put(k,n.toInt())}
-        for(k in textKeys)if(j.has(k)){val s=j.get(k);require(s is String&&s.length<=128);result.put(k,s)}
+        for(k in textKeys)if(j.has(k)){val s=j.get(k);require(s is String&&s.length<=128&&(k!="appearance"||s in setOf("system","light","dark")));result.put(k,s)}
         return result
     }
     fun export(uri:Uri){

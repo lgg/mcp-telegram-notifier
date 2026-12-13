@@ -151,3 +151,7 @@ Remaining gates (do not repeat completed implementation or unchanged successful 
 
 ## Windows local archive checkpoint
 - Added bounded Windows preset ZIP export/import, explicit preview/merge/replace, private staged audio, safe entry names, portable preferences and single-record atomic config migration. Added pure Windows policy tests; .NET execution remains unavailable. Source-level review only, not a native build.
+
+## Android runtime localization and built-in appearance checkpoint
+- Connected English JSON catalog to main Compose screens, locale detection and English fallback, named interpolation and plural helpers; added System/Light/Dark with neutral semantic tokens and pure-black Android default dark. Added pure Kotlin locale tests; dynamic strings and full native accessibility/build checks remain. No translation or custom theme editor was implemented.
+- Pure playback queue: 12/12 standalone assertions passed with exact source blobs 0ec9807, 2eb7d17, 0d42397, 2f65ffb. QR encoder at exact upstream blob 4445225 generated a 49-module fixture matrix; full Node PNG integration test is still pending.
