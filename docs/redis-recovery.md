@@ -1,8 +1,6 @@
 # Production Redis recovery gate
 
-This applies only to the existing MCP Telegram Notifier Coolify application
-`rcwugnnfv1szs96iwz106ftu` and its named volume
-`rcwugnnfv1szs96iwz106ftu_redis-data`.
+This applies only to the existing MCP Telegram Notifier Coolify application and its verified named Redis volume. Obtain the exact volume name from the application storage inventory; never substitute an unrelated volume.
 
 Run the companion script from a trusted root or Docker-authorized shell on the
 existing Coolify host. Inspect the script before execution. It does not stop or
@@ -11,7 +9,7 @@ a port, or copy data to external services. Creating an RDB snapshot can briefly
 increase Redis memory/IO usage; verify host capacity before starting.
 
 ```bash
-sudo bash docs/verify-redis-recovery.sh
+sudo bash docs/verify-redis-recovery.sh EXPECTED_REDIS_VOLUME
 ```
 
 The script selects exactly one running container mounting the expected volume at
@@ -24,7 +22,7 @@ Store it in the existing protected backup system with appropriate access control
 Never paste the RDB, raw keys, OAuth grants, Redis credentials or ENV values into chat.
 
 The evidence must include the UTC timestamp, snapshot SHA-256, successful
-redis-check-rdb, successful isolated load and observed key count. Expiring keys
+redis-check-rdb, successful isolated load and observed nonzero key count (an established OAuth installation must not have an empty state store). Expiring keys
 may disappear naturally; a key count is not proof of all application semantics.
 After migration, verify the existing OAuth connection, Redis readiness, unchanged
 volume and service identity. Do not restore into production unless rollback is

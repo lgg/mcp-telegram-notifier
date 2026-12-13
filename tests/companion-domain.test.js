@@ -349,3 +349,12 @@ test("shared delivery vectors agree with authoritative server decisions",()=>{
     if(expected==="true")assert.equal(attempt().result.state,"answered",label);else assert.throws(attempt,undefined,label);
   }
 });
+
+test("explicit both cannot silently degrade to Telegram only when no companion is eligible",()=>{
+  const {run}=fixture();
+  const telegram={chat_id:"-123",sender_ids:[],bot_id:"99"};
+  const input={type:"notification",title:"Fixture",body:"Body",request_key:"both-empty",channel:"both",telegram,all:true};
+  assert.throws(()=>run("create",input),/No eligible companion/);
+  const event=run("create",{...input,channel:"telegram",companions:false}).event;
+  assert.equal(event.telegram.chat_id,"-123");assert.deepEqual(event.recipients,[]);
+});

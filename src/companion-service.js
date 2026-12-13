@@ -2,6 +2,7 @@ import { CompanionRepository } from "./companion-repository.js";
 import { companionStorage, incrementWithTtl, stateKey, tokenFingerprint } from "./state-store.js";
 import { COMPANION_ENABLED, INTERACTIVE_ENABLED, getExternalBaseUrl, getClientAddress, log } from "./config.js";
 import { DomainError } from "./companion-domain.js";
+import { companionDeviceActor } from "./management-actor.js";
 import { readRequestBody, writeJson } from "./http-utils.js";
 import { Admission } from "./admission.js";
 import { writeSse } from "./sse.js";
@@ -27,7 +28,7 @@ export async function companionHttp(req,res,path){
     if(await incrementWithTtl(stateKey("companion","http-global"),60)>3000)throw new DomainError(429,"Companion request limit reached.");
     const credential=token(req);
     if(!credential)throw new DomainError(401,"Unauthorized device.");
-    const actor={kind:"device",token:credential};
+    const actor=companionDeviceActor(credential);
     if(path==="/companion/v1/events"&&req.method==="GET"){
       const first=await companions.execute({op:"snapshot"},actor);
       const release=streams.acquire(first.device.id);

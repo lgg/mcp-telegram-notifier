@@ -5,10 +5,10 @@ import { DomainError } from "./companion-domain.js";
 export function createChannelRegistry({companionEnabled,interactiveEnabled,telegram}){
   const adapters=new Map([
     ["companion",{enabled:type=>companionEnabled&&(type==="notification"||interactiveEnabled),
-      async prepare(input){return {companions:true};},
+      matches:event=>Boolean(event.recipients?.length),async prepare(input){return {companions:true};},
       async dispatch(event){return event;},async update(event){return event;},async terminal(){}}],
     ["telegram",{enabled:type=>type==="notification"?companionEnabled:interactiveEnabled,
-      async prepare(input,req){return {telegram:await (input.type==="notification"?telegram.notificationRoute(input.chat_id):telegram.route(input.chat_id,req))};},
+      matches:event=>Boolean(event.telegram),async prepare(input,req){return {telegram:await (input.type==="notification"?telegram.notificationRoute(input.chat_id):telegram.route(input.chat_id,req))};},
       dispatch:telegram.dispatch,update:telegram.update,terminal:telegram.terminal}]
   ]);
   const available=(name,type)=>Boolean(adapters.get(name)?.enabled(type));
@@ -29,9 +29,9 @@ export function createChannelRegistry({companionEnabled,interactiveEnabled,teleg
       }
       return next;
     },
-    async dispatch(event){let current=event;for(const [name,adapter] of adapters)if(available(name,event.type)&&(name==="telegram"?current.telegram:current.recipients?.length))current=await adapter.dispatch(current);return current;},
-    async update(event){let current=event;for(const [name,adapter] of adapters)if(available(name,event.type)&&(name==="telegram"?current.telegram:current.recipients?.length))current=await adapter.update(current);return current;},
-    async terminal(event){if(!event)return;for(const [name,adapter] of adapters)if(available(name,event.type)&&(name==="telegram"?event.telegram:event.recipients?.length))await adapter.terminal(event);},
+    async dispatch(event){let current=event;for(const [name,adapter] of adapters)if(available(name,event.type)&&adapter.matches(current))current=await adapter.dispatch(current);return current;},
+    async update(event){let current=event;for(const [name,adapter] of adapters)if(available(name,event.type)&&adapter.matches(current))current=await adapter.update(current);return current;},
+    async terminal(event){if(!event)return;for(const [name,adapter] of adapters)if(available(name,event.type)&&adapter.matches(event))await adapter.terminal(event);},
     async health(req){return {...await telegram.health(req),channels:Object.fromEntries([...adapters].map(([name])=>[name,{notification:available(name,"notification"),interactive:available(name,"confirmation")}]))};}
   };
 }

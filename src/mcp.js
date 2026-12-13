@@ -50,6 +50,7 @@ import { legacyLink } from "./legacy-compat.js";
 import { pairingQr } from "./pairing-qr.js";
 import { publicRequest, setInteractiveWebhook } from "./telegram-interactive.js";
 import { notificationChannels } from "./notification-channels.js";
+import { mcpManagementActor } from "./management-actor.js";
 const mcpAdmission = new Admission(MCP_MAX_CONCURRENT, MCP_MAX_PER_PRINCIPAL);
 const telegramAdmission = new Admission(TELEGRAM_MAX_PENDING);
 import { stateStoreStatus } from "./state-store.js";
@@ -250,7 +251,7 @@ function createMcpServer(principal, req, disconnectSignal) {
     }));
   }
   if(COMPANION_ENABLED||INTERACTIVE_ENABLED){
-    const actor={kind:"admin",id:principal};
+    const actor=mcpManagementActor(principal);
     const uid=z.string().min(1).max(128), rev=z.number().int().nonnegative();
     const types=z.array(z.enum(["notification","confirmation","choice","text"])).max(4);
     const route={device_ids:z.array(uid).max(32).optional(),group_ids:z.array(uid).max(32).optional(),profile_id:uid.optional(),all:z.boolean().optional()};
