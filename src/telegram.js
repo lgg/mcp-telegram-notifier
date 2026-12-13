@@ -17,6 +17,7 @@ import {
 
 import { BoundedSpacing } from "./admission.js";
 import { deliverDocument } from "./document-delivery.js";
+import { parseTelegramResponse, TelegramProviderError, messageIdentity } from "./provider-response.js";
 const spacing = new BoundedSpacing(TELEGRAM_MIN_INTERVAL_MS, 30000);
 
 export function sanitizeAndAuthorizeChatId(chatId) {
@@ -107,18 +108,6 @@ async function telegramForm(method, form) {
   }
 }
 
-async function parseTelegramResponse(response) {
-  const data = await response.json().catch(() => ({}));
-  if (!response.ok || data?.ok !== true) {
-    const error=new TelegramProviderError(`Telegram API error (HTTP ${response.status}).`);
-    if(response.status===400&&typeof data.description==="string"&&/^Bad Request: message is not modified(?:\b|:)/i.test(data.description))error.code="MESSAGE_NOT_MODIFIED";
-    throw error;
-  }
-  return data.result;
-}
-
-class TelegramProviderError extends Error {}
-
 function normalizeTelegramTransportError(error) {
   if (error?.name === "AbortError") return new Error(`Telegram API timeout after ${TELEGRAM_TIMEOUT_MS}ms.`);
   if (error instanceof TelegramProviderError) return error;
@@ -130,6 +119,7 @@ function ensureTelegramToken() {
 }
 
 function buildMessageResult(result, extra = {}) {
+  messageIdentity(result);
   const fileId=result?.document?.file_id??(Array.isArray(result?.photo)?result.photo.at(-1)?.file_id:undefined);
   return { ok: true, chat_id: result?.chat?.id, message_id: result?.message_id, date: result?.date, ...(typeof fileId==="string"&&/^[A-Za-z0-9_-]{1,512}$/.test(fileId)?{file_id:fileId}:{}), ...extra };
 }

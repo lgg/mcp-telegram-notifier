@@ -188,3 +188,6 @@ Remaining gates (do not repeat completed implementation or unchanged successful 
 
 ## Bounded native receive and acknowledgement checkpoint
 - Added pre-allocation bounded SSE/HTTP response readers to both clients; Kotlin standalone reader assertions passed 10/10 on expected blob be6e8ef. Windows tests added but not executed. Android local actions use committed storage, acknowledgement retains original deadline and recovers missing receipts with authenticated retries, status becomes Connected only on a fresh snapshot. Native runtime/build pending. Streaming helper and test blobs verified against GitHub: 866ec70 and 4939c1b.
+
+## Provider acceptance and webhook ownership checkpoint
+- Added bounded provider JSON response parser, exact confirmed message identity, definite/uncertain rejection classification without exposing raw provider errors, and exact webhook ownership validation before reserving Telegram interactive requests. Explicit no-change terminal edit outcomes reconcile idempotently. Added negative integration fixture and three pure provider tests; local provider tests 3/3 passed, expected exact blobs 23271ed / d960d86. Full SDK/Redis smoke still pending.

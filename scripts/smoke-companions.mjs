@@ -82,7 +82,9 @@ try{
   const invitation=await tool("create_pairing_invitation");
   const pair=await post("/companion/v1/pair",{code:invitation.code,name:"Fixture",platform:"android",protocol_version:1,types:["notification","confirmation","text","choice"]});
   await post("/companion/v1/pair",{code:invitation.code,name:"Replay",platform:"windows",protocol_version:1},null,401);
-  await tool("set_webhook",{},true);webhook="";await tool("set_webhook");
+  await tool("set_webhook",{},true);
+  await tool("create_confirmation_request",{request_key:"wrong-webhook-fixture",title:"Fixture",body:"Proceed?",action:"Run fixture",channel:"telegram"},true);assert.equal(messages.size,0);
+  webhook="";await tool("set_webhook");
   const input={request_key:"fixture-confirmation",title:"Fixture",body:"Proceed?",action:"Run fixture",channel:"both",device_ids:[pair.device.id]};
   const created=await tool("create_confirmation_request",input);
   const event=created.event;

@@ -26,11 +26,15 @@ export async function setInteractiveWebhook(req){
   const verified=await telegramInteraction("getWebhookInfo");if(verified.url!==url)throw new DomainError(503,"Webhook registration not confirmed.");
   return {ok:true,webhook:"configured",webhook_registered:true};
 }
-export async function telegramRoute(chatId){
+export async function telegramRoute(chatId,req){
   if(!configured())throw new DomainError(409,"Telegram interactive delivery is not configured.");
   const id=sanitizeAndAuthorizeChatId(chatId);
   if(!/^-?\d{1,20}$/.test(id))throw new DomainError(400,"Interactive delivery requires an exact numeric chat ID.");
-  return {chat_id:id,sender_ids:[...TELEGRAM_DECISION_MAKER_IDS],bot_id:await bot()};
+  const origin=getExternalBaseUrl(req);
+  if(!origin.startsWith("https://"))throw new DomainError(409,"Interactive webhook requires HTTPS.");
+  const botId=await bot(),info=await telegramInteraction("getWebhookInfo");
+  if(info?.url!==origin+"/telegram/interactive/webhook")throw new DomainError(409,"Register the dedicated webhook for this server before creating Telegram requests.");
+  return {chat_id:id,sender_ids:[...TELEGRAM_DECISION_MAKER_IDS],bot_id:botId};
 }
 export async function telegramNotificationRoute(chatId){
   const id=sanitizeAndAuthorizeChatId(chatId);
@@ -70,9 +74,9 @@ export async function dispatchInteractive(e){
     if(text.length>4096)state="delivery_failed";
     else {
       const result=await telegramInteraction("sendMessage",{chat_id:t.chat_id,text,reply_markup:markup(claimed)});
-      if(String(result.chat?.id)===t.chat_id&&Number.isSafeInteger(result.message_id)){state="accepted";message_id=result.message_id;}
+      if(String(result.chat?.id)===t.chat_id&&Number.isSafeInteger(result.message_id)&&result.message_id>0){state="accepted";message_id=result.message_id;}
     }
-  }catch(error){if(/^Telegram API error \(HTTP 4\d\d\)\.$/.test(error.message))state="delivery_failed";}
+  }catch(error){if(error?.definite===true)state="delivery_failed";}
   const completed=await companions.execute({op:"telegram_outcome",input:{event_id:e.id,state,message_id}},actor);
   if(completed.state!=="pending")await terminalTelegram(completed);
   return completed;
@@ -94,10 +98,10 @@ export function publicRequest(e){
 export async function terminalTelegram(e){
   const t=e?.telegram;if(!t||e.type==="notification"||t.state!=="accepted"||e.state==="pending"||t.terminal_updated)return;
   try{
-    if(e.type==="text")await telegramInteraction("editMessageText",{chat_id:t.chat_id,message_id:t.message_id,text:e.title+"\n\nRequest "+e.state+"."});
+    if(e.type==="text")try{await telegramInteraction("editMessageText",{chat_id:t.chat_id,message_id:t.message_id,text:e.title+"\n\nRequest "+e.state+"."});}catch(error){if(error?.code!=="MESSAGE_NOT_MODIFIED")throw error;}
     else {
       try{await telegramInteraction("editMessageText",{chat_id:t.chat_id,message_id:t.message_id,text:e.title+"\n\nRequest "+e.state+".",reply_markup:{inline_keyboard:[]}});}
-      catch{await telegramInteraction("editMessageReplyMarkup",{chat_id:t.chat_id,message_id:t.message_id,reply_markup:{inline_keyboard:[]}});}
+      catch(error){if(error?.code!=="MESSAGE_NOT_MODIFIED")try{await telegramInteraction("editMessageReplyMarkup",{chat_id:t.chat_id,message_id:t.message_id,reply_markup:{inline_keyboard:[]}});}catch(fallback){if(fallback?.code!=="MESSAGE_NOT_MODIFIED")throw fallback;}}
     }
     await companions.execute({op:"telegram_terminal_updated",input:{event_id:e.id}},actor);
   }catch{}

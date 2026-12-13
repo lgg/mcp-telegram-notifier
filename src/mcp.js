@@ -265,9 +265,9 @@ function createMcpServer(principal, req, disconnectSignal) {
         try { let input=map(args);
           if(op==="create"){
             const route=input.channel??(input.legacy_contract?"telegram":COMPANION_ENABLED?"companion":"telegram");
-            if(route!=="companion")input.telegram=await (input.type==="notification"?telegramNotificationRoute(input.chat_id):telegramRoute(input.chat_id));
+            if(route!=="companion")input.telegram=await (input.type==="notification"?telegramNotificationRoute(input.chat_id):telegramRoute(input.chat_id,req));
             input.companions=COMPANION_ENABLED&&route!=="telegram";if(route==="companion"&&!COMPANION_ENABLED)throw new DomainError(409,"Companion channel disabled.");
-            if(input.escalation?.telegram_chat_id!==undefined){input.escalation={...input.escalation,telegram:await telegramRoute(input.escalation.telegram_chat_id)};delete input.escalation.telegram_chat_id;}
+            if(input.escalation?.telegram_chat_id!==undefined){input.escalation={...input.escalation,telegram:await telegramRoute(input.escalation.telegram_chat_id,req)};delete input.escalation.telegram_chat_id;}
           }
           if(op==="invite"&&input.telegram_delivery){
             if(input.confirmed!==true)throw new DomainError(400,"Explicit invitation delivery confirmation required.");

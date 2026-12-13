@@ -1,0 +1,34 @@
+export class TelegramProviderError extends Error {
+  constructor(status, definite=false, code){
+    super(`Telegram API error (HTTP ${status}).`);
+    this.name="TelegramProviderError";
+    this.definite=definite;
+    if(code)this.code=code;
+  }
+}
+const MAX_RESPONSE_BYTES=1024*1024;
+export async function parseTelegramResponse(response){
+  const reader=response.body?.getReader();
+  if(!reader)throw new TelegramProviderError(response.status);
+  const chunks=[];let total=0;
+  try{
+    const declared=response.headers.get("content-length");
+    if(declared!==null&&Number(declared)>MAX_RESPONSE_BYTES)throw new TelegramProviderError(response.status);
+    while(true){
+      const {done,value}=await reader.read();if(done)break;
+      total+=value.byteLength;if(total>MAX_RESPONSE_BYTES)throw new TelegramProviderError(response.status);
+      chunks.push(Buffer.from(value));
+    }
+  }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
+  let data;try{data=JSON.parse(Buffer.concat(chunks,total).toString("utf8"));}catch{throw new TelegramProviderError(response.status);}
+  if(!response.ok||data?.ok!==true||!Object.hasOwn(data,"result")||data.result===null){
+    const definite=response.status>=400&&response.status<500&&data?.ok===false&&data.error_code===response.status;
+    const code=definite&&response.status===400&&typeof data.description==="string"&&/^Bad Request: message is not modified(?:\b|:)/i.test(data.description)?"MESSAGE_NOT_MODIFIED":undefined;
+    throw new TelegramProviderError(response.status,definite,code);
+  }
+  return data.result;
+}
+export function messageIdentity(result){
+  if(!Number.isSafeInteger(result?.chat?.id)||!Number.isSafeInteger(result?.message_id)||result.message_id<=0)throw Error("Telegram message identity was not confirmed.");
+  return result;
+}
