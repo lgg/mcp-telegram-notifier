@@ -95,6 +95,7 @@ jobs:
       - run: npm run smoke:server
       - run: npm run smoke:oauth
       - run: STATE_STORE=redis REDIS_URL=redis://127.0.0.1:6379/0 OAUTH_SMOKE_PORT=18789 npm run smoke:oauth
+      - run: REDIS_URL=redis://127.0.0.1:6379/0 node scripts/smoke-companions.mjs
       - name: Container runtime check
         env:
           TELEGRAM_BOT_TOKEN: ci-placeholder

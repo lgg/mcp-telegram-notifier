@@ -4,6 +4,7 @@ import { COMPANION_ENABLED, INTERACTIVE_ENABLED, getExternalBaseUrl, getClientAd
 import { DomainError } from "./companion-domain.js";
 import { readRequestBody, writeJson } from "./http-utils.js";
 import { Admission } from "./admission.js";
+import { writeSse } from "./sse.js";
 import { setTimeout as sleep } from "node:timers/promises";
 export const companions=new CompanionRepository(companionStorage);
 const streams=new Admission(16,1);
@@ -36,18 +37,19 @@ export async function companionHttp(req,res,path){
       const signal=AbortSignal.any([controller.signal,shutdown.signal]);
       try {
         res.writeHead(200,{"content-type":"text/event-stream; charset=utf-8","cache-control":"no-store","x-accel-buffering":"no","connection":"keep-alive"});
-        const send=snapshot=>{
+        const send=async snapshot=>{
           const visible={...snapshot,events:INTERACTIVE_ENABLED?snapshot.events:snapshot.events.filter(e=>e.type==="notification")};
-          if(!res.write("event: snapshot\ndata: "+JSON.stringify(visible)+"\n\n"))controller.abort();
+          await writeSse(res,"event: snapshot\ndata: "+JSON.stringify(visible)+"\n\n",signal);
         };
-        send(first);
-        let last=JSON.stringify([first.events,first.device.types,first.device.paused_until]);
+        await send(first);
+        const digest=s=>JSON.stringify([s.events,s.device]);
+        let last=digest(first);
         while(!signal.aborted){
           await sleep(2500,undefined,{signal});
           const next=await companions.execute({op:"snapshot"},actor);
-          const fingerprint=JSON.stringify([next.events,next.device.types,next.device.paused_until]);
-          if(fingerprint!==last){send(next);last=fingerprint;}
-          else if(!res.write(": heartbeat\n\n"))controller.abort();
+          const fingerprint=digest(next);
+          if(fingerprint!==last){await send(next);last=fingerprint;}
+          else await writeSse(res,": heartbeat\n\n",signal);
         }
       } catch {} finally {release();if(!res.writableEnded)res.end();}
       return;
@@ -57,7 +59,10 @@ export async function companionHttp(req,res,path){
     if(req.method!=="POST"||!op||op==="answer"&&!INTERACTIVE_ENABLED)throw new DomainError(404,"Not found.");
     if(await incrementWithTtl(stateKey("companion","device-global"),60)>2000||await incrementWithTtl(stateKey("companion","device-rate",tokenFingerprint(credential)),60)>180)throw new DomainError(429,"Device request limit reached.");
     const result=await companions.execute({op,input:await body(req)},actor);
-    if(op==="answer"){const {terminalTelegram}=await import("./telegram-interactive.js");const record=await companionStorage.read();await terminalTelegram(record?.events[result.id]);}
+    if(op==="answer"){
+      // The decision is already committed. A provider/secondary read failure must not turn it into an apparent failed answer.
+      try{const {terminalTelegram}=await import("./telegram-interactive.js");const record=await companionStorage.read();await terminalTelegram(record?.events[result.id]);}catch{}
+    }
     return writeJson(res,200,result);
   }catch(error){if(!res.headersSent&&!res.destroyed)return writeJson(res,error instanceof DomainError?error.status:503,{error:error instanceof DomainError?error.message:"Companion state unavailable."});if(!res.writableEnded)res.end();}
 }

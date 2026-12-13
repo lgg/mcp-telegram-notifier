@@ -127,7 +127,7 @@ function toolMeta(invoking, invoked) {
 }
 
 function createMcpServer(principal, req, disconnectSignal) {
-  const server = new McpServer({ name: APP_NAME, version: APP_VERSION });
+  const server = new McpServer({ name: "MCP Notifier", version: APP_VERSION });
 
   server.registerTool("get_config_status", {
     title: "Get config status",

@@ -30,14 +30,14 @@ const httpServer = createServer({ maxHeaderSize: 16384, headersTimeout: 15000, r
   try {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
     const corsHeaders = getCorsHeaders(req);
-    if (url.pathname==="/telegram/interactive/webhook") return await telegramWebhook(req,res);
-    if (url.pathname.startsWith("/companion/")) return await companionHttp(req, res, url.pathname);
     if (url.pathname.startsWith("/uploads/")) return await handleUploadHttp(req, res, url.pathname);
     if (!req.complete) {
       const deadline = setTimeout(() => { if (!req.complete) req.destroy(); }, 120000);
       req.once("end", () => clearTimeout(deadline));
       res.once("close", () => clearTimeout(deadline));
     }
+    if (url.pathname==="/telegram/interactive/webhook") return await telegramWebhook(req,res);
+    if (url.pathname.startsWith("/companion/")) return await companionHttp(req, res, url.pathname);
     if (req.method === "OPTIONS" && (url.pathname === MCP_PATH || url.pathname.startsWith("/oauth/"))) {
       if (!isOriginAllowed(req)) return writeJson(res, 403, { ok: false, error: "Origin is not allowed." }, corsHeaders);
       res.writeHead(204, corsHeaders); res.end(); return;
@@ -69,14 +69,17 @@ const httpServer = createServer({ maxHeaderSize: 16384, headersTimeout: 15000, r
   }
 });
 
+let stopping=false;
 async function shutdown(signal) {
+  if(stopping)return;stopping=true;
   log("info", `${signal} received, shutting down`);
   stopCompanions();
   stopInteractiveMaintenance();
+  const deadline=setTimeout(()=>{httpServer.closeAllConnections();process.exit(1);},15000);deadline.unref();
   httpServer.close(async () => {
     await uploads?.close();
     await closeStateStore();
-    process.exit(0);
+    clearTimeout(deadline);process.exit(0);
   });
 }
 

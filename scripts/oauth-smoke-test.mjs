@@ -159,6 +159,10 @@ try {
     throw new Error(`Unexpected authorization redirect: ${location}`);
   }
 
+  for(const [field,value] of [["code_verifier","b".repeat(43)],["resource",baseUrl+"/wrong"],["client_id","wrong-client"]]){
+    const invalid=await fetch(baseUrl+"/oauth/token",{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded"},body:new URLSearchParams({grant_type:"authorization_code",client_id:registration.client_id,redirect_uri:redirectUri,code,code_verifier:codeVerifier,resource:baseUrl+"/mcp",[field]:value})});
+    if(invalid.ok)throw Error("Invalid authorization binding accepted.");
+  }
   const tokenResponse = await fetch(`${baseUrl}/oauth/token`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -176,6 +180,8 @@ try {
     throw new Error(`Token exchange failed: ${JSON.stringify(tokenResponse)}`);
   }
 
+  const invalidRefresh=await fetch(baseUrl+"/oauth/token",{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded"},body:new URLSearchParams({grant_type:"refresh_token",client_id:"wrong-client",refresh_token:tokenResponse.refresh_token})});
+  if(invalidRefresh.ok)throw Error("Invalid refresh binding accepted.");
   const refreshResponse = await fetch(`${baseUrl}/oauth/token`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
