@@ -358,3 +358,29 @@ test("explicit both cannot silently degrade to Telegram only when no companion i
   const event=run("create",{...input,channel:"telegram",companions:false}).event;
   assert.equal(event.telegram.chat_id,"-123");assert.deepEqual(event.recipients,[]);
 });
+
+test("validated preview, idempotent create and no-op notification update do not CAS",async()=>{
+  let state=null,writes=0;
+  const storage={read:async()=>structuredClone(state),compareAndSet:async(expected,next)=>{if((state?.revision??null)!==expected)return false;writes++;state=structuredClone(next);return true;}};
+  const repo=new CompanionRepository(storage,()=>100000);
+  const exec=(op,input={},actor=admin)=>repo.execute({op,input},actor);
+  const inv=await exec("invite",{admin:true,confirmed:true});
+  const device=await exec("pair",{code:inv.code,protocol_version:1,platform:"windows",name:"manager",types:["notification"]},{kind:"anonymous"});
+  const actor={kind:"device",token:device.token};
+  const backup=await exec("export"),before=writes;
+  const preview=await exec("import",{backup,mode:"merge",preview:true,revision:state.config_revision});
+  assert.equal(preview.preview,true);assert.equal(writes,before);
+  await exec("manage",{operation:"config",arguments:{}},actor);
+  await exec("manage",{operation:"import",confirmed:true,arguments:{backup,mode:"merge",preview:true,revision:state.config_revision}},actor);
+  assert.equal(writes,before);
+  await assert.rejects(exec("import",{backup:{},mode:"merge",preview:true,revision:state.config_revision}),/Invalid/);
+  const input={type:"notification",title:"Test",body:"Same",request_key:"no-op-test",all:true};
+  const first=(await exec("create",input)).event,afterCreate=writes;
+  assert.equal((await exec("create",input)).reused,true);assert.equal(writes,afterCreate);
+  await assert.rejects(exec("create",{...input,body:"different"}),/different content/);
+  const unchanged=await exec("update",{event_id:first.id,revision:first.revision,body:"Same"});
+  assert.equal(unchanged.revision,first.revision);assert.equal(writes,afterCreate);
+  const updated=await exec("update",{event_id:first.id,revision:first.revision,progress:50});
+  assert.equal(updated.revision,first.revision+1);assert.equal(writes,afterCreate+1);
+  await assert.rejects(exec("update",{event_id:first.id,revision:first.revision,progress:50}),/revision/);
+});

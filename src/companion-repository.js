@@ -20,10 +20,10 @@ export class CompanionRepository {
   async execute(command,actor) {
     for(let i=0;i<12;i++){
       const before=await this.storage.read();
-      const {state,result}=transition(before??initialState(),command,actor,this.clock());
+      const {state,result,readOnly}=transition(before??initialState(),command,actor,this.clock());
       // Read-only commands can return the snapshot observed at read time. Expiry is
       // projected by transition; mutations still use CAS and cannot revive expired events.
-      if(["config","get","pending","preview","export","telegram_get","correlation"].includes(command.op)||(command.op==="import_legacy"&&command.input?.preview!==false)) return result;
+      if(readOnly) return result;
       if(["snapshot","sweep","reset_wait_presence","wait_begin","wait_end"].includes(command.op)&&before){const {revision:_,...old}=before;const {revision:__,...next}=state;if(JSON.stringify(old)===JSON.stringify(next))return result;}
       if(await this.storage.compareAndSet(before?.revision??null,state)){
         this.changed();

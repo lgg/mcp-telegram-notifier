@@ -330,7 +330,7 @@ export function transition(previous,command,actor,now=Date.now()) {
         if(!Number.isSafeInteger(input.update_id)||input.update_id<0)fail(400,"Invalid update ID.");
         updateKey=hash(t.bot_id+":"+input.update_id);
         const previous=own(s.telegram_updates,updateKey);
-        if(previous){if(previous.event_id!==e.id)fail(409,"Telegram update already processed.");s.revision++;return {state:s,result:e};}
+        if(previous){if(previous.event_id!==e.id)fail(409,"Telegram update already processed.");return {state:s,result:e,readOnly:true};}
       }
       if(e.reply_mode==="collect"){
         if(e.state!=="pending"||e.expires_at<=now)fail(409,"Request is no longer actionable.");
@@ -342,7 +342,10 @@ export function transition(previous,command,actor,now=Date.now()) {
             if(!c.parts.length)fail(400,"Send at least one reply before finishing.");
             e.decision={kind:"text",value:c.parts.map(p=>p.text).filter(Boolean).join("\n\n"),channel:"telegram",sender_id:input.sender_id,at:now};
             e.state="answered";e.revision++;
-          }else if(input.index!==1)fail(400,"Invalid reply action.");
+          }else if(input.index===1){
+            // Explicit Continue permits a fresh bounded /finish prompt even if no new part arrives.
+            if(t.ack?.finish_for===c.parts.length){delete t.ack.finish_for;t.ack.finish_prompt=false;}
+          }else fail(400,"Invalid reply action.");
         }else{
           if(input.kind!=="text")fail(400,"Invalid reply.");
           if(input.value==="/finish"&&input.attachment===undefined){
@@ -515,9 +518,9 @@ export function transition(previous,command,actor,now=Date.now()) {
         e.import_fingerprint=fingerprint;s.events[e.id]=e;imported++;
       }
       result={imported,reused,preview:input.preview!==false,historical_only:true};
-      if(input.preview!==false)return {state:previous??initialState(),result};
+      if(input.preview!==false)return {state:previous??initialState(),result,readOnly:true};
     }
-    else if(command.op==="create") result=createEvent(s,input,now,actor.id);
+    else if(command.op==="create") {result=createEvent(s,input,now,actor.id);if(result.reused)return {state:s,result,readOnly:true};}
     else if(command.op==="correlation"){
       const correlation=str(input.correlation_id,128,"correlation ID");const limit=integer(input.limit??50,1,100,"limit");
       result={items:Object.values(s.events).filter(e=>e.owner===actor.id&&e.correlation_id===correlation).sort((a,b)=>b.created_at-a.created_at||(b.order??0)-(a.order??0)).slice(0,limit).map(e=>({id:e.id,type:e.type,state:e.state,revision:e.revision,created_at:e.created_at,expires_at:e.expires_at,receipts:e.receipts,telegram_delivery:e.telegram?{state:e.telegram.state}:undefined}))};
@@ -549,7 +552,7 @@ export function transition(previous,command,actor,now=Date.now()) {
       const text=typeof input.text==="string"&&input.text.trim()===""?"":checkText(input.text,8000,"transcript");
       if(hasSecret(text)||/\b\d{6,15}:[A-Za-z0-9_-]{30,}|(?:password|passwd|api[_-]?key|token|secret)\s*[:=]\s*\S+/i.test(text))fail(400,"Transcript contains a secret.");
       if(input.language!==undefined&&(typeof input.language!=="string"||!/^[A-Za-z -]{2,40}$/.test(input.language)))fail(400,"Invalid transcript language.");
-      if(part.transcript){if(part.transcript.sha256!==input.sha256||part.transcript.model!==input.model)fail(409,"Stored transcription settings differ.");result=part.transcript;}
+      if(part.transcript){if(part.transcript.sha256!==input.sha256||part.transcript.model!==input.model)fail(409,"Stored transcription settings differ.");return {state:s,result:part.transcript,readOnly:true};}
       else{part.transcript={text,model:input.model,sha256:input.sha256,...(input.language?{language:input.language}:{})};e.revision++;result=part.transcript;}
     }
     else if(command.op==="get"||command.op==="cancel"||command.op==="update") {
@@ -557,8 +560,10 @@ export function transition(previous,command,actor,now=Date.now()) {
       if(command.op==="cancel") {if(e.state!=="pending") fail(409,"Already terminal.");e.state="cancelled";if(e.telegram?.collection)delete e.telegram.collection;e.revision++;}
       if(command.op==="update") {
         if(e.type!=="notification"||e.state!=="pending"||input.revision!==e.revision) fail(409,"Event cannot be updated at this revision.");
-        if(input.body!==undefined)e.body=checkText(input.body,4000,"body");
-        if(input.progress!==undefined)e.progress=integer(input.progress,0,100,"progress");
+        const body=input.body===undefined?e.body:checkText(input.body,4000,"body");
+        const progress=input.progress===undefined?e.progress:integer(input.progress,0,100,"progress");
+        if(body===e.body&&progress===e.progress)return {state:s,result:e,readOnly:true};
+        e.body=body;if(progress!==undefined)e.progress=progress;
         e.revision++;
       }result=e;
     } else if(command.op==="pending") {
@@ -568,6 +573,9 @@ export function transition(previous,command,actor,now=Date.now()) {
       const last=all[limit-1];const page=all.slice(0,limit);result={items:page.map(e=>({id:e.id,request_id:e.id.replaceAll("-",""),type:e.type,state:e.state,expires_at:e.expires_at,source:e.source,project:e.project,task:e.task})),ok:true,requests:page.map(e=>legacyView(e,now,false)),truncated:all.length>limit,next_cursor:all.length>limit?last.created_at+":"+(last.order??0):null};
     } else fail(400,"Unknown operation.");
   } else fail(403,"Unauthorized operation.");
+  // A validated read-only projection may observe expiry, but only maintenance or
+  // a real mutation persists it. Avoid serializing the entire state for these reads.
+  if(["config","get","pending","preview","export","telegram_get","correlation"].includes(command.op)||(command.op==="import"&&input.preview===true))return {state:s,result,readOnly:true};
   s.revision++;
   if(Buffer.byteLength(JSON.stringify(s))>8*1024*1024) fail(429,"State quota exhausted.");
   return {state:s,result};

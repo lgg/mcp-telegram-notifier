@@ -211,3 +211,31 @@ test("20 MB fixture: bounded cache fetches once across all 306 fallback chunks",
   assert.equal(count,306);assert.equal(read,size);assert.equal(loads,1);assert.equal(bytes,size);
   cache.drop("owner:part");assert.equal(cache.used,0);
 });
+
+test("Continue permits a fresh explicit finish prompt without requiring another part",()=>{
+  const a=fixture();a.part({update_id:101});
+  let claimed=a.run("telegram_ack_claim",{event_id:a.e.id},a.telegram).telegram.ack.claim;
+  a.run("telegram_ack_outcome",{event_id:a.e.id,claim_id:claimed.id,state:"accepted",message_id:30},a.telegram);
+  a.part({message_id:30,part_message_id:21,value:"/finish",update_id:102});
+  claimed=a.run("telegram_ack_claim",{event_id:a.e.id},a.telegram).telegram.ack.claim;
+  a.run("telegram_ack_outcome",{event_id:a.e.id,claim_id:claimed.id,state:"accepted",message_id:31},a.telegram);
+  assert.equal(a.action(1,{message_id:31,update_id:103}).state,"pending");
+  a.part({message_id:31,part_message_id:22,value:"/finish",update_id:104});
+  const state=a.status();assert.equal(state.telegram.collection.parts.length,1);assert.equal(state.telegram.ack.finish_prompts,2);
+  assert.equal(state.telegram.ack.handled+1,state.telegram.ack.version);
+  assert.ok(renderTelegram(state).includes("/finish"));
+  assert.equal(a.action(0).state,"answered");
+});
+test("exact duplicate Telegram update is a read-only projection with no CAS",async()=>{
+  let state=initialState(),writes=0;
+  const storage={read:async()=>structuredClone(state),compareAndSet:async(expected,next)=>{if(state.revision!==expected)return false;state=structuredClone(next);writes++;return true;}};
+  const repo=new CompanionRepository(storage,()=>100000),admin={kind:"admin",id:"owner"},tg={kind:"telegram"};
+  const e=(await repo.execute({op:"create",input:{type:"text",title:"Test",body:"Reply",request_key:"replay-fixture-01",channel:"telegram",companions:false,reply_mode:"collect",telegram:{chat_id:"123",sender_ids:["42"],bot_id:"99"},ttl_seconds:30}},admin)).event;
+  await repo.execute({op:"telegram_claim",input:{event_id:e.id}},tg);
+  await repo.execute({op:"telegram_outcome",input:{event_id:e.id,state:"accepted",message_id:17}},tg);
+  const input={chat_id:"123",sender_id:"42",bot_id:"99",message_id:17,kind:"text",part_message_id:20,value:"one",update_id:77};
+  await repo.execute({op:"telegram_answer",input},tg);const before=writes;
+  const replay=await repo.execute({op:"telegram_answer",input},tg);
+  assert.equal(replay.telegram.collection.parts.length,1);assert.equal(writes,before);
+  await assert.rejects(repo.execute({op:"telegram_answer",input:{...input,sender_id:"43"}},tg),/Unauthorized/);assert.equal(writes,before);
+});
