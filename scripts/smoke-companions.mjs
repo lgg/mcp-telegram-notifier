@@ -19,9 +19,14 @@ const record={clientId:client,resource,scope:"telegram.notify",expiresAt};
 const webhookSecret="fixture-webhook-secret-1234567890";
 let webhook="https://unrelated.example.test/hook",seq=0,messages=new Map(),documents=0;
 const media=[];
-const replyBytes=Buffer.from("Synthetic reply attachment.\n"),photoBytes=Buffer.from([0xff,0xd8,0xff,0xe0,0x00,0x10,0x01]);
+const replyBytes=Buffer.from("Synthetic reply attachment.\n");
+// Complete locally generated 16x16 JPEG and 0.2565s synthetic Opus tone.
+// These are valid codec fixtures, not a human voice or client recognition test.
+const photoBytes=Buffer.from("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAYEBQYFBAYGBQYHBwYIChAKCgkJChQODwwQFxQYGBcUFhYaHSUfGhsjHBYWICwgIyYnKSopGR8tMC0oMCUoKSj/2wBDAQcHBwoIChMKChMoGhYaKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCj/wAARCAAQABADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAb/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAABv/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AJ4AxDH/2Q==","base64");
+const voiceBytes=Buffer.from("T2dnUwACAAAAAAAAAAD5BiD0AAAAAONx6LYBE09wdXNIZWFkAQE4AYA+AAAAAABPZ2dTAAAAAAAAAAAAAPkGIPQBAAAAQAfyAgE9T3B1c1RhZ3MMAAAATGF2ZjYxLjcuMTAzAQAAAB0AAABlbmNvZGVyPUxhdmM2MS4xOS4xMDEgbGlib3B1c09nZ1MABBgwAAAAAAAA+QYg9AIAAAAmisMWDTQrMSYwLjIsKCQvKChIgltdbFa39AABj/aXYmyGY2XNIngAMkJTg5gbo9vif6l188eUmAKMYQUcqmn8uFbxp8IRSKSIV6yYhQNcBadUpKOrjG/hd/NCNRCIUTyImQ541gygsJsUfmvdbiIKQEicG1JTqkh8ltMwiGwT0hJNQMa3PUcHbDWW7BD03HLPTuCNtfFXeRXJ/9gaUDCZWM1InBtSVs4iKX8I39BFjtX4JPfghuKnzKYHqJq2Iq0KYPfgCYfw4EicG1G0HL+mdMZKlsYVLR/CF0p6xkex/sCp4sZN4ljheK6b6pUcPQCvKcaVV+HMp0icG1JWziIBoIr7rfbIohP0gxhAxbOqj/FqNRnlRJ1xirYHQG1hqmY9RGhzW4BInBtRtBy/qLf6yRdIvjMIbiRStA/7uG9IncxMIIE6QJeaJfNu7D2QARG2M6gk/Qv4UEicG1JWziN2ezs5SspNQqc5/9BB2jfEmfZ+1RWKObiBi4WT0EgrW8SHYWepSJwbUlbOH+oRRo0t59lCJbs+BEmXPir61K9v0qHq33HK++QLBeajgkicQQBVtlMxBQaHBW1Y8XhIhFzM9KVSwOHAmK5mZOwTZ0W0EEick5dm2lHxyXuKxZvLpnXnIuXuMmGRH2IgySaxSe0E9z1zidoKZVd8vNHY1zFASJyTklbOH+sXhkdE3HaYBzCWk4Qr3UMSWxDuW28sYxvwWUyUPGCPgEid2rv9SA886I2qeO+pKFNYQjMLNejdlsYQvMyjBJHaQDBD8xMQu0A=","base64");
+assert.equal(sha(photoBytes),"089ef883d3abf2ee32f77e8a7059fc4ff26ee7ad3dbb912c7e4a58ea2d8638d0");
+assert.equal(sha(voiceBytes),"95b69f529b1f3d008ec797c04595ea04ddc8afa0cb2c8ed0eb6ffad2e9f5c81f");
 let replyPath="documents/reply.bin",replyDownloads=0,replyGetFile=0;
-const voiceBytes=Buffer.alloc(47);voiceBytes.write("OggS");voiceBytes[5]=2;voiceBytes[26]=1;voiceBytes[27]=19;voiceBytes.write("OpusHead",28);voiceBytes[36]=1;voiceBytes[37]=1;
 const mock=createServer(async(req,res)=>{
   try{
     metrics.provider();const method=req.url.split("/").at(-1);let result;
@@ -153,8 +158,12 @@ try{
   await sendPart(13,112,{text:"first"});await sendPart(13,112,{text:"replayed"});
   await sendPart(14,112,{text:"same message new update"});
   await action(15,1);assert.equal((await status()).reply_collection.part_count,1);
-  await sendPart(16,113,{document:{file_id:"fixture_document",file_name:"fixture.txt",mime_type:"text/plain",file_size:replyBytes.length},caption:"second"});
-  await sendPart(17,114,{photo:[{file_id:"fixture_photo",file_size:photoBytes.length}]});
+  await sendPart(16,113,{photo:[{file_id:"fixture_photo",file_size:photoBytes.length}]});
+  const photoBeforeContext=await tool("get_reply_parts",{request_id:gathered.request_id,after:1});
+  assert.equal(photoBeforeContext.parts[0].attachment.kind,"photo");
+  const earlyImage=await call("tools/call",{name:"get_reply_attachment",arguments:{request_id:gathered.request_id,part_id:photoBeforeContext.parts[0].id}});
+  assert.equal(earlyImage.content[1].type,"image");assert.deepEqual(Buffer.from(earlyImage.content[1].data,"base64"),photoBytes);
+  await sendPart(17,114,{document:{file_id:"fixture_document",file_name:"fixture.txt",mime_type:"text/plain",file_size:replyBytes.length},caption:"second: about the photo"});
   let waiting=await status();assert.equal(waiting.state,"pending");assert.equal(waiting.reply_collection.part_count,3);
   assert.equal(waiting.reply_collection.attachment_count,2);assert.equal(waiting.reply_collection.parts,undefined);
   assert.equal(messages.size,6);
@@ -165,7 +174,7 @@ try{
   const secondPage=await tool("get_reply_parts",{request_id:gathered.request_id,after:firstPage.next_cursor});
   assert.equal(secondPage.parts.length,1);assert.equal(secondPage.next_cursor,3);assert.equal(secondPage.has_more,false);
   assert.ok(!JSON.stringify(firstPage).includes("fixture_document"));
-  const early=await call("tools/call",{name:"get_reply_attachment",arguments:{request_id:gathered.request_id,part_id:firstPage.parts[1].id}});
+  const early=await call("tools/call",{name:"get_reply_attachment",arguments:{request_id:gathered.request_id,part_id:secondPage.parts[0].id}});
   assert.equal(early.isError??false,false);assert.deepEqual(Buffer.from(early.content[1].resource.blob,"base64"),replyBytes);
   const idle=await readCheck("empty-incremental-cursor","get_reply_parts",{request_id:gathered.request_id,after:3,wait_seconds:0},x=>{assert.equal(x.parts.length,0);assert.equal(x.complete,false);});
   const earlyVoiceUpdate=19;
@@ -174,6 +183,9 @@ try{
   assert.equal(messages.get(latestBeforeVoice).reply_markup.inline_keyboard.length,0);
   const voicePage=await tool("get_reply_parts",{request_id:gathered.request_id,after:3});assert.equal(voicePage.parts.length,1);assert.equal(voicePage.parts[0].attachment.kind,"voice");
   const voice=await call("tools/call",{name:"get_reply_attachment",arguments:{request_id:gathered.request_id,part_id:voicePage.parts[0].id}});assert.equal(voice.content[1].type,"audio");assert.deepEqual(Buffer.from(voice.content[1].data,"base64"),voiceBytes);
+  const beforeDisabledAsr={downloads:replyDownloads,getFile:replyGetFile};
+  await tool("get_reply_attachment",{request_id:gathered.request_id,part_id:voicePage.parts[0].id,format:"transcript"},true);
+  assert.equal(replyDownloads,beforeDisabledAsr.downloads);assert.equal(replyGetFile,beforeDisabledAsr.getFile);
   await sendPart(20,116,{text:"/finish"},42,seq);const finishAck=seq;
   assert.ok(messages.get(finishAck).text.includes("Завершить ответ?"));assert.equal((await status()).reply_collection.part_count,4);
   const finishNonce=messages.get(finishAck).reply_markup.inline_keyboard[0][0].callback_data.split(":")[2];
@@ -187,11 +199,11 @@ try{
   await post("/telegram/interactive/webhook",{update_id:21,callback_query:{id:"finish-ack",from:{id:42},message:{message_id:finishAck,chat:{id:123},from:{id:99}},data:"n:"+gathered.event.id+":"+finishNonce+":0"}},null,200,secretHeader);
   assert.equal(seq,beforeFinishReplay);
   assert.deepEqual((await status()).decision,final.decision);
-  assert.equal(final.state,"answered");assert.equal(final.decision.value,"first\n\nsecond");
+  assert.equal(final.state,"answered");assert.equal(final.decision.value,"first\n\nsecond: about the photo");
   assert.equal(final.reply_collection.parts.length,4);assert.ok(!JSON.stringify(final).includes("fixture_document"));
   const compactFinal=await tool("get_request_status",{request_id:gathered.request_id,response_format:"compact"});assert.equal(compactFinal.reply_collection.part_count,4);assert.equal(compactFinal.reply_collection.parts,undefined);assert.equal(compactFinal.decision.value,final.decision.value);assert.equal(compactFinal.telegram_delivery.terminal_sync.status,"confirmed");
   assert.equal(messages.get(mid).reply_markup.inline_keyboard.length,0);
-  const doc=final.reply_collection.parts[1],photo=final.reply_collection.parts[2];
+  const doc=final.reply_collection.parts[2],photo=final.reply_collection.parts[1];
   const attachment=await call("tools/call",{name:"get_reply_attachment",arguments:{request_id:gathered.request_id,part_id:doc.id}});
   assert.equal(attachment.isError??false,false);assert.equal(attachment.structuredContent.sha256,sha(replyBytes));assert.equal(attachment.content[1].type,"resource");assert.deepEqual(Buffer.from(attachment.content[1].resource.blob,"base64"),replyBytes);
   const image=await call("tools/call",{name:"get_reply_attachment",arguments:{request_id:gathered.request_id,part_id:photo.id}});
