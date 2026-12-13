@@ -21,6 +21,9 @@ jobs:
   windows:
     runs-on: windows-latest
     steps: []
+  android_apk:
+    runs-on: ubuntu-latest
+    steps: []
   seal:
     runs-on: ubuntu-latest
     steps: []

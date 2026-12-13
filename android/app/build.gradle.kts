@@ -8,10 +8,16 @@ android {
     compileSdk = 36
     defaultConfig {
         applicationId = "space.mcpnotifier"
+        manifestPlaceholders["appLabel"] = "MCP Notifier"
         minSdk = 26
         targetSdk = 36
         versionCode = 10000
         versionName = "1.0.0"
+    }
+    buildTypes.getByName("debug") {
+        applicationIdSuffix = ".preview"
+        versionNameSuffix = "-test"
+        manifestPlaceholders["appLabel"] = "MCP Notifier Test"
     }
     val signingPath = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
     if (signingPath != null) {

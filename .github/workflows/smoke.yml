@@ -3,6 +3,11 @@ name: Final candidate
 on:
   workflow_dispatch:
     inputs:
+      operation:
+        description: Final coordinated candidate or installable Android test APK
+        type: choice
+        options: [final, android-apk]
+        default: final
       candidate_sha:
         description: Exact immutable release candidate SHA
         required: true
@@ -21,7 +26,7 @@ concurrency:
 
 jobs:
   plan:
-    if: github.actor == github.repository_owner && startsWith(github.ref, 'refs/heads/release/')
+    if: inputs.operation == 'final' && github.actor == github.repository_owner && startsWith(github.ref, 'refs/heads/release/')
     runs-on: ubuntu-latest
     outputs:
       server: ${{ steps.plan.outputs.server_affected }}
@@ -205,6 +210,47 @@ jobs:
           path: ${{ runner.temp }}/windows/
           if-no-files-found: error
 
+
+  android_apk:
+    name: Android installable APK (no signing secrets)
+    if: inputs.operation == 'android-apk' && github.actor == github.repository_owner && startsWith(github.ref, 'refs/heads/release/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ inputs.candidate_sha }}
+          persist-credentials: false
+      - name: Confirm exact source
+        env:
+          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ ]]
+          [[ "$CANDIDATE_SHA" == "$GITHUB_SHA" && "$CANDIDATE_SHA" == "$(git rev-parse HEAD)" ]]
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Build installable test APK
+        working-directory: android
+        run: |
+          set -euo pipefail
+          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+          ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk"
+          "$ANDROID_HOME/build-tools/36.0.0/aapt" dump badging "$apk" | grep -q "^package: name='space.mcpnotifier.preview'"
+          mkdir -p "$RUNNER_TEMP/installable"
+          cp "$apk" "$RUNNER_TEMP/installable/MCP-Notifier-Android-Test.apk"
+          cd "$RUNNER_TEMP/installable"
+          sha256sum MCP-Notifier-Android-Test.apk > MCP-Notifier-Android-Test.apk.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-installable-${{ inputs.candidate_sha }}
+          path: ${{ runner.temp }}/installable/
+          if-no-files-found: error
+          retention-days: 7
 
   seal:
     needs: [plan, server, android, windows]
