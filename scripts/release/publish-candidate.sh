@@ -9,7 +9,13 @@ tag="$3"
 dir="$(mktemp -d)"
 trap 'rm -rf "$dir"' EXIT
 policy="$(cd "$(dirname "$0")" && pwd)/publication-policy.mjs"
-gh run view "$run" --repo "$repo" --json conclusion,status,headSha,event,workflowName --jq 'select(.conclusion=="success" and .status=="completed" and .event=="workflow_dispatch" and .workflowName=="Final candidate") | .headSha' | grep -Fxq "$sha"
+gh run view "$run" --repo "$repo" --json conclusion,status,headSha,event,workflowName --jq 'select(.conclusion=="success" and .status=="completed" and (.event=="workflow_dispatch" or .event=="push") and .workflowName=="Final candidate") | .headSha' | grep -Fxq "$sha"
+event="$(gh run view "$run" --repo "$repo" --json event --jq .event)"
+if [[ "$event" == push ]]; then
+  request="$(gh api "repos/$repo/commits/$sha")"
+  [[ "$(jq -r '.commit.message' <<< "$request")" == 'Request final release candidate verification' ]]
+  [[ "$(jq -r '.files[].filename' <<< "$request")" == .github/final-candidate-request.json ]]
+fi
 gh run download "$run" --repo "$repo" --name "verified-release-$sha" --dir "$dir"
 cd "$dir"
 # Prior is the actual latest stable channel, not an arbitrary caller-selected old release.

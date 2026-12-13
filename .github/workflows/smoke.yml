@@ -3,7 +3,7 @@ name: Final candidate
 on:
   push:
     branches: ['release/v*']
-    paths: [.github/prepare-lockfile-request.json]
+    paths: [.github/prepare-lockfile-request.json, .github/final-candidate-request.json]
   workflow_dispatch:
     inputs:
       operation:
@@ -29,7 +29,7 @@ concurrency:
 
 jobs:
   plan:
-    if: inputs.operation == 'final' && github.actor == github.repository_owner && startsWith(github.ref, 'refs/heads/release/')
+    if: ((github.event_name == 'push' && github.event.head_commit.message == 'Request final release candidate verification') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'final')) && github.actor == github.repository_owner && startsWith(github.ref, 'refs/heads/release/')
     runs-on: ubuntu-latest
     outputs:
       server: ${{ steps.plan.outputs.server_affected }}
@@ -38,10 +38,11 @@ jobs:
       server_digest: ${{ steps.plan.outputs.server_digest }}
       android_digest: ${{ steps.plan.outputs.android_digest }}
       windows_digest: ${{ steps.plan.outputs.windows_digest }}
+      previous_tag: ${{ steps.plan.outputs.previous_tag }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ inputs.candidate_sha }}
+          ref: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -50,14 +51,20 @@ jobs:
       - name: Verify candidate and plan component work
         id: plan
         env:
-          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          CANDIDATE_SHA: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
           PREVIOUS_TAG: ${{ inputs.previous_release_tag }}
           GH_TOKEN: ${{ github.token }}
           PLAN_FILE: ${{ runner.temp }}/plan.json
         run: |
           set -euo pipefail
           [[ "$CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ ]]
-          [[ "$CANDIDATE_SHA" == "$GITHUB_SHA" ]]
+          [[ "$CANDIDATE_SHA" == "$GITHUB_SHA" && "$CANDIDATE_SHA" == "$(git rev-parse HEAD)" ]]
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            [[ "$(git diff-tree --no-commit-id --name-only -r HEAD)" == .github/final-candidate-request.json ]]
+            PREVIOUS_TAG="$(node --input-type=module -e 'import {readFileSync} from "node:fs";import {execFileSync} from "node:child_process";const x=JSON.parse(readFileSync(".github/final-candidate-request.json","utf8"));const parent=execFileSync("git",["rev-parse","HEAD^"],{encoding:"utf8"}).trim();if(x.schema!==1||x.operation!=="final"||x.sourceSha!==parent||typeof (x.previousReleaseTag??"")!=="string"||!/^([A-Za-z0-9._-]+)?$/.test(x.previousReleaseTag??""))throw Error("Invalid final request");process.stdout.write(x.previousReleaseTag??"")')"
+          fi
+          [[ "$PREVIOUS_TAG" =~ ^([A-Za-z0-9._-]+)?$ ]]
+          printf 'previous_tag=%s\n' "$PREVIOUS_TAG" >> "$GITHUB_OUTPUT"
           if [[ -n "$PREVIOUS_TAG" ]]; then
             [[ "$PREVIOUS_TAG" =~ ^[A-Za-z0-9._-]+$ ]]
             gh release view "$PREVIOUS_TAG" --json isDraft,isPrerelease --jq 'select(.isDraft==false and .isPrerelease==false)' | grep -q .
@@ -90,7 +97,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ inputs.candidate_sha }}
+          ref: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -127,7 +134,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ inputs.candidate_sha }}
+          ref: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -188,7 +195,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ inputs.candidate_sha }}
+          ref: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
           persist-credentials: false
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
         with:
@@ -216,7 +223,7 @@ jobs:
 
   prepare_lockfile:
     name: Prepare npm lockfile (no CI tests or builds)
-    if: (github.event_name == 'push' || inputs.operation == 'prepare-lockfile') && github.actor == github.repository_owner && startsWith(github.ref, 'refs/heads/release/v')
+    if: ((github.event_name == 'push' && github.event.head_commit.message == 'Request registry-only dependency preparation') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'prepare-lockfile')) && github.actor == github.repository_owner && startsWith(github.ref, 'refs/heads/release/v')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -265,11 +272,11 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ inputs.candidate_sha }}
+          ref: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
           persist-credentials: false
       - name: Confirm exact source
         env:
-          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          CANDIDATE_SHA: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
         run: |
           set -euo pipefail
           [[ "$CANDIDATE_SHA" =~ ^[a-f0-9]{40}$ ]]
@@ -294,7 +301,7 @@ jobs:
           sha256sum MCP-Notifier-Android-Test.apk > MCP-Notifier-Android-Test.apk.sha256
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: android-installable-${{ inputs.candidate_sha }}
+          name: android-installable-${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
           path: ${{ runner.temp }}/installable/
           if-no-files-found: error
           retention-days: 7
@@ -308,7 +315,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ inputs.candidate_sha }}
+          ref: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
@@ -331,9 +338,9 @@ jobs:
       - name: Verify unchanged artifacts and seal candidate
         env:
           GH_TOKEN: ${{ github.token }}
-          PREVIOUS_TAG: ${{ inputs.previous_release_tag }}
+          PREVIOUS_TAG: ${{ needs.plan.outputs.previous_tag }}
           ANDROID_CERT_SHA256: ${{ secrets.ANDROID_CERT_SHA256 }}
-          CANDIDATE_SHA: ${{ inputs.candidate_sha }}
+          CANDIDATE_SHA: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
           SEALED_DIR: ${{ runner.temp }}/sealed
           SERVER_RESULT: ${{ needs.server.result }}
           ANDROID_RESULT: ${{ needs.android.result }}
@@ -357,6 +364,6 @@ jobs:
           node scripts/release/seal-candidate.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: verified-release-${{ inputs.candidate_sha }}
+          name: verified-release-${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
           path: ${{ runner.temp }}/sealed
           if-no-files-found: error
