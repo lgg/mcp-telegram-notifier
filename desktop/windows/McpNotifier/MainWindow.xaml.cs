@@ -76,7 +76,7 @@ public partial class MainWindow:Window {
             if(nextReceiptRetry<=now){nextReceiptRetry=now+5000;foreach(var e in events.Values.Where(e=>e.Active(now)&&localActions.IsAcknowledged(e.Id)&&e.Receipt.State!="acknowledged"&&e.Receipt.State!="suppressed").Take(8))_=ReconcileAcknowledgement(e);foreach(var e in events.Values.Where(e=>!localActions.IsAcknowledged(e.Id)&&DeliveryState(e)!=null).Take(8))_=ReconcileDelivery(e);}
         }
         if(events.Values.Any(e=>e.State=="pending"&&e.ExpiresAt<=now&&expiredRendered.Add(e.Id)))Render();
-        if(overlay?.Tag is string oid&&events.TryGetValue(oid,out var e)&&(!Eligible(e)||!e.Interactive&&PresetPolicy.Deadline(e,Applied(e))<=now))overlay.Close();
+        if(overlay?.Tag is string currentOverlayId&&events.TryGetValue(currentOverlayId,out var currentOverlayEvent)&&(!Eligible(currentOverlayEvent)||!currentOverlayEvent.Interactive&&PresetPolicy.Deadline(currentOverlayEvent,Applied(currentOverlayEvent))<=now))overlay.Close();
     }
     string? DeliveryState(Event e)=>ReceiptRecovery.Next(e.Active(now),e.Receipt.State,seen.Contains(e.Id),seen.Contains(e.Id+":presented"));
     async Task ReconcileDelivery(Event e){
@@ -110,7 +110,7 @@ public partial class MainWindow:Window {
         localHistory.Merge(s.Events,now,prefs.HistoryDays);
         foreach(var e in s.Events){
             events[e.Id]=e;
-            if(e.Receipt.State=="acknowledged"){if(localActions.Remove(e.Id))SaveActions();if(overlay?.Tag is string oid&&oid==e.Id)overlay.Close();continue;}
+            if(e.Receipt.State=="acknowledged"){if(localActions.Remove(e.Id))SaveActions();if(overlay?.Tag is string acknowledgedOverlayId&&acknowledgedOverlayId==e.Id)overlay.Close();continue;}
             if(localActions.IsAcknowledged(e.Id)){_=ReconcileAcknowledgement(e);continue;}
             if(localActions.IsSnoozed(e.Id,now)||localActions.IsDue(e.Id,now))continue;
             var reminder=Protocol.CanReminder(e,s.Device,now,seen.Contains(e.Id+":reminder"));

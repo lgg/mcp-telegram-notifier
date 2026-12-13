@@ -203,7 +203,7 @@ jobs:
   android:
     needs: plan
     if: needs.plan.outputs.android == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -226,7 +226,9 @@ jobs:
           trap 'rm -rf "$signing_dir"' EXIT
           source ../scripts/release/prepare-sideload-signing.sh "$signing_dir"
           printf '%s\n' "$ANDROID_CERT_SHA256" > "$RUNNER_TEMP/notifier-cert.sha256"
-          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          bash ci/ensure-sdk.sh
           ./gradlew --no-daemon testReleaseUnitTest lintRelease assembleRelease
           mkdir -p "$RUNNER_TEMP/android"
           cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/android/MCP-Notifier-Android.apk"
@@ -328,7 +330,7 @@ jobs:
   android_apk:
     name: Android installable APK (no signing secrets)
     if: ((github.event_name == 'push' && github.event.head_commit.message == 'Request installable Android test APK') || (github.event_name == 'workflow_dispatch' && inputs.operation == 'android-apk')) && github.actor == github.repository_owner && startsWith(github.ref, 'refs/heads/release/')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -355,7 +357,9 @@ jobs:
         working-directory: android
         run: |
           set -euo pipefail
-          sdkmanager "platforms;android-36" "build-tools;36.0.0"
+          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          bash ci/ensure-sdk.sh
           ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
           apk=app/build/outputs/apk/debug/app-debug.apk
           "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$apk"
@@ -375,7 +379,7 @@ jobs:
   seal:
     needs: [plan, server, android, windows]
     if: always() && needs.plan.result == 'success' && (needs.server.result == 'success' || needs.server.result == 'skipped') && (needs.android.result == 'success' || needs.android.result == 'skipped') && (needs.windows.result == 'success' || needs.windows.result == 'skipped')
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -426,9 +430,9 @@ jobs:
               gh release download "$PREVIOUS_TAG" --pattern MCP-Notifier-Windows-x64-Portable.zip --pattern MCP-Notifier-Windows-x64-Portable.zip.sha256 --dir "$SEALED_DIR"
             fi
           fi
-          if [[ ! -x "$ANDROID_HOME/build-tools/36.0.0/apksigner" ]]; then
-            sdkmanager "build-tools;36.0.0"
-          fi
+          export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          export ANDROID_SDK_ROOT="$ANDROID_HOME"
+          bash android/ci/ensure-sdk.sh
           node scripts/release/seal-candidate.mjs
           export ANDROID_CERT_SHA256="$(node -p 'require(process.env.SEALED_DIR+"/component-manifest.json").components.android.certificate_sha256')"
           bash scripts/release/verify-android.sh "$SEALED_DIR/MCP-Notifier-Android.apk"
