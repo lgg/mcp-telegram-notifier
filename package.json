@@ -1,6 +1,6 @@
 {
   "name": "telegram-notifier-mcp",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "description": "Remote MCP server for sending Telegram text, documents and photos from ChatGPT with OAuth, Redis-backed state, and Telegram chat allowlisting.",
   "type": "module",
   "main": "main.js",

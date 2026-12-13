@@ -18,7 +18,7 @@ const expiresAt=Date.now()+3600000;
 const record={clientId:client,resource,scope:"telegram.notify",expiresAt};
 const webhookSecret="fixture-webhook-secret-1234567890";
 let webhook="https://unrelated.example.test/hook",seq=0,messages=new Map(),documents=0;
-let wrongEditReceipt=false;
+let wrongEditReceipt=false,omitNextInlineKeyboard=false;
 const media=[];
 const replyBytes=Buffer.from("Synthetic reply attachment.\n");
 // Complete locally generated 16x16 JPEG and 0.2565s synthetic Opus tone.
@@ -52,7 +52,7 @@ const mock=createServer(async(req,res)=>{
         case "getMe": result={id:99,is_bot:true};break;
         case "getWebhookInfo":result={url:webhook};break;
         case "setWebhook":webhook=data.url;assert.equal(data.secret_token,webhookSecret);result=true;break;
-        case "sendMessage":result={chat:{id:Number(data.chat_id)},message_id:++seq,date:1};messages.set(seq,data);break;
+        case "sendMessage":{const missing=omitNextInlineKeyboard&&Boolean(data.reply_markup?.inline_keyboard);if(missing)omitNextInlineKeyboard=false;const markup=missing?undefined:data.reply_markup;result={chat:{id:Number(data.chat_id)},message_id:++seq,date:1,...(markup?{reply_markup:markup}:{})};messages.set(seq,{...data,reply_markup:markup});break;}
         case "editMessageText":case "editMessageReplyMarkup":{const prior=messages.get(data.message_id);assert.ok(prior);if(wrongEditReceipt){result={chat:{id:123},message_id:data.message_id+10000};break;}messages.set(data.message_id,{...prior,...data});result=true;break;}
         case "answerCallbackQuery":result=true;break;
         case "getFile":replyGetFile++;result=data.file_id==="fixture_voice"?{file_id:data.file_id,file_size:voiceBytes.length,file_path:"voice/reply.ogg"}:data.file_id==="fixture_photo"?{file_id:data.file_id,file_size:photoBytes.length,file_path:"photos/reply.jpg"}:{file_id:data.file_id,file_size:replyBytes.length,file_path:replyPath};break;
@@ -360,6 +360,57 @@ try{
   assert.equal(stillPending.state,"pending");assert.equal(stillPending.reply_collection.part_count,1);
   const cancelledWait=await tool("cancel_request",{request_id:waitCollection.request_id,response_format:"compact"});
   assert.equal(cancelledWait.state,"cancelled");assert.equal(cancelledWait.decision_current,false);
+
+  // A native forward need not and usually cannot carry Reply. Verify the
+  // real webhook contract, safe ambiguity recovery and incremental metadata.
+  omitNextInlineKeyboard=true;
+  const forwardRequest=await tool("create_text_request",{...collect,request_key:"forward-live-regression-a"});
+  const forwardMid=seq;
+  assert.equal(forwardRequest.event.telegram_delivery.keyboard_status,"confirmed");
+  assert.ok(messages.get(forwardMid).reply_markup.inline_keyboard.length>0);
+  const forward=(update_id,message_id,fields,sender=42)=>post("/telegram/interactive/webhook",{update_id,message:{message_id,chat:{id:123,type:"private"},from:{id:sender,language_code:"ru"},...fields}},null,200,secretHeader);
+  const channelOrigin={type:"channel",chat:{title:"Public source",username:"fixturechannel"},message_id:20};
+  await forward(5000,5000,{text:"first article",forward_origin:channelOrigin,entities:[{type:"text_link",offset:6,length:7,url:"https://example.test/article"}]});
+  await forward(5001,5001,{caption:"second",forward_origin:channelOrigin,media_group_id:"1234567",photo:[{file_id:"fixture_photo",file_size:photoBytes.length}]});
+  await forward(5002,5002,{text:"third",forward_origin:{type:"hidden_user",sender_user_name:"Hidden sender"}});
+  await forward(5003,5003,{text:"fourth",forward_origin:channelOrigin});
+  await forward(5003,5003,{text:"fourth",forward_origin:channelOrigin});
+  await forward(5004,5004,{text:"unauthorized"},43);
+  const forwarded=await tool("get_reply_parts",{request_id:forwardRequest.request_id});
+  assert.equal(forwarded.part_count,4);assert.equal(forwarded.attachment_count,1);
+  assert.deepEqual(forwarded.parts[0].links,[{label:"article",url:"https://example.test/article"}]);
+  assert.equal(forwarded.parts[0].forwarded_from.url,"https://t.me/fixturechannel/20");
+  assert.equal(forwarded.parts[2].forwarded_from.type,"hidden_user");
+  assert.equal(forwarded.parts[1].album_id,"1234567");assert.equal(forwarded.parts[1].message_order,5001);
+  assert.ok(messages.get(forwardMid).reply_markup.inline_keyboard.length>0);
+  assert.ok(messages.get(seq).reply_markup.inline_keyboard.length>0);
+  const otherForward=await tool("create_text_request",{...collect,request_key:"forward-live-regression-b"});
+  await forward(5005,5005,{text:"ambiguous",forward_origin:channelOrigin});
+  const recoveryMid=seq,recovery=messages.get(recoveryMid);
+  assert.match(recovery.text,/Выберите активный запрос/);
+  assert.equal(recovery.reply_markup.inline_keyboard.length,2);
+  assert.equal((await tool("get_reply_parts",{request_id:forwardRequest.request_id})).part_count,4);
+  assert.equal((await tool("get_reply_parts",{request_id:otherForward.request_id})).part_count,0);
+  const selection=recovery.reply_markup.inline_keyboard.flat().find(x=>x.callback_data.includes(otherForward.event.id.replaceAll("-","")));
+  await post("/telegram/interactive/webhook",{update_id:5006,callback_query:{id:"select",from:{id:42,language_code:"ru"},message:{message_id:recoveryMid,chat:{id:123},from:{id:99}},data:selection.callback_data}},null,200,secretHeader);
+  await forward(5007,5007,{text:"selected",forward_origin:channelOrigin});
+  assert.deepEqual((await tool("get_reply_parts",{request_id:otherForward.request_id})).parts.map(x=>x.text),["ambiguous","selected"]);
+  await forward(5008,5008,{text:"/finish",forward_origin:channelOrigin});
+  assert.equal((await tool("get_reply_parts",{request_id:otherForward.request_id})).part_count,3);
+  const cancelForwardMid=seq;
+  await post("/telegram/interactive/webhook",{update_id:5011,callback_query:{id:"cancel-forward",from:{id:42,language_code:"ru"},message:{message_id:cancelForwardMid,chat:{id:123},from:{id:99}},data:messages.get(cancelForwardMid).reply_markup.inline_keyboard[2][0].callback_data}},null,200,secretHeader);
+  assert.equal((await tool("get_request_status",{request_id:otherForward.request_id})).state,"cancelled");
+  await forward(5007,5007,{text:"selected",forward_origin:channelOrigin});
+  assert.equal((await tool("get_reply_parts",{request_id:forwardRequest.request_id})).part_count,4);
+  await forward(5009,5009,{text:"/finish"});
+  const forwardedFinish=seq;
+  await post("/telegram/interactive/webhook",{update_id:5010,callback_query:{id:"forward-finish",from:{id:42,language_code:"ru"},message:{message_id:forwardedFinish,chat:{id:123},from:{id:99}},data:messages.get(forwardedFinish).reply_markup.inline_keyboard[0][0].callback_data}},null,200,secretHeader);
+  const forwardDone=await tool("get_request_status",{request_id:forwardRequest.request_id});
+  assert.equal(forwardDone.state,"answered");assert.equal(forwardDone.reply_collection.part_count,4);
+  assert.equal(messages.get(forwardedFinish).reply_markup.inline_keyboard.length,0);
+  assert.ok(!messages.get(forwardedFinish).text.includes("Завершить ответ"));
+  const forwardedPhoto=await call("tools/call",{name:"get_reply_attachment",arguments:{request_id:forwardRequest.request_id,part_id:forwarded.parts[1].id}});
+  assert.deepEqual(Buffer.from(forwardedPhoto.content[1].data,"base64"),photoBytes);
 
   cfg=await tool("revoke_companion_device",{device_id:deviceId,revision:cfg.revision});
   assert.ok(!cfg.devices.some(d=>d.id===deviceId));

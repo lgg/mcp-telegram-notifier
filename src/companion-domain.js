@@ -44,12 +44,14 @@ function hasSecret(s) { return /-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:bearer\s+[
 const checkText = (v,max,label) => { const s=str(v,max,label); if(hasSecret(s)) fail(400,"Do not submit secrets."); return s; };
 export function initialState() {
   const profiles=Object.fromEntries(["Home","Away","Work","Rest"].map(name=>[name.toLowerCase(),{id:name.toLowerCase(),name,device_ids:[],group_ids:[],types:[...TYPES]}]));
-  return {version:1,revision:0,config_revision:0,devices:{},invites:{},events:{},keys:{},groups:{},profiles,active_profile:"home",telegram_updates:{}};
+  return {version:1,revision:0,config_revision:0,devices:{},invites:{},events:{},keys:{},groups:{},profiles,active_profile:"home",telegram_updates:{},telegram_recovery:{}};
 }
 function expire(s,now) {
   let changed=false;
   if(s.telegram_updates==null){s.telegram_updates={};changed=true;}
   for(const [key,value] of Object.entries(s.telegram_updates))if(value.until<=now){delete s.telegram_updates[key];changed=true;}
+  if(s.telegram_recovery==null){s.telegram_recovery={};changed=true;}
+  for(const [key,value] of Object.entries(s.telegram_recovery))if(value.until<=now){delete s.telegram_recovery[key];changed=true;}
   for(const [k,v] of Object.entries(s.invites)) if(v.expires_at<=now){delete s.invites[k];changed=true;}
   for(const [k,v] of Object.entries(s.keys)) if(v.until<=now){delete s.keys[k];changed=true;}
   for(const [k,e] of Object.entries(s.events)) {
@@ -226,19 +228,49 @@ function ackWork(e,now){
   const ack=e.telegram?.ack;if(!ack||e.telegram.state!=="accepted")return false;
   return retirementCandidates(e,now).length>0||(e.state==="pending"&&!ack.claim&&ack.handled<ack.version);
 }
-function collectedPart(e,input){
-  const c=e.telegram.collection,parts=c.parts;
+function eligibleCollections(s,input,now){
+  return Object.values(s.events).filter(e=>e.type==="text"&&e.reply_mode==="collect"&&e.state==="pending"&&e.expires_at>now&&e.telegram?.state==="accepted"&&e.telegram.chat_id===input.chat_id&&e.telegram.bot_id===input.bot_id&&e.telegram.sender_ids.includes(input.sender_id)&&e.telegram.collection&&(!e.telegram.collection.sender_id||e.telegram.collection.sender_id===input.sender_id));
+}
+function selectCollection(s,e,input,now){
+  const options=eligibleCollections(s,input,now);
+  if(!options.includes(e))fail(409,"Collection unavailable.");
+  for(const item of options)if(item!==e&&item.telegram.collection.selected_sender_id===input.sender_id)delete item.telegram.collection.selected_sender_id;
+  e.telegram.collection.selected_sender_id=input.sender_id;
+}
+function replyMetadata(input,text){
+  const result={};
+  if(typeof input.media_group_id==="string"&&/^[A-Za-z0-9_-]{1,64}$/.test(input.media_group_id))result.album_id=input.media_group_id;
+  if(input.forwarded===true){
+    const origin=input.forward_origin??{}, type=["user","hidden_user","chat","channel"].includes(origin.type)?origin.type:"unknown";
+    const raw=type==="channel"?origin.chat?.title:type==="chat"?origin.sender_chat?.title:type==="hidden_user"?origin.sender_user_name:[origin.sender_user?.first_name,origin.sender_user?.last_name].filter(Boolean).join(" ");
+    let name;try{if(typeof raw==="string"&&raw.trim())name=checkText(raw,256,"forwarded source");}catch{}
+    const username=origin.chat?.username;
+    const url=type==="channel"&&typeof username==="string"&&/^[A-Za-z0-9_]{5,32}$/.test(username)&&Number.isSafeInteger(origin.message_id)&&origin.message_id>0?"https://t.me/"+username+"/"+origin.message_id:undefined;
+    result.forwarded_from={type,...(name?{name}:{}),...(url?{url}:{})};
+  }
+  if(text&&Array.isArray(input.entities)){
+    const links=[];let total=0;
+    for(const entity of input.entities){
+      if(!["url","text_link"].includes(entity?.type)||!Number.isSafeInteger(entity.offset)||!Number.isSafeInteger(entity.length)||entity.offset<0||entity.length<1||entity.offset+entity.length>text.length)continue;
+      const label=text.slice(entity.offset,entity.offset+entity.length);
+      let url;try{url=link(entity.type==="url"?label:entity.url);}catch{continue;}
+      if(!url||links.some(x=>x.url===url&&x.label===label))continue;
+      if(links.length>=20||total+url.length+label.length>8192)fail(429,"Reply link metadata limit reached.");
+      total+=url.length+label.length;links.push({label,url});
+    }
+    if(links.length)result.links=links;
+  }
+  return result;
+}
+function buildReplyPart(input){
   const message_id=integer(input.part_message_id,1,Number.MAX_SAFE_INTEGER,"reply message ID");
-  if(parts.some(p=>p.message_id===message_id))return false;
-  if(parts.length>=REPLY_MAX_PARTS)fail(429,"Reply part limit reached. Finish this response.");
-  const text=input.value===undefined||(typeof input.value==="string"&&!input.value.trim()&&input.attachment!==undefined)?undefined:checkText(input.value,2000,"reply text or caption");
+  const text=input.value===undefined||(typeof input.value==="string"&&!input.value.trim()&&input.attachment!==undefined)?undefined:checkText(input.value,4096,"reply text or caption");
   if(text&&/\b\d{6,15}:[A-Za-z0-9_-]{30,}|(?:password|passwd|api[_-]?key|token|secret)\s*[:=]\s*\S+/i.test(text))fail(400,"Do not submit secrets.");
-  const part={id:id(),message_id,...(text?{text}:{})};
+  const part={id:id(),message_id,...(text?{text}:{}),...replyMetadata(input,typeof input.value==="string"?input.value:undefined)};
   if(input.attachment!==undefined){
     const a=input.attachment;
     if(!a||!["photo","document","voice","audio"].includes(a.kind)||typeof a.file_id!=="string"||!/^[A-Za-z0-9_-]{1,512}$/.test(a.file_id))fail(400,"Invalid attachment.");
     const size=integer(a.size,1,REPLY_MAX_FILE_BYTES,"attachment size");
-    if(parts.reduce((sum,p)=>sum+(p.attachment?.size??0),0)+size>REPLY_MAX_TOTAL_BYTES)fail(429,"Total reply attachment size exceeded.");
     const filename=a.kind==="photo"?"photo.jpg":checkText(a.filename??(a.kind==="voice"?"voice.ogg":a.kind==="audio"?"audio.bin":"document.bin"),180,"filename").replace(/[\\/\u0000-\u001f\u007f]/g,"_");
     if(filename==="."||filename===".."||hasSecret(filename))fail(400,"Invalid attachment filename.");
     const mime_type=a.kind==="photo"?"image/jpeg":typeof a.mime_type==="string"&&/^[a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+-]+$/.test(a.mime_type)&&a.mime_type.length<=120?a.mime_type.toLowerCase():"application/octet-stream";
@@ -246,8 +278,54 @@ function collectedPart(e,input){
     part.attachment={kind:a.kind,file_id:a.file_id,size,filename,mime_type,...(duration_seconds!==undefined?{duration_seconds}:{})};
   }
   if(!part.text&&!part.attachment)fail(400,"Reply must contain text or an attachment.");
+  return part;
+}
+function appendCollectedPart(e,part){
+  const parts=e.telegram.collection.parts;
+  if(parts.some(p=>p.message_id===part.message_id))return false;
+  if(parts.length>=REPLY_MAX_PARTS)fail(429,"Reply part limit reached. Finish this response.");
+  if(parts.reduce((sum,p)=>sum+(p.attachment?.size??0),0)+(part.attachment?.size??0)>REPLY_MAX_TOTAL_BYTES)fail(429,"Total reply attachment size exceeded.");
   if(parts.reduce((sum,p)=>sum+(p.text?.length??0),0)+(part.text?.length??0)>REPLY_MAX_TEXT)fail(429,"Total reply text limit exceeded.");
   parts.push(part);e.revision++;return true;
+}
+function collectedPart(e,input){
+  const message_id=integer(input.part_message_id,1,Number.MAX_SAFE_INTEGER,"reply message ID");
+  if(e.telegram.collection.parts.some(p=>p.message_id===message_id))return false;
+  return appendCollectedPart(e,buildReplyPart(input));
+}
+function telegramUpdateKey(botId,updateId){return hash(botId+":"+updateId);}
+function rememberTelegramUpdate(s,key,event,binding){
+  s.telegram_updates[key]={event_id:event.id,binding,until:event.expires_at+2*DAY};
+  const keys=Object.keys(s.telegram_updates);if(keys.length>1024)delete s.telegram_updates[keys[0]];
+}
+function replyBinding(e,input,callback=false){
+  return hash(JSON.stringify([e.id,input.chat_id,input.sender_id,input.message_id,callback?"callback":input.unbound===true?"unbound":"reply",callback?(e.reply_mode==="collect"?input.index:null):input.part_message_id]));
+}
+function recoveryOptions(s,input,now){
+  const options=eligibleCollections(s,input,now);
+  const target=Object.values(s.events).find(e=>e.telegram?.chat_id===input.chat_id&&e.telegram.bot_id===input.bot_id&&e.telegram.sender_ids.includes(input.sender_id)&&(e.id===input.event_id||replyTarget(e,input.message_id,false)));
+  return {locale:target?.locale??options.find(e=>e.telegram.collection.selected_sender_id===input.sender_id)?.locale??options[0]?.locale??input.locale,options:options.slice(0,12).map(e=>({id:e.id,title:e.title,nonce:e.telegram.nonce}))};
+}
+function prepareRecovery(s,input,now){
+  const result=recoveryOptions(s,input,now);
+  if(!result.options.length||input.kind!=="text"||!Number.isSafeInteger(input.update_id)||input.update_id<0||(input.value==="/finish"&&input.forwarded!==true&&!input.attachment))return {result,stored:false};
+  const update_key=telegramUpdateKey(input.bot_id,input.update_id);
+  if(own(s.telegram_updates,update_key))return {result,stored:false};
+  const records=Object.entries(s.telegram_recovery);
+  const existing=records.find(([,value])=>value.update_key===update_key);
+  if(existing){
+    const [token,entry]=existing;
+    if(entry.chat_id===input.chat_id&&entry.sender_id===input.sender_id&&entry.bot_id===input.bot_id){
+      const options=result.options.filter(x=>entry.candidate_ids.includes(x.id));
+      return {result:{...result,options,...(options.length?{token}:{})},stored:false};
+    }
+    return {result,stored:false};
+  }
+  if(records.length>=32||records.filter(([,v])=>v.chat_id===input.chat_id&&v.sender_id===input.sender_id).length>=8)return {result,stored:false};
+  let part;try{part=buildReplyPart(input);}catch(error){if(error instanceof DomainError)return {result,stored:false};throw error;}
+  let token;do{token=randomBytes(6).toString("hex");}while(own(s.telegram_recovery,token));
+  s.telegram_recovery[token]={part,update_key,bot_id:input.bot_id,chat_id:input.chat_id,sender_id:input.sender_id,unbound:input.unbound===true,message_id:input.message_id,candidate_ids:result.options.map(x=>x.id),until:now+5*60*1000};
+  return {result:{...result,token},stored:true};
 }
 export function transition(previous,command,actor,now=Date.now()) {
   const s=structuredClone(previous??initialState());
@@ -285,6 +363,7 @@ export function transition(previous,command,actor,now=Date.now()) {
         if(!t.edit_claim||t.edit_claim.id!==input.claim_id)fail(409,"Notification edit claim expired.");
         if(input.ok===true){t.edited_revision=t.edit_claim.revision;delete t.edit_retry_at;}
         else t.edit_retry_at=now+30000;
+        if(typeof input.keyboard_ok==="boolean")t.keyboard_status=input.keyboard_ok?"confirmed":"unconfirmed";
         delete t.edit_claim;result=e;
       }
     }
@@ -302,6 +381,7 @@ export function transition(previous,command,actor,now=Date.now()) {
           if(messageId===t.message_id||ack.bound_ids.includes(messageId))fail(409,"Acknowledgement ID conflict.");
           if(ack.latest_id)ack.retire_ids.push(ack.latest_id);
           ack.bound_ids.push(messageId);ack.latest_id=messageId;
+          if(typeof input.keyboard_ok==="boolean")ack.keyboard_status=input.keyboard_ok?"confirmed":"unconfirmed";else delete ack.keyboard_status;
         }
         ack.handled=ack.claim.version;ack.last_state=input.state;delete ack.claim;
       }else if(command.op==="telegram_ack_retire_claim"){
@@ -357,11 +437,53 @@ export function transition(previous,command,actor,now=Date.now()) {
       const e=getEvent(s,input.event_id);const tg=e.telegram;
       if(!tg)fail(404,"Telegram route unavailable.");
       if(command.op==="telegram_claim") {if(tg.state!=="queued"||e.state!=="pending")fail(409,"Telegram send already claimed.");tg.state="sending";tg.started_at=now;tg.sent_revision=e.revision;}
-      else {if(!["sending","uncertain"].includes(tg.state))fail(409,"Telegram send not claimed.");if(!["accepted","uncertain","delivery_failed"].includes(input.state))fail(400,"Invalid outcome.");tg.state=input.state;if(input.state==="accepted"){tg.message_id=integer(input.message_id,1,Number.MAX_SAFE_INTEGER,"message ID");tg.edited_revision=tg.sent_revision??1;}}
+      else {if(!["sending","uncertain"].includes(tg.state))fail(409,"Telegram send not claimed.");if(!["accepted","uncertain","delivery_failed"].includes(input.state))fail(400,"Invalid outcome.");tg.state=input.state;if(input.state==="accepted"){tg.message_id=integer(input.message_id,1,Number.MAX_SAFE_INTEGER,"message ID");tg.edited_revision=input.keyboard_ok===false&&e.reply_mode==="collect"?0:tg.sent_revision??1;if(typeof input.keyboard_ok==="boolean")tg.keyboard_status=input.keyboard_ok?"confirmed":"unconfirmed";}}
       result=e;
+    } else if(command.op==="telegram_collection_options"){
+      return {state:s,result:recoveryOptions(s,input,now),readOnly:true};
+    } else if(command.op==="telegram_prepare_recovery"){
+      const prepared=prepareRecovery(s,input,now);
+      if(!prepared.stored)return {state:s,result:prepared.result,readOnly:true};
+      result=prepared.result;
+    } else if(command.op==="telegram_select_collection"){
+      const e=getEvent(s,input.event_id),t=e.telegram;
+      if(!t||t.chat_id!==input.chat_id||t.bot_id!==input.bot_id||!t.sender_ids.includes(input.sender_id)||!equal(t.nonce,input.nonce))fail(403,"Unauthorized response.");
+      const key=telegramUpdateKey(input.bot_id,integer(input.update_id,0,Number.MAX_SAFE_INTEGER,"update ID"));
+      const binding=hash(JSON.stringify([e.id,input.chat_id,input.sender_id,input.message_id,input.recovery_token??null,"select"]));
+      const previous=own(s.telegram_updates,key);
+      if(previous){
+        if(previous.event_id!==e.id||previous.binding!==binding)fail(403,"Unauthorized response.");
+        return {state:s,result:e,readOnly:true};
+      }
+      selectCollection(s,e,input,now);
+      if(input.recovery_token!==undefined){
+        const recovery=own(s.telegram_recovery,input.recovery_token);
+        if(!recovery||recovery.bot_id!==input.bot_id||recovery.chat_id!==input.chat_id||recovery.sender_id!==input.sender_id||!recovery.candidate_ids.includes(e.id)||own(s.telegram_updates,recovery.update_key))fail(409,"Recovery unavailable.");
+        if(appendCollectedPart(e,recovery.part)){
+          t.collection.sender_id??=input.sender_id;queueCollectionAck(e,recovery.part.message_id);
+        }
+        rememberTelegramUpdate(s,recovery.update_key,e,replyBinding(e,{...recovery,message_id:recovery.unbound?t.message_id:recovery.message_id,part_message_id:recovery.part.message_id}));
+        delete s.telegram_recovery[input.recovery_token];
+      }
+      rememberTelegramUpdate(s,key,e,binding);result=e;
     } else if(command.op==="telegram_answer") {
+      if(Number.isSafeInteger(input.update_id)&&Object.values(s.telegram_recovery).some(x=>x.update_key===telegramUpdateKey(input.bot_id,input.update_id)))fail(409,"Select an active collection for the saved material.");
       let e;
-      if(input.event_id)e=getEvent(s,input.event_id);else e=Object.values(s.events).find(x=>x.type==="text"&&x.telegram?.chat_id===input.chat_id&&replyTarget(x,input.message_id,false));
+      if(input.event_id)e=getEvent(s,input.event_id);
+      else if(input.unbound===true){
+        // A replay must remain bound to its first collection even after Finish
+        // or a new request becomes active.
+        const prior=Number.isSafeInteger(input.update_id)?own(s.telegram_updates,telegramUpdateKey(input.bot_id,input.update_id)):undefined;
+        if(prior)e=getEvent(s,prior.event_id);
+        else {
+          const options=eligibleCollections(s,input,now);
+          const selected=options.filter(x=>x.telegram.collection.selected_sender_id===input.sender_id);
+          e=selected.length===1?selected[0]:options.length===1?options[0]:undefined;
+          if(!e)fail(409,"Select an active collection and resend.");
+        }
+        if(e.reply_mode!=="collect")fail(403,"Unauthorized response.");
+        input.message_id=e.telegram?.message_id;
+      }else e=Object.values(s.events).find(x=>x.type==="text"&&x.telegram?.chat_id===input.chat_id&&replyTarget(x,input.message_id,false));
       if(!e)fail(404,"Request unavailable.");const t=e.telegram;
       const callback=input.event_id!==undefined;
       if(!t||t.state!=="accepted"||t.chat_id!==input.chat_id||!replyTarget(e,input.message_id,false)||t.bot_id!==input.bot_id||!t.sender_ids.includes(input.sender_id)|| ((e.type!=="text"||callback)&&!equal(t.nonce,input.nonce)))fail(403,"Unauthorized response.");
@@ -369,12 +491,12 @@ export function transition(previous,command,actor,now=Date.now()) {
       let updateKey,binding;
       if(input.update_id!==undefined){
         if(!Number.isSafeInteger(input.update_id)||input.update_id<0)fail(400,"Invalid update ID.");
-        updateKey=hash(t.bot_id+":"+input.update_id);
+        updateKey=telegramUpdateKey(t.bot_id,input.update_id);
         // A single-step callback replay may carry a different button index:
         // return the first committed decision, never apply another action.
         // Collected callbacks additionally bind the exact action so a retired
         // acknowledgement cannot be reused for a different Finish/Continue.
-        binding=hash(JSON.stringify([e.id,input.chat_id,input.sender_id,input.message_id,callback?"callback":"reply",callback?(e.reply_mode==="collect"?input.index:null):input.part_message_id]));
+        binding=replyBinding(e,input,callback);
         const previous=own(s.telegram_updates,updateKey);
         if(previous){
           if(previous.event_id!==e.id)fail(409,"Telegram update already processed.");
@@ -397,24 +519,27 @@ export function transition(previous,command,actor,now=Date.now()) {
           }else if(input.index===1){
             // Explicit Continue permits a fresh bounded /finish prompt even if no new part arrives.
             if(t.ack?.finish_for===c.parts.length){delete t.ack.finish_for;t.ack.finish_prompt=false;}
+            selectCollection(s,e,input,now);
+          }else if(input.index===2){
+            e.state="cancelled";delete t.collection;e.revision++;
           }else fail(400,"Invalid reply action.");
         }else{
           if(input.kind!=="text")fail(400,"Invalid reply.");
-          if(input.value==="/finish"&&input.attachment===undefined){
+          if(input.value==="/finish"&&input.attachment===undefined&&input.forwarded!==true){
             if(!c.parts.length)fail(400,"Send at least one reply before finishing.");
             queueCollectionAck(e,integer(input.part_message_id,1,Number.MAX_SAFE_INTEGER,"reply message ID"),true);
-          }else if(collectedPart(e,input)){c.sender_id??=input.sender_id;queueCollectionAck(e,input.part_message_id);}
+          }else if(collectedPart(e,input)){c.sender_id??=input.sender_id;if(input.unbound!==true)selectCollection(s,e,input,now);queueCollectionAck(e,input.part_message_id);}
 
         }
         result=e;
       }else{
-        if(input.attachment!==undefined)fail(400,"Attachments require collected reply mode.");
+        if(input.attachment!==undefined||input.forwarded===true)fail(400,"Attachments and forwards require collected reply mode.");
         if(e.type==="confirmation"){input.kind=["approve","reject","clarify"][input.index];}
         else if(e.type==="choice"){input.kind="choice";input.value=e.choices[input.index]?.id;}
         result=applyDecision(e,input,now,{channel:"telegram",sender_id:input.sender_id});
         clarificationCollection(s,e,input,now);
       }
-      if(updateKey){s.telegram_updates[updateKey]={event_id:e.id,binding,until:e.expires_at+2*DAY};const keys=Object.keys(s.telegram_updates);if(keys.length>1024)delete s.telegram_updates[keys[0]];}
+      if(updateKey)rememberTelegramUpdate(s,updateKey,e,binding);
     } else fail(403,"Unauthorized Telegram operation.");
   } else if(actor.kind==="device") {
     const d=auth(s,actor.token);
