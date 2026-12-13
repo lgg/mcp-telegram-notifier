@@ -271,3 +271,10 @@ Retain the existing Redis volume, `STATE_PREFIX`, canonical public URL and MCP p
 Extract the Windows ZIP into its own folder and launch McpNotifier.exe. Android updates retain the same package and signing certificate. In Obtainium, add `https://github.com/lgg/mcp-telegram-notifier`, select the Android APK asset and use the installed APK version rather than the repository release tag as the component version. The latest stable release always carries both verified packages, even when only one changes. These URLs are intentionally inactive until the initial stable release exists.
 
 </details>
+
+<details>
+<summary><strong>Pairing invitations</strong></summary>
+
+`create_pairing_invitation` returns an 8-digit code and a single-use high-entropy link. `include_qr=true` generates an offline PNG; `telegram_delivery=qr|link|both` with `confirmed=true` optionally sends the invitation only to a configured allowed chat. No external QR service is used. Treat the invitation as a credential, verify the displayed HTTPS server, and redeem it within five minutes. Either method consumes the same reservation. If the device camera cannot open the unverified custom scheme, paste the link in the app or use the manual code. `revoke_pairing_invitation` cancels an unused invitation. Provider acceptance is not evidence that a device paired.
+
+</details>

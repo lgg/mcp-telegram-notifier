@@ -37,6 +37,7 @@ class MainActivity:ComponentActivity(){
         var name by remember{mutableStateOf(prefs.getString("name","Android")?:"Android")}
         var code by remember{mutableStateOf("")}
         var linkToken by remember{mutableStateOf<String?>(null)}
+        var pasteLink by remember{mutableStateOf("")}
         val offeredLink by pendingLink.collectAsState()
         var paired by remember{mutableStateOf(vault.token()!=null)}
         var interactive by remember{mutableStateOf(prefs.getBoolean("interactive",false))}
@@ -93,6 +94,7 @@ class MainActivity:ComponentActivity(){
                                 OutlinedTextField(name,{name=it},label={Text("Device name")},singleLine=true,modifier=Modifier.fillMaxWidth(),enabled=!paired)
                                 offeredLink?.let{link->AlertDialog(onDismissRequest={pendingLink.value=null},title={Text("Review pairing invitation")},text={Text(if(paired)"Disconnect the current device before using another invitation." else "Only continue if you trust this exact server:\n"+link.origin+"\nThe link is not a verified App Link. No request has been sent.")},confirmButton={TextButton(enabled=!paired,onClick={server=link.origin;code="";linkToken=link.token;pendingLink.value=null}){Text("Use invitation")}},dismissButton={TextButton(onClick={pendingLink.value=null}){Text("Cancel")}})}
                                 if(!paired){
+                                    if(linkToken==null){OutlinedTextField(pasteLink,{pasteLink=it.take(4096)},label={Text("Paste pairing link (optional)")},visualTransformation=PasswordVisualTransformation(),singleLine=true,modifier=Modifier.fillMaxWidth());TextButton(enabled=pasteLink.isNotBlank(),onClick={val parsed=PairingLink.parse(pasteLink);pasteLink="";if(parsed==null)message="Invalid invitation link." else pendingLink.value=parsed}){Text("Review link")}}
                                     if(linkToken!=null){Text("Secure invitation selected. Verify server before pairing.");TextButton(onClick={linkToken=null}){Text("Use manual code instead")}}
                                     if(linkToken==null)OutlinedTextField(code,{code=it.filter(Char::isDigit).take(8)},label={Text("8-digit invitation")},keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.NumberPassword),visualTransformation=PasswordVisualTransformation(),singleLine=true)
                                     Button(enabled=(code.length==8||linkToken!=null)&&!busy,onClick={busy=true;scope.launch{
