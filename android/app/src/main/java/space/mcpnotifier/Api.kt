@@ -8,6 +8,7 @@ import java.io.BufferedReader
 import java.io.InputStreamReader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.isActive
 
 data class Snapshot(val events:List<Event>,val types:Set<String>,val pause:Long)
 class Api(private val origin:String,private val token:String?=null){
@@ -30,7 +31,7 @@ class Api(private val origin:String,private val token:String?=null){
         try{
             check(c.responseCode==200){"HTTP "+c.responseCode};onConnected()
             BufferedReader(InputStreamReader(c.inputStream,Charsets.UTF_8)).use{r->
-                while(true){
+                while(kotlinx.coroutines.currentCoroutineContext().isActive){
                     val line=r.readLine()?:break
                     if(line.startsWith("data: ")){
                         check(line.length<=8*1024*1024)
@@ -49,7 +50,7 @@ class Api(private val origin:String,private val token:String?=null){
             fun optional(k:String)=if(j.has(k)&&!j.isNull(k))j.getString(k) else null
             val choices=j.optJSONArray("choices")
             return Event(j.getString("id"),j.getString("type"),j.getString("title"),j.getString("body"),j.getInt("revision"),j.getLong("created_at"),j.getLong("expires_at"),j.getString("state"),j.getJSONObject("receipt").getString("state"),optional("project"),optional("source"),optional("context"),optional("action"),optional("risk"),optional("resource_url"),optional("chat_url"),if(j.has("progress"))j.getInt("progress")else null,
-                if(choices==null)emptyList()else(0 until choices.length()).map{choices.getJSONObject(it).let{c->c.getString("id") to c.getString("label")}})
+                if(choices==null)emptyList()else(0 until choices.length()).map{choices.getJSONObject(it).let{c->c.getString("id") to c.getString("label")}},optional("status"),optional("preset_id"),optional("task"))
         }
     }
 }

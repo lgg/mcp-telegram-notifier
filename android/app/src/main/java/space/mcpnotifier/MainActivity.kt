@@ -32,6 +32,11 @@ class MainActivity:ComponentActivity(){
         var paired by remember{mutableStateOf(vault.token()!=null)}
         var interactive by remember{mutableStateOf(prefs.getBoolean("interactive",false))}
         var mute by remember{mutableStateOf(prefs.getBoolean("mute",false))}
+        var quiet by remember{mutableStateOf(prefs.getBoolean("quiet",false))}
+        var quietStart by remember{mutableIntStateOf(prefs.getInt("quietStart",22))}
+        var quietEnd by remember{mutableIntStateOf(prefs.getInt("quietEnd",7))}
+        var remote by remember{mutableStateOf(prefs.getBoolean("remotePreset",true))}
+        var fixed by remember{mutableStateOf(prefs.getString("fixedPreset","")?:"")}
         var dark by remember{mutableStateOf(prefs.getBoolean("dark",true))}
         var busy by remember{mutableStateOf(false)}
         var message by remember{mutableStateOf("")}
@@ -48,13 +53,13 @@ class MainActivity:ComponentActivity(){
         }
         MaterialTheme(colorScheme=if(dark)darkColorScheme()else lightColorScheme()){
             Scaffold(topBar={TopAppBar(title={Column{Text("MCP Notifier");Text(status,style=MaterialTheme.typography.labelMedium)}})},
-                bottomBar={NavigationBar{listOf("Inbox","History","Connection","Settings").forEachIndexed{i,label->NavigationBarItem(selected=tab==i,onClick={tab=i},icon={Text(listOf("▤","◷","↔","⚙")[i])},label={Text(label)})}}}){padding->
+                bottomBar={NavigationBar{listOf("Inbox","History","Connection","Presets","Settings").forEachIndexed{i,label->NavigationBarItem(selected=tab==i,onClick={tab=i},icon={Text(listOf("▤","◷","↔","♫","⚙")[i])},label={Text(label)})}}}){padding->
                 LazyColumn(Modifier.fillMaxSize().padding(padding).padding(horizontal=16.dp),verticalArrangement=Arrangement.spacedBy(12.dp),contentPadding=PaddingValues(vertical=12.dp)){
                     if(message.isNotEmpty())item{Text(message,color=MaterialTheme.colorScheme.secondary)}
                     when(tab){
                         0,1->{
                             if(tab==1)item{OutlinedTextField(filter,{filter=it},label={Text("Search history")},modifier=Modifier.fillMaxWidth())}
-                            val selected=events.filter{if(tab==0)it.interactive&&it.active(now)&&interactive else listOf(it.title,it.body,it.source,it.project).any{s->s?.contains(filter,true)==true}}.sortedByDescending{it.createdAt}
+                            val selected=events.filter{if(tab==0)it.interactive&&it.active(now)&&interactive else listOf(it.title,it.body,it.source,it.project,it.task).any{s->s?.contains(filter,true)==true}}.sortedByDescending{it.createdAt}
                             if(selected.isEmpty())item{Text(if(tab==0)"No pending requests."else"No notifications yet.")}
                             items(selected,key={it.id}){e->EventCard(e,now,tab==0){kind,value->
                                 scope.launch{runCatching{api().post("answer",JSONObject().put("event_id",e.id).put("kind",kind).apply{value?.let{put("value",it)}})}.onSuccess{message="Response sent"} .onFailure{message="Response not confirmed. Wait for synchronization."}}
@@ -80,11 +85,18 @@ class MainActivity:ComponentActivity(){
                                 Text("Direct mode uses an ongoing foreground notification. Android or device battery restrictions may interrupt delivery.",style=MaterialTheme.typography.bodySmall)
                             }
                         }
-                        3->item{
+                        3->item{PresetScreen(this@MainActivity,remember{PresetStore(this@MainActivity)}){items->if(paired)scope.launch{runCatching{api().post("presets",JSONObject().put("presets",PresetStore(this@MainActivity).catalog(items)))}.onFailure{message="Preset catalog sync pending."}}}}
+                        4->item{
                             Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
                                 Text("Local preferences",style=MaterialTheme.typography.headlineSmall)
                                 Setting("Receive interactive requests",interactive,::changeSubscription)
                                 Setting("Mute sound",mute){mute=it;prefs.edit().putBoolean("mute",it).apply()}
+                                Setting("Allow remote preset selection",remote){remote=it;prefs.edit().putBoolean("remotePreset",it).apply()}
+                                Text("Fixed preset (takes precedence)")
+                                listOf(Preset("","Automatic")) .plus(PresetStore(this@MainActivity).list()).forEach{p->FilterChip(selected=fixed==p.id,onClick={fixed=p.id;prefs.edit().putString("fixedPreset",fixed).apply()},label={Text(p.name)})}
+                                Setting("Quiet hours",quiet){quiet=it;prefs.edit().putBoolean("quiet",it).apply()}
+                                if(quiet){Text("From "+quietStart+":00");Slider(quietStart.toFloat(),{quietStart=it.toInt();prefs.edit().putInt("quietStart",quietStart).apply()},valueRange=0f..23f,steps=22);Text("Until "+quietEnd+":00");Slider(quietEnd.toFloat(),{quietEnd=it.toInt();prefs.edit().putInt("quietEnd",quietEnd).apply()},valueRange=0f..23f,steps=22)}
+                                OutlinedButton(onClick={AlertPlayer.stop()}){Text("Stop active sound")}
                                 Setting("Dark appearance",dark){dark=it;prefs.edit().putBoolean("dark",it).apply()}
                                 Text("Notification permission and channel settings are controlled by Android.")
                                 OutlinedButton(onClick={startActivity(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,packageName))}){Text("Notification settings")}

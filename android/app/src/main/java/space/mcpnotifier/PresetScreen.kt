@@ -1,0 +1,66 @@
+package space.mcpnotifier
+
+import android.content.Intent
+import android.content.Context
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import java.util.UUID
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable fun PresetScreen(context:Context,store:PresetStore,onChanged:(List<Preset>)->Unit){
+    var items by remember{mutableStateOf(store.list())}
+    var edit by remember{mutableStateOf<Preset?>(null)}
+    var error by remember{mutableStateOf("")}
+    fun save(next:List<Preset>){try{store.save(next);items=next;onChanged(next);error=""}catch(_:Exception){error="Invalid preset or storage limit."}}
+    val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        if(uri!=null)try{
+            context.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            edit=edit?.copy(audioUri=uri.toString(),sound="custom")
+        }catch(_:Exception){error="Could not retain audio access."}
+    }
+    Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
+        Text("Presets",style=MaterialTheme.typography.headlineSmall)
+        Text("Local sound and vibration settings never leave this device.",style=MaterialTheme.typography.bodySmall)
+        if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
+        Button(enabled=items.size<128,onClick={edit=Preset(UUID.randomUUID().toString(),"New preset")}){Text("New preset")}
+        items.forEachIndexed{index,preset->
+            Card(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){
+                Text(preset.name,style=MaterialTheme.typography.titleMedium)
+                if(preset.description.isNotBlank())Text(preset.description)
+                Row{TextButton(onClick={edit=preset}){Text("Edit")};TextButton(enabled=items.size<128,onClick={save(items+preset.duplicate())}){Text("Duplicate")};TextButton(onClick={save(items.filter{it.id!=preset.id})}){Text("Delete")}}
+                Row{TextButton(enabled=index>0,onClick={save(items.toMutableList().apply{add(index-1,removeAt(index))})}){Text("Up")};TextButton(enabled=index<items.lastIndex,onClick={save(items.toMutableList().apply{add(index+1,removeAt(index))})}){Text("Down")}}
+            }}
+        }
+        edit?.let{p->
+            HorizontalDivider()
+            Text("Edit preset",style=MaterialTheme.typography.titleLarge)
+            OutlinedTextField(p.name,{edit=p.copy(name=it.take(100))},label={Text("Name")})
+            OutlinedTextField(p.description,{edit=p.copy(description=it.take(300))},label={Text("AI description")})
+            OutlinedTextField(p.tags.joinToString(","),{edit=p.copy(tags=it.split(",").map(String::trim).filter(String::isNotEmpty).take(12).map{t->t.take(40)})},label={Text("Semantic tags")})
+            Text("Sound")
+            Row{listOf("off","system","custom").forEach{mode->FilterChip(selected=p.sound==mode,onClick={edit=p.copy(sound=mode)},label={Text(mode)})}}
+            if(p.sound=="custom"){
+                OutlinedButton(onClick={picker.launch(arrayOf("audio/*"))}){Text(if(p.audioUri==null)"Choose local audio" else "Change local audio")}
+                Text("Clip start: "+p.startMs/1000f+" s")
+                Slider(p.startMs.toFloat(),{edit=p.copy(startMs=it.toInt())},valueRange=0f..60000f)
+                Text("Duration: "+p.durationMs/1000f+" s")
+                Slider(p.durationMs.toFloat(),{edit=p.copy(durationMs=it.toInt())},valueRange=100f..30000f)
+                Text("Volume limit: "+p.volume+"%")
+                Slider(p.volume.toFloat(),{edit=p.copy(volume=it.toInt())},valueRange=0f..100f)
+                Row{OutlinedButton(enabled=p.valid(),onClick={AlertPlayer.play(context,p)}){Text("Preview")};TextButton(onClick={AlertPlayer.stop()}){Text("Stop")}}
+            }
+            Text("Vibration")
+            Row{listOf("off","default","custom").forEach{mode->FilterChip(selected=p.vibration==mode,onClick={edit=p.copy(vibration=mode)},label={Text(mode)})}}
+            if(p.vibration=="custom")OutlinedTextField(p.pattern.joinToString(","),{v->val parsed=v.split(",").mapNotNull{it.trim().toLongOrNull()};edit=p.copy(pattern=parsed)},label={Text("Pattern in milliseconds")})
+            Text("Notification importance")
+            Row{listOf(2,3,4).forEach{n->FilterChip(selected=p.importance==n,onClick={edit=p.copy(importance=n)},label={Text(listOf("Low","Normal","High")[n-2])})}}
+            Row{Text("Show body",Modifier.weight(1f));Switch(p.showBody,{edit=p.copy(showBody=it)})}
+            Row{Button(enabled=p.valid(),onClick={val next=if(items.any{it.id==p.id})items.map{if(it.id==p.id)p else it}else items+p;save(next);edit=null}){Text("Save")};TextButton(onClick={edit=null;AlertPlayer.stop()}){Text("Cancel")}}
+        }
+    }
+}

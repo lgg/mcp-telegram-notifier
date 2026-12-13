@@ -2,7 +2,7 @@ package space.mcpnotifier
 
 import java.net.URI
 data class Event(val id:String,val type:String,val title:String,val body:String,val revision:Int,val createdAt:Long,val expiresAt:Long,val state:String,val receipt:String,
-    val project:String?=null,val source:String?=null,val context:String?=null,val action:String?=null,val risk:String?=null,val resourceUrl:String?=null,val chatUrl:String?=null,val progress:Int?=null,val choices:List<Pair<String,String>> = emptyList()) {
+    val project:String?=null,val source:String?=null,val context:String?=null,val action:String?=null,val risk:String?=null,val resourceUrl:String?=null,val chatUrl:String?=null,val progress:Int?=null,val choices:List<Pair<String,String>> = emptyList(),val status:String?=null,val presetId:String?=null,val task:String?=null) {
     fun active(now:Long)=state=="pending"&&expiresAt>now
     val interactive get()=type!="notification"
 }
