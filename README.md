@@ -24,7 +24,7 @@ A self-hosted, open-source MCP server for ChatGPT and compatible MCP clients.
 - OAuth authentication with persistent Redis-backed state and refresh-token rotation.
 - Restrict Telegram delivery to an explicit chat allowlist.
 - Run with Docker Compose, Coolify or Node.js.
-- The 1.0.x line supports opt-in Android and Windows native companions, direct event delivery, presence profiles and interactive decisions. Server 1.0.3 adds direct forwarding, explicit recovery and keyboard verification. Server 1.0.2 added incremental collected replies and attachment retrieval before Finish, truthful wait status, configurable Telegram time formatting, linked clarification, native audio and opt-in private recognition; unchanged native packages retain their verified versions. See the [release notes](CHANGELOG.md) for verification scope.
+- The 1.0.x line supports opt-in Android and Windows native companions, direct event delivery, presence profiles and interactive decisions. Server 1.0.4 fixes native browser OAuth sign-in without weakening origin or session checks; server 1.0.3 adds direct forwarding, explicit recovery and keyboard verification. Server 1.0.2 added incremental collected replies and attachment retrieval before Finish, truthful wait status, configurable Telegram time formatting, linked clarification, native audio and opt-in private recognition; unchanged native packages retain their verified versions. See the [release notes](CHANGELOG.md) for verification scope.
 
 ```text
 MCP client → Notifier MCP → Telegram Bot API → Telegram chat
