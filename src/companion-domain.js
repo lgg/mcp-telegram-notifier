@@ -362,8 +362,8 @@ export function transition(previous,command,actor,now=Date.now()) {
       }else{
         if(!t.edit_claim||t.edit_claim.id!==input.claim_id)fail(409,"Notification edit claim expired.");
         if(input.ok===true){t.edited_revision=t.edit_claim.revision;delete t.edit_retry_at;}
-        if(typeof input.keyboard_ok==="boolean")t.keyboard_status=input.keyboard_ok?"confirmed":"unconfirmed";
         else t.edit_retry_at=now+30000;
+        if(typeof input.keyboard_ok==="boolean")t.keyboard_status=input.keyboard_ok?"confirmed":"unconfirmed";
         delete t.edit_claim;result=e;
       }
     }

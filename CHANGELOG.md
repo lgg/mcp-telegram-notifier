@@ -1,5 +1,12 @@
 # Changelog
 
+## Server 1.0.3 — 2026-12-13
+
+- Collect ordinary private-chat forwards without Reply when an authorized active collection is unambiguous or explicitly selected; preserve source attribution, safe links, captions, media group/order and verified attachments.
+- Keep valid unassigned material only in a bounded five-minute recovery buffer, attach to the explicitly selected request without resending; protect sender, chat, expiry, nonce and replay binding.
+- Localize rejection/recovery and provide actual Attach/Finish/Add more/Cancel buttons. Repair missing inline markup in place and retire stale instructions along with buttons.
+- Add webhook and domain regression scenarios for four native-shaped forwards, ambiguity, recovery, cancellation, limits, replay, and keyboard repair. Live Telegram client acceptance remains separate from automated verification.
+
 ## Server 1.0.2 — 2026-12-13
 
 - Configurable Telegram date/time presentation, explicit Finish/Continue acknowledgements, linked clarification collection and truthful active-wait presence.

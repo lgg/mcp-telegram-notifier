@@ -290,3 +290,38 @@ test("processed Finish on retired acknowledgement replays without accepting stal
   assert.throws(()=>a.action(0,{...finish,sender_id:"43"}),/Unauthorized/);
   assert.throws(()=>a.action(0,{...finish,nonce:"000000000000"}),/Unauthorized/);
 });
+
+test("ambiguous unbound forwards require explicit sender-scoped recovery and replay cannot retarget",()=>{
+  const a=fixture();
+  const b=a.create({request_key:"collect-fixture-02",ttl_seconds:600});
+  a.run("telegram_claim",{event_id:b.id},a.telegram);
+  a.run("telegram_outcome",{event_id:b.id,state:"accepted",message_id:18},a.telegram);
+  const input={chat_id:"123",sender_id:"42",bot_id:"99",unbound:true,kind:"text",part_message_id:501,value:"Forwarded material",forwarded:true,forward_origin:{type:"channel",chat:{title:"Public channel",username:"publicsource"},message_id:7},update_id:501,locale:"ru"};
+  assert.throws(()=>a.run("telegram_answer",input,a.telegram),/Select an active/);
+  const recovered=a.run("telegram_prepare_recovery",input,a.telegram);
+  assert.ok(recovered.token);assert.equal(recovered.options.length,2);
+  assert.equal(a.run("telegram_prepare_recovery",input,a.telegram).token,recovered.token);
+  const select={chat_id:"123",sender_id:"42",bot_id:"99",event_id:b.id,nonce:b.telegram.nonce,message_id:600,update_id:502,recovery_token:recovered.token};
+  assert.throws(()=>a.run("telegram_select_collection",{...select,sender_id:"43"},a.telegram),/Recovery unavailable/);
+  assert.equal(a.run("telegram_select_collection",select,a.telegram).telegram.collection.parts[0].text,"Forwarded material");
+  assert.equal(a.run("telegram_select_collection",select,a.telegram).telegram.collection.parts.length,1);
+  assert.equal(a.run("telegram_answer",input,a.telegram).id,b.id);
+  assert.equal(a.status().telegram.collection.parts.length,0);
+  assert.equal(a.run("get",{event_id:b.id}).telegram.collection.parts.length,1);
+  assert.equal(a.run("get",{event_id:b.id}).telegram.collection.parts[0].forwarded_from.url,"https://t.me/publicsource/7");
+});
+test("unassigned recovery expires, is bounded, and never stores invalid secret text",()=>{
+  const a=fixture();
+  const b=a.create({request_key:"collect-fixture-03",ttl_seconds:600});
+  a.run("telegram_claim",{event_id:b.id},a.telegram);
+  a.run("telegram_outcome",{event_id:b.id,state:"accepted",message_id:18},a.telegram);
+  const input={chat_id:"123",sender_id:"42",bot_id:"99",unbound:true,kind:"text",part_message_id:501,value:"Material",update_id:601,locale:"ru"};
+  assert.equal(a.run("telegram_prepare_recovery",{...input,value:"password: abcdef"},a.telegram).token,undefined);
+  const recovered=a.run("telegram_prepare_recovery",input,a.telegram);
+  assert.ok(recovered.token);
+  for(let i=1;i<8;i++)assert.ok(a.run("telegram_prepare_recovery",{...input,part_message_id:501+i,update_id:601+i},a.telegram).token);
+  assert.equal(a.run("telegram_prepare_recovery",{...input,part_message_id:509,update_id:609},a.telegram).token,undefined);
+  a.advance(300001);
+  assert.throws(()=>a.run("telegram_select_collection",{chat_id:"123",sender_id:"42",bot_id:"99",event_id:b.id,nonce:b.telegram.nonce,message_id:700,update_id:701,recovery_token:recovered.token},a.telegram),/Recovery unavailable/);
+  assert.equal(a.run("get",{event_id:b.id}).telegram.collection.parts.length,0);
+});

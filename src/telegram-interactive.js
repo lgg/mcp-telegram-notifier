@@ -220,14 +220,14 @@ export async function telegramWebhook(req,res){
     if(isCollected(e)&&e.state==="pending")await reconcileNotification(e);
     else {await terminalTelegram(e);if(e.clarification_request_id){const child=await companions.execute({op:"telegram_get",input:{event_id:e.clarification_request_id}},actor);await dispatchInteractive(child);}}
   }catch(error){
-    if(!(error instanceof DomainError))return writeJson(res,503,{error:"State unavailable."});
+    if(!(error instanceof DomainError)||error.status===503)return writeJson(res,503,{error:"State unavailable."});
     const locale=(callback?.from?.language_code??update?.message?.from?.language_code??"").toLowerCase().startsWith("ru")?"ru":"en";
     let recovery={locale,options:[]};
     if(input&&TELEGRAM_DECISION_MAKER_IDS.includes(input.sender_id))try{
       sanitizeAndAuthorizeChatId(input.chat_id);
       const recoverable=!callback&&[403,404,409].includes(error.status);
       recovery=await companions.execute({op:recoverable?"telegram_prepare_recovery":"telegram_collection_options",input:{...input,locale,update_id:update.update_id}},actor);
-    }catch{}
+    }catch(failure){if(failure instanceof DomainError&&failure.status===503)return writeJson(res,503,{error:"State unavailable."});}
     if(callback?.id)try{await telegramInteraction("answerCallbackQuery",{callback_query_id:callback.id,text:recovery.locale==="ru"?(error.status===400?"Сначала отправьте корректный ответ.":"Действие недоступно или уже выполнено."):(error.status===400?"Send a valid reply first.":"Action unavailable or already completed.")});}catch{}
     else if(input?.part_message_id&&[400,403,404,409,429].includes(error.status)&&TELEGRAM_DECISION_MAKER_IDS.includes(input.sender_id))try{
       const chat=sanitizeAndAuthorizeChatId(input.chat_id);
