@@ -153,7 +153,7 @@ jobs:
           DEFAULT_CHAT_ID: '123'
           OAUTH_LOGIN_PASSWORD: ci-placeholder-password
           PUBLIC_BASE_URL: https://notifier.example.test
-          STATE_PREFIX: fixture-compose:
+          STATE_PREFIX: 'fixture-compose:'
           INPUT_DIGEST: ${{ needs.plan.outputs.server_digest }}
         run: |
           set -euo pipefail
@@ -170,7 +170,7 @@ jobs:
           DEFAULT_CHAT_ID: '123'
           OAUTH_LOGIN_PASSWORD: ci-placeholder-password
           PUBLIC_BASE_URL: https://notifier.example.test
-          STATE_PREFIX: fixture-compose:
+          STATE_PREFIX: 'fixture-compose:'
         run: |
           if [[ -f "$RUNNER_TEMP/compose-ci.yml" ]]; then
             docker compose -f docker-compose.coolify.yml -f "$RUNNER_TEMP/compose-ci.yml" down -v
