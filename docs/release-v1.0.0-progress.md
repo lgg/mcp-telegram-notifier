@@ -191,3 +191,6 @@ Remaining gates (do not repeat completed implementation or unchanged successful 
 
 ## Provider acceptance and webhook ownership checkpoint
 - Added bounded provider JSON response parser, exact confirmed message identity, definite/uncertain rejection classification without exposing raw provider errors, and exact webhook ownership validation before reserving Telegram interactive requests. Explicit no-change terminal edit outcomes reconcile idempotently. Added negative integration fixture and three pure provider tests; local provider tests 3/3 passed, expected exact blobs 23271ed / d960d86. Full SDK/Redis smoke still pending.
+
+## Central configuration subscription checkpoint
+- Added nonsecret name-based subscription export/import, unresolved ambiguous names, duplicate ID/name rejection, existing group pause preservation, and suppression of stale queued events when a subscription is disabled. Local opt-in is independent; roles/credentials not transferred. Added two regressions and executed changed domain + compatibility suite locally: 21/21, expected exact blobs 6cb660d / 57b3357 with unchanged legacy/repository files. Updated unreleased changelog.

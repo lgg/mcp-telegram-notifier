@@ -203,3 +203,30 @@ test("one-time reminder reaches only existing eligible recipients without changi
   now+=1000;run("sweep",{}, {kind:"maintenance"});
   assert.equal(run("snapshot",{}, {kind:"device",token:a.token}).events[0].reminder_at,one.reminder_at);
 });
+
+test("configuration backup restores named subscriptions without restoring credentials, roles or pauses",()=>{
+  const {run,pair,state}=fixture();const p=pair(),q=pair("windows");
+  const e=run("create",{type:"confirmation",title:"Fixture",body:"Proceed?",action:"Run fixture",request_key:"backup-subscription-01",device_ids:[p.device.id]}).event;
+  run("group",{id:"g",name:"Group",device_ids:[q.device.id],revision:run("config").revision});
+  run("pause",{group_id:"g",seconds:60,revision:run("config").revision});
+  const b=run("export"),before=run("config");
+  b.device_subscriptions.find(x=>x.name==="android").types=["notification"];
+  const preview=run("import",{backup:b,mode:"replace",preview:true,revision:before.revision});
+  assert.equal(preview.subscription_count,2);assert.deepEqual(run("config"),before);
+  run("import",{backup:b,mode:"replace",preview:false,revision:before.revision});
+  assert.deepEqual(run("config").devices.find(d=>d.id===p.device.id).types,["notification"]);
+  assert.equal(run("config").groups[0].paused_until,before.groups[0].paused_until);
+  assert.equal(state().devices[p.device.id].admin,false);
+  assert.equal(run("get",{event_id:e.id}).receipts[p.device.id].state,"suppressed");
+  run("subscriptions",{types:["notification","confirmation"]},{kind:"device",token:p.token});
+  assert.equal(run("get",{event_id:e.id}).receipts[p.device.id].state,"suppressed");
+});
+test("configuration backup leaves ambiguous device names unresolved and rejects duplicate records",()=>{
+  const {run,pair}=fixture();pair();pair();const backup=run("export");
+  assert.deepEqual(backup.ambiguous_device_names,["android"]);assert.equal(backup.device_subscriptions.length,0);
+  const revision=run("config").revision;
+  assert.deepEqual(run("import",{backup,mode:"merge",preview:true,revision}).unresolved,["android"]);
+  backup.device_subscriptions=[{name:"android",types:["notification"]},{name:"android",types:["text"]}];
+  assert.throws(()=>run("import",{backup,mode:"merge",preview:false,revision}),/Duplicate device subscription/);
+  assert.equal(run("config").revision,revision);
+});

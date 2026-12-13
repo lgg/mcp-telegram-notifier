@@ -74,7 +74,7 @@ function effectivePause(s,d,now){
 function suppressQueued(s,now){
   for(const e of Object.values(s.events))if(e.state==="pending")for(const i of e.recipients){
     const d=own(s.devices,i);
-    if(d&&effectivePause(s,d,now)!==0&&e.receipts[i]?.state==="queued")e.receipts[i]={state:"suppressed",at:now};
+    if(d&&(d.revoked||!d.types.includes(e.type)||effectivePause(s,d,now)!==0)&&e.receipts[i]?.state==="queued")e.receipts[i]={state:"suppressed",at:now};
   }
 }
 function deviceView(d,s,now) { const {token_hash,...publicDevice}=d; return {...publicDevice,direct_paused_until:d.paused_until,paused_until:effectivePause(s,d,now)}; }
@@ -241,7 +241,7 @@ export function transition(previous,command,actor,now=Date.now()) {
       if(now-d.last_seen>=30000) d.last_seen=now;
       result={protocol_version:PROTOCOL_VERSION,server_time:now,device:deviceView(d,s,now),events:Object.values(s.events).filter(e=>e.recipients.includes(d.id)).map(e=>visibleEvent(e,d))};
     } else if(command.op==="subscriptions") {
-      d.types=subset(input.types,TYPES,"subscriptions");s.config_revision++; result=deviceView(d,s,now);
+      d.types=subset(input.types,TYPES,"subscriptions");s.config_revision++;suppressQueued(s,now); result=deviceView(d,s,now);
     } else if(command.op==="presets") {
       if(!Array.isArray(input.presets)||input.presets.length>128) fail(400,"Invalid preset catalog.");
       d.presets=input.presets.map(p=>({id:str(p.id,128,"preset ID"),name:str(p.name,100,"preset name"),description:str(p.description??"",300,"preset description",0),tags:Array.isArray(p.tags)&&p.tags.length<=12?p.tags.map(t=>str(t,40,"tag")):[]}));
@@ -291,20 +291,32 @@ export function transition(previous,command,actor,now=Date.now()) {
       delete s.invites[invitation.id];result={revoked:true};
     } else if(command.op==="config") result=config(s,now);
     else if(command.op==="export") {
-      result={version:1,groups:Object.values(s.groups).map(({id,name,device_ids})=>({id,name,device_names:device_ids.map(i=>s.devices[i]?.name).filter(Boolean)})),profiles:Object.values(s.profiles).map(({id,name,device_ids,group_ids,types})=>({id,name,device_names:device_ids.map(i=>s.devices[i]?.name).filter(Boolean),group_ids,types})),active_profile:s.active_profile};
+      const devices=Object.values(s.devices).filter(d=>!d.revoked);
+      const ambiguous=[...new Set(devices.filter(d=>devices.filter(x=>x.name===d.name).length!==1).map(d=>d.name))];
+      result={version:1,device_subscriptions:devices.filter(d=>!ambiguous.includes(d.name)).map(d=>({name:d.name,types:d.types})),ambiguous_device_names:ambiguous,groups:Object.values(s.groups).map(({id,name,device_ids})=>({id,name,device_names:device_ids.map(i=>s.devices[i]?.name).filter(Boolean)})),profiles:Object.values(s.profiles).map(({id,name,device_ids,group_ids,types})=>({id,name,device_names:device_ids.map(i=>s.devices[i]?.name).filter(Boolean),group_ids,types})),active_profile:s.active_profile};
     } else if(command.op==="import") {
       const b=input.backup;
       if(!b||b.version!==1||!Array.isArray(b.groups)||b.groups.length>MAX_GROUPS||!Array.isArray(b.profiles)||b.profiles.length>MAX_PROFILES||!["merge","replace"].includes(input.mode))fail(400,"Invalid configuration backup.");
       const groups=input.mode==="merge"?structuredClone(s.groups):{},profiles=input.mode==="merge"?structuredClone(s.profiles):{};
       const unresolved=[];
+      if(b.ambiguous_device_names!==undefined){if(!Array.isArray(b.ambiguous_device_names)||b.ambiguous_device_names.length>MAX_DEVICES)fail(400,"Invalid ambiguous names.");for(const name of b.ambiguous_device_names)unresolved.push(str(name,100,"device name"));}
       const key=v=>{if(typeof v!=="string"||!/^[a-zA-Z0-9_-]{1,64}$/.test(v)||["__proto__","constructor","prototype"].includes(v))fail(400,"Invalid configuration ID.");return v;};
       const names=v=>{if(!Array.isArray(v)||v.length>MAX_DEVICES)fail(400,"Invalid device references.");return [...new Set(v.flatMap(n=>{str(n,100,"device name");const found=Object.values(s.devices).filter(d=>!d.revoked&&d.name===n);if(found.length!==1){unresolved.push(n);return [];}return [found[0].id];}))];};
-      for(const g of b.groups){const i=key(g.id);groups[i]={id:i,name:str(g.name,100,"group name"),device_ids:names(g.device_names)};}
-      for(const p of b.profiles){const i=key(p.id);profiles[i]={id:i,name:str(p.name,100,"profile name"),device_ids:names(p.device_names),group_ids:subset(p.group_ids,Object.keys(groups),"groups"),types:subset(p.types,TYPES,"event types")};}
+      const groupIds=new Set(),profileIds=new Set(),subscriptions=new Map();
+      for(const g of b.groups){const i=key(g.id);if(groupIds.has(i))fail(400,"Duplicate group ID.");groupIds.add(i);groups[i]={id:i,name:str(g.name,100,"group name"),device_ids:names(g.device_names),paused_until:own(s.groups,i)?.paused_until??0};}
+      for(const p of b.profiles){const i=key(p.id);if(profileIds.has(i))fail(400,"Duplicate profile ID.");profileIds.add(i);profiles[i]={id:i,name:str(p.name,100,"profile name"),device_ids:names(p.device_names),group_ids:subset(p.group_ids,Object.keys(groups),"groups"),types:subset(p.types,TYPES,"event types")};}
+      if(b.device_subscriptions!==undefined){
+        if(!Array.isArray(b.device_subscriptions)||b.device_subscriptions.length>MAX_DEVICES)fail(400,"Invalid device subscriptions.");
+        const seen=new Set();for(const item of b.device_subscriptions){
+          const name=str(item.name,100,"device name"),types=subset(item.types,TYPES,"subscriptions");
+          if(seen.has(name))fail(400,"Duplicate device subscription name.");seen.add(name);
+          const ids=names([name]);if(ids.length===1)subscriptions.set(ids[0],types);
+        }
+      }
       const active=key(b.active_profile);
       if(!own(profiles,active)||Object.keys(groups).length>MAX_GROUPS||Object.keys(profiles).length>MAX_PROFILES)fail(400,"Invalid profile or quota.");
-      if(input.preview!==true){bumpConfig(s,input.revision);s.groups=groups;s.profiles=profiles;s.active_profile=active;suppressQueued(s,now);}
-      result={preview:input.preview===true,unresolved:[...new Set(unresolved)],group_count:Object.keys(groups).length,profile_count:Object.keys(profiles).length,revision:s.config_revision};
+      if(input.preview!==true){bumpConfig(s,input.revision);s.groups=groups;s.profiles=profiles;s.active_profile=active;for(const [id,types] of subscriptions)s.devices[id].types=types;suppressQueued(s,now);}
+      result={preview:input.preview===true,unresolved:[...new Set(unresolved)],group_count:Object.keys(groups).length,profile_count:Object.keys(profiles).length,subscription_count:subscriptions.size,revision:s.config_revision};
     }
     else if(command.op==="rename"||command.op==="grant_admin") {
       bumpConfig(s,input.revision);const d=getDevice(s,input.device_id);
