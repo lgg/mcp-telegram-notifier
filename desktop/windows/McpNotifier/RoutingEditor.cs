@@ -9,12 +9,12 @@ namespace McpNotifier;
 internal sealed class RoutingEditor:Window {
     public Dictionary<string,object>? Result{get;private set;}
     public RoutingEditor(Window owner,string kind,JsonElement cfg,JsonElement? item){
-        Owner=owner;Title="Edit "+kind;Width=480;Height=600;WindowStartupLocation=WindowStartupLocation.CenterOwner;
+        Owner=owner;Title=Strings.Get("ui.edit.1")+kind;Width=480;Height=600;WindowStartupLocation=WindowStartupLocation.CenterOwner;
         var panel=new StackPanel{Margin=new Thickness(20)};Content=new ScrollViewer{Content=panel,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
         var profile=kind=="profile";
         string[] Existing(string key)=>item is JsonElement value&&value.TryGetProperty(key,out var arr)?arr.EnumerateArray().Select(x=>x.GetString()??"").ToArray():Array.Empty<string>();
         var title=new TextBox{Text=item is JsonElement e?e.GetProperty("name").GetString():"",MaxLength=100,Margin=new Thickness(0,4,0,12)};
-        panel.Children.Add(new TextBlock{Text="Name"});panel.Children.Add(title);
+        panel.Children.Add(new TextBlock{Text=Strings.Get("ui.name")});panel.Children.Add(title);
         List<(string,CheckBox)> Options(string heading,string field,IEnumerable<(string id,string name)> options){
             panel.Children.Add(new TextBlock{Text=heading,FontWeight=FontWeights.SemiBold,Margin=new Thickness(0,10,0,4)});
             var selected=Existing(field);var list=new List<(string,CheckBox)>();
@@ -25,10 +25,10 @@ internal sealed class RoutingEditor:Window {
         var groups=profile?Options("Groups","group_ids",cfg.GetProperty("groups").EnumerateArray().Select(x=>(x.GetProperty("id").GetString()!,x.GetProperty("name").GetString()!))):new();
         var types=profile?Options("Event types","types",new[]{"notification","confirmation","choice","text"}.Select(x=>(x,x))):new();
         if(profile&&item==null)foreach(var (_,box) in types)box.IsChecked=true;
-        var save=new Button{Content="Save",IsDefault=true,Margin=new Thickness(0,16,0,0)};panel.Children.Add(save);
+        var save=new Button{Content=Strings.Get("ui.save"),IsDefault=true,Margin=new Thickness(0,16,0,0)};panel.Children.Add(save);
         var error=new TextBlock();panel.Children.Add(error);
         save.Click+=(_,_)=>{
-            if(string.IsNullOrWhiteSpace(title.Text)){error.Text="A name is required.";return;}
+            if(string.IsNullOrWhiteSpace(title.Text)){error.Text=Strings.Get("ui.a.name.is.required");return;}
             string[] Selected(List<(string,CheckBox)> list)=>list.Where(x=>x.Item2.IsChecked==true).Select(x=>x.Item1).ToArray();
             var result=new Dictionary<string,object>{{"name",title.Text.Trim()},{"device_ids",Selected(devices)},{"revision",cfg.GetProperty("revision").GetInt64()}};
             if(item is JsonElement prior)result["id"]=prior.GetProperty("id").GetString()!;

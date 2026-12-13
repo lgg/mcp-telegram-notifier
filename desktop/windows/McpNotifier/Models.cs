@@ -16,7 +16,7 @@ public sealed record Event(string Id,string Type,string Title,string Body,int Re
 public sealed record Device(string Id,string Name,string Platform,string[] Types,long PausedUntil,bool Admin=false);
 public sealed record Snapshot(int ProtocolVersion,long ServerTime,Device Device,Event[] Events);
 public sealed record PairResult(int ProtocolVersion,Device Device,string Token);
-public sealed record Preferences(string Server="",string Name="Windows",bool Mute=false,bool Dark=true,bool Interactive=false,double? Left=null,double? Top=null,bool Overlay=true,bool ClickThrough=false,bool Quiet=false,int QuietStart=22,int QuietEnd=7,int HistoryDays=2,long SnoozeUntil=0,bool Autostart=false,string? Monitor=null,string PresetMode="agent",string FixedPreset="info",string FallbackPreset="info",bool SuppressFullscreen=true,bool Hotkeys=false);
+public sealed record Preferences(string Server="",string Name="Windows",bool Mute=false,bool Dark=true,bool Interactive=false,double? Left=null,double? Top=null,bool Overlay=true,bool ClickThrough=false,bool Quiet=false,int QuietStart=22,int QuietEnd=7,int HistoryDays=2,long SnoozeUntil=0,bool Autostart=false,string? Monitor=null,string PresetMode="agent",string FixedPreset="info",string FallbackPreset="info",bool SuppressFullscreen=true,bool Hotkeys=false,string Appearance="legacy");
 public static class Protocol {
     public static readonly JsonSerializerOptions Json=new(){PropertyNamingPolicy=JsonNamingPolicy.SnakeCaseLower,PropertyNameCaseInsensitive=true};
     public static Uri Server(string s) {

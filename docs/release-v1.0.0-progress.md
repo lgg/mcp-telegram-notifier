@@ -155,3 +155,6 @@ Remaining gates (do not repeat completed implementation or unchanged successful 
 ## Android runtime localization and built-in appearance checkpoint
 - Connected English JSON catalog to main Compose screens, locale detection and English fallback, named interpolation and plural helpers; added System/Light/Dark with neutral semantic tokens and pure-black Android default dark. Added pure Kotlin locale tests; dynamic strings and full native accessibility/build checks remain. No translation or custom theme editor was implemented.
 - Pure playback queue: 12/12 standalone assertions passed with exact source blobs 0ec9807, 2eb7d17, 0d42397, 2f65ffb. QR encoder at exact upstream blob 4445225 generated a 49-module fixture matrix; full Node PNG integration test is still pending.
+
+## Windows runtime localization and appearance checkpoint
+- Connected embedded English catalog to WPF markup and static generated labels; added current UI culture lookup, English fallback and formatting/plural helpers, System/Light/Dark with shared resource tokens. Remaining dynamic strings, visual/accessibility review and .NET build still open. No future roadmap translation/theme editor work.
