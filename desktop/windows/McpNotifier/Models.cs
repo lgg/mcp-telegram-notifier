@@ -9,7 +9,7 @@ public sealed record Choice(string Id,string Label);
 public sealed record Receipt(string State,long At);
 public sealed record Event(string Id,string Type,string Title,string Body,int Revision,long CreatedAt,long ExpiresAt,string State,Receipt Receipt,
     string? Source=null,string? Project=null,string? Task=null,string? Context=null,string? Action=null,string? Risk=null,string? ResourceUrl=null,string? ChatUrl=null,
-    string? Status=null,string? PresetId=null,int? Progress=null,Choice[]? Choices=null) {
+    string? Status=null,string? PresetId=null,int? Progress=null,Choice[]? Choices=null,long? ReminderAt=null) {
     public bool Active(long now)=>State=="pending"&&ExpiresAt>now;
     public bool Interactive=>Type!="notification";
 }
@@ -25,5 +25,6 @@ public static class Protocol {
     }
     public static Uri? Link(string? s)=>Uri.TryCreate(s,UriKind.Absolute,out var u)&&(u.Scheme is "http" or "https")&&string.IsNullOrEmpty(u.UserInfo)?u:null;
     public static bool QuietAt(int hour,int start,int end)=>start!=end&&(start<end?hour>=start&&hour<end:hour>=start||hour<end);
+    public static bool CanReminder(Event e,Device d,long now,bool seen)=>!seen&&e.Interactive&&e.ReminderAt is long at&&at<=now&&e.Active(now)&&e.Receipt.State!="suppressed"&&d.Types.Contains(e.Type)&&d.PausedUntil!=-1&&d.PausedUntil<=now;
     public static bool CanAlert(Event e,Device d,long now,bool seen)=>!seen&&e.Active(now)&&d.Types.Contains(e.Type)&&d.PausedUntil!=-1&&d.PausedUntil<=now&&e.Receipt.State=="queued";
 }

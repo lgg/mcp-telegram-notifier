@@ -116,9 +116,11 @@ class DirectService:Service(){
                         if(action?.until==-1L||e.receipt=="acknowledged"){manager.cancel(e.id,2);if(action?.until==-1L&&e.receipt!="acknowledged"&&e.receipt!="queued")reportLocal(e,"acknowledged");continue}
                         if(action!=null&&action.until>now){scheduleSnooze(e.id,action.until);continue}
                         val replay=action!=null&&action.until in 1L..now
-                        val update=!replay&&displayedRevisions[e.id]?.let{e.revision>it}==true
+                        val reminderKey=e.id+":reminder"
+                        val reminder=Policy.reminder(e,now,reminderKey in seen,snapshot.types,snapshot.pause,interactive)
+                        val update=!replay&&!reminder&&displayedRevisions[e.id]?.let{e.revision>it}==true
                         if(e.type !in snapshot.types || (e.interactive&&!interactive) || snapshot.pause==-1L || snapshot.pause>now){manager.cancel(e.id,2);continue}
-                        if(!replay&&!update&&!Policy.alert(e,now,e.id in seen,snapshot.types,snapshot.pause,interactive))continue
+                        if(!replay&&!reminder&&!update&&!Policy.alert(e,now,e.id in seen,snapshot.types,snapshot.pause,interactive))continue
                         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)continue
                         if(!manager.areNotificationsEnabled())continue
                         val prefs=vault.prefs
@@ -131,18 +133,19 @@ class DirectService:Service(){
                         val channel=if(update)manager.activeNotifications.firstOrNull{it.tag==e.id&&it.id==2}?.notification?.channelId?:"silent" else if(silent)"silent" else channelFor(preset)
                         val osChannel=manager.getNotificationChannel(channel)
                         if(osChannel.importance==NotificationManager.IMPORTANCE_NONE)continue
-                        if(!update&&!replay){
+                        if(reminder){seen.add(reminderKey);prefs.edit().putStringSet("seen",seen.takeLastSafe(2048)).apply()}
+                        if(!update&&!replay&&!reminder){
                             seen.add(e.id);prefs.edit().putStringSet("seen",seen.takeLastSafe(2048)).apply()
                             runCatching{api.post("receipt",JSONObject().put("event_id",e.id).put("state","received"))}
                         }
-                        val builder=Notification.Builder(this,channel).setContentTitle(if(e.interactive||preset.titleOverride.isBlank())e.title else preset.titleOverride).setSmallIcon(icon(preset.icon)).setColor(android.graphics.Color.parseColor(preset.accent)).setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(launchIntent()).setAutoCancel(true).setOnlyAlertOnce(true).setTimeoutAfter((deadline-now).coerceAtLeast(1))
+                        val builder=Notification.Builder(this,channel).setContentTitle(if(e.interactive||preset.titleOverride.isBlank())e.title else preset.titleOverride).setSmallIcon(icon(preset.icon)).setColor(android.graphics.Color.parseColor(preset.accent)).setVisibility(Notification.VISIBILITY_PRIVATE).setContentIntent(launchIntent()).setAutoCancel(true).setOnlyAlertOnce(!reminder).setTimeoutAfter((deadline-now).coerceAtLeast(1))
                         builder.addAction(Notification.Action.Builder(null,"Stop sound",actionIntent("stop",e)).build())
                         builder.addAction(Notification.Action.Builder(null,"Snooze",actionIntent("snooze",e)).build())
                         if(!e.interactive)builder.addAction(Notification.Action.Builder(null,"Acknowledge",actionIntent("ack",e)).build())
                         if(e.interactive||preset.showBody)builder.setContentText(e.body).setStyle(Notification.BigTextStyle().bigText(e.body))
                         e.progress?.let{builder.setProgress(100,it,false)}
                         manager.notify(e.id,2,builder.build());displayedRevisions[e.id]=e.revision
-                        if(!update&&!replay)runCatching{api.post("receipt",JSONObject().put("event_id",e.id).put("state","displayed"))}
+                        if(!update&&!replay&&!reminder)runCatching{api.post("receipt",JSONObject().put("event_id",e.id).put("state","displayed"))}
                         if(!silent){
                             lastSoundAt=now
                             if(preset.sound=="custom"&&osChannel.importance>=NotificationManager.IMPORTANCE_DEFAULT)audio.submit(AudioJob(e.id,preset,deadline))

@@ -58,11 +58,12 @@ public partial class MainWindow:Window {
             events[e.Id]=e;
             if(e.Receipt.State=="acknowledged"){acknowledged.Add(e.Id);snoozed.Remove(e.Id);if(overlay?.Tag is string oid&&oid==e.Id)overlay.Close();continue;}
             if(acknowledged.Contains(e.Id)||snoozed.ContainsKey(e.Id))continue;
-            if(Protocol.CanAlert(e,s.Device,now,seen.Contains(e.Id))&&(!e.Interactive||prefs.Interactive)){
-                seen.Add(e.Id);Vault.Write("seen.json",seen.TakeLast(2048).ToHashSet());_=Receipt(e,"received");
+            var reminder=Protocol.CanReminder(e,s.Device,now,seen.Contains(e.Id+":reminder"));
+            if((reminder||Protocol.CanAlert(e,s.Device,now,seen.Contains(e.Id)))&&(!e.Interactive||prefs.Interactive)){
+                seen.Add(e.Id);if(reminder)seen.Add(e.Id+":reminder");Vault.Write("seen.json",seen.TakeLast(2048).ToHashSet());if(!reminder)_=Receipt(e,"received");
                 var preset=Applied(e);var deadline=e.Interactive?e.ExpiresAt:PresetPolicy.Deadline(e,preset);
                 if(prefs.SnoozeUntil<=now&&deadline>now){
-                    if(prefs.Overlay&&!(prefs.SuppressFullscreen&&DesktopIntegration.Fullscreen())){ShowOverlay(e);_=Receipt(e,"displayed");}
+                    if(prefs.Overlay&&!(prefs.SuppressFullscreen&&DesktopIntegration.Fullscreen())){ShowOverlay(e);if(!reminder)_=Receipt(e,"displayed");}
                     else if(!prefs.SuppressFullscreen||!DesktopIntegration.Fullscreen())tray.ShowBalloonTip(3000,e.Title,preset.ShowBody?e.Body:"",Forms.ToolTipIcon.Info);
                     if(!prefs.Mute&&!(prefs.Quiet&&Protocol.QuietAt(DateTime.Now.Hour,prefs.QuietStart,prefs.QuietEnd))&&now-lastSoundAt>=1000){
                         playingId=e.Id;playingDeadline=deadline;audio.Play(preset,deadline,ok=>{_=Receipt(e,ok?"playback_completed":"playback_failed");});lastSoundAt=now;

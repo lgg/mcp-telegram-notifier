@@ -164,3 +164,7 @@ Remaining gates (do not repeat completed implementation or unchanged successful 
 
 ## Interactive reminder and webhook compatibility checkpoint
 - Added bounded authorized Telegram update-ID replay ledger, additive legacy health metadata, monotonic wait budget, and one-time per-device reminder marker that preserves the original deadline. Added two domain tests; native reminder handling and affected suite verification pending.
+
+## Native reminder reconciliation checkpoint
+- Android and Windows consume the scoped one-time reminder marker, persist deduplication alongside seen IDs, and check original deadline and local opt-ins before presentation. Added pure Kotlin and .NET policy tests; native builds remain open.
+- Corrected locale policy source compiled locally, 7/7 standalone assertions on blob 2004c0b.
