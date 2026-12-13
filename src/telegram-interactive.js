@@ -1,0 +1,99 @@
+import { timingSafeEqual } from "node:crypto";
+import { INTERACTIVE_ENABLED, TELEGRAM_WEBHOOK_SECRET, TELEGRAM_DECISION_MAKER_IDS, getExternalBaseUrl } from "./config.js";
+import { telegramInteraction, sanitizeAndAuthorizeChatId } from "./telegram.js";
+import { companions } from "./companion-service.js";
+import { DomainError } from "./companion-domain.js";
+import { readRequestBody, writeJson } from "./http-utils.js";
+import { incrementWithTtl,stateKey } from "./state-store.js";
+const actor={kind:"telegram"};
+const configured=()=>INTERACTIVE_ENABLED&&TELEGRAM_WEBHOOK_SECRET&&TELEGRAM_DECISION_MAKER_IDS.length>0;
+let cachedBot=null,botAt=0;
+async function bot(){if(cachedBot&&Date.now()-botAt<300000)return cachedBot;const b=await telegramInteraction("getMe");if(!b?.is_bot||!Number.isSafeInteger(b.id))throw new DomainError(503,"Telegram bot identity unavailable.");cachedBot=String(b.id);botAt=Date.now();return cachedBot;}
+export async function interactiveHealth(req){
+  let reachable=false,webhook="unknown";
+  if(configured())try{await bot();reachable=true;const info=await telegramInteraction("getWebhookInfo");webhook=info.url===getExternalBaseUrl(req)+"/telegram/interactive/webhook"?"configured":info.url?"unrelated":"missing";}catch{}
+  return {interactive_enabled:INTERACTIVE_ENABLED,telegram_configured:Boolean(configured()),telegram_reachable:reachable,webhook,wait_max_seconds:240,combined_wait_max_seconds:210};
+}
+export async function setInteractiveWebhook(req){
+  if(!configured())throw new DomainError(409,"Configure an explicit webhook secret and decision-maker IDs.");
+  const origin=getExternalBaseUrl(req);if(!origin.startsWith("https://"))throw new DomainError(400,"HTTPS required.");
+  const url=origin+"/telegram/interactive/webhook";
+  await bot();const info=await telegramInteraction("getWebhookInfo");
+  if(info.url&&info.url!==url)throw new DomainError(409,"Refusing to replace an unrelated webhook.");
+  // Re-applying the same endpoint also installs the configured dedicated secret.
+  await telegramInteraction("setWebhook",{url,secret_token:TELEGRAM_WEBHOOK_SECRET,allowed_updates:["callback_query","message"],drop_pending_updates:false});
+  const verified=await telegramInteraction("getWebhookInfo");if(verified.url!==url)throw new DomainError(503,"Webhook registration not confirmed.");
+  return {ok:true,webhook:"configured"};
+}
+export async function telegramRoute(chatId){
+  if(!configured())throw new DomainError(409,"Telegram interactive delivery is not configured.");
+  const id=sanitizeAndAuthorizeChatId(chatId);
+  if(!/^-?\d{1,20}$/.test(id))throw new DomainError(400,"Interactive delivery requires an exact numeric chat ID.");
+  return {chat_id:id,sender_ids:[...TELEGRAM_DECISION_MAKER_IDS],bot_id:await bot()};
+}
+function markup(e){
+  if(e.type==="text")return {force_reply:true,selective:false,input_field_placeholder:"Nonsecret response"};
+  const labels=e.type==="confirmation"?["Approve","Reject","Clarify"]:e.choices.map(x=>x.label);
+  return {inline_keyboard:labels.map((text,i)=>[{text,callback_data:"n:"+e.id+":"+e.telegram.nonce+":"+i}])};
+}
+export async function dispatchInteractive(e){
+  if(!e.telegram||e.telegram.state!=="queued")return e;
+  let claimed;
+  try{claimed=await companions.execute({op:"telegram_claim",input:{event_id:e.id}},actor);}catch(error){if(error instanceof DomainError&&error.status===409)return e;throw error;}
+  const t=claimed.telegram;
+  const text=[claimed.title,claimed.body,claimed.action,claimed.risk,claimed.context,claimed.resource_url,claimed.chat_url,"Expires: "+new Date(claimed.expires_at).toISOString()].filter(Boolean).join("\n\n");
+  let state="uncertain",message_id;
+  try{
+    if(text.length>4096)state="delivery_failed";
+    else {
+      const result=await telegramInteraction("sendMessage",{chat_id:t.chat_id,text,reply_markup:markup(claimed)});
+      if(String(result.chat?.id)===t.chat_id&&Number.isSafeInteger(result.message_id)){state="accepted";message_id=result.message_id;}
+    }
+  }catch(error){if(/^Telegram API error \(HTTP 4\d\d\)\.$/.test(error.message))state="delivery_failed";}
+  return companions.execute({op:"telegram_outcome",input:{event_id:e.id,state,message_id}},actor);
+}
+export function publicRequest(e){
+  const {telegram,...rest}=e;
+  if(telegram)rest.telegram_delivery={state:telegram.state};
+  if(rest.decision){const {sender_id,...decision}=rest.decision;rest.decision=decision;}
+  return rest;
+}
+export async function terminalTelegram(e){
+  const t=e?.telegram;if(!t||t.state!=="accepted"||e.state==="pending")return;
+  try{
+    if(e.type==="text")await telegramInteraction("editMessageText",{chat_id:t.chat_id,message_id:t.message_id,text:e.title+"\n\nRequest "+e.state+"."});
+    else {
+      try{await telegramInteraction("editMessageText",{chat_id:t.chat_id,message_id:t.message_id,text:e.title+"\n\nRequest "+e.state+".",reply_markup:{inline_keyboard:[]}});}
+      catch{await telegramInteraction("editMessageReplyMarkup",{chat_id:t.chat_id,message_id:t.message_id,reply_markup:{inline_keyboard:[]}});}
+    }
+  }catch{}
+}
+function secretMatches(value){const a=Buffer.from(typeof value==="string"?value:""),b=Buffer.from(TELEGRAM_WEBHOOK_SECRET);return a.length===b.length&&timingSafeEqual(a,b);}
+export async function telegramWebhook(req,res){
+  if(!configured()||req.method!=="POST")return writeJson(res,404,{error:"Not found."});
+  if(!secretMatches(req.headers["x-telegram-bot-api-secret-token"]))return writeJson(res,403,{error:"Unauthorized."});
+  if(await incrementWithTtl(stateKey("telegram","webhook-rate"),60)>600)return writeJson(res,429,{error:"Rate limited."});
+  let update;
+  try{update=JSON.parse(await readRequestBody(req,65536));}catch{return writeJson(res,400,{error:"Invalid update."});}
+  const callback=update?.callback_query;
+  try{
+    const botId=await bot();let input;
+    if(callback){
+      const m=/^n:([0-9a-f-]{36}):([0-9a-f]{12}):([0-5])$/.exec(callback.data??"");
+      if(!m||String(callback.message?.from?.id)!==botId)throw new DomainError(403,"Invalid callback.");
+      // Option selection is resolved inside the repository against the immutable request.
+      input={event_id:m[1],nonce:m[2],index:Number(m[3]),chat_id:String(callback.message.chat.id),sender_id:String(callback.from.id),message_id:callback.message.message_id,bot_id:botId};
+    }else{
+      const msg=update?.message,reply=msg?.reply_to_message;
+      if(!msg||!reply||typeof msg.text!=="string"||String(reply.from?.id)!==botId||msg.forward_origin||msg.is_automatic_forward||msg.sender_chat)throw new DomainError(403,"Invalid reply.");
+      input={chat_id:String(msg.chat.id),sender_id:String(msg.from?.id),message_id:reply.message_id,bot_id:botId,kind:"text",value:msg.text};
+    }
+    const e=await companions.execute({op:"telegram_answer",input},actor);
+    if(callback?.id)try{await telegramInteraction("answerCallbackQuery",{callback_query_id:callback.id,text:"Response recorded."});}catch{}
+    await terminalTelegram(e);
+  }catch(error){
+    if(!(error instanceof DomainError))return writeJson(res,503,{error:"State unavailable."});
+    if(callback?.id)try{await telegramInteraction("answerCallbackQuery",{callback_query_id:callback.id,text:"Request unavailable or already answered."});}catch{}
+  }
+  return writeJson(res,200,{ok:true});
+}

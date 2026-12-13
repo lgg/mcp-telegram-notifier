@@ -9,6 +9,7 @@ import { handleOAuthAuthorize, handleOAuthRegister, handleOAuthToken, oauthMetad
 import { closeStateStore, initStateStore } from "./src/state-store.js";
 import { uploads, handleUploadHttp } from "./src/uploads.js";
 import { companionHttp, stopCompanions } from "./src/companion-service.js";
+import { telegramWebhook } from "./src/telegram-interactive.js";
 
 const mcpMethods = new Set(["POST", "GET", "DELETE"]);
 
@@ -29,6 +30,7 @@ const httpServer = createServer({ maxHeaderSize: 16384, headersTimeout: 15000, r
   try {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
     const corsHeaders = getCorsHeaders(req);
+    if (url.pathname==="/telegram/interactive/webhook") return await telegramWebhook(req,res);
     if (url.pathname.startsWith("/companion/")) return await companionHttp(req, res, url.pathname);
     if (url.pathname.startsWith("/uploads/")) return await handleUploadHttp(req, res, url.pathname);
     if (!req.complete) {

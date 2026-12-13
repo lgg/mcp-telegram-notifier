@@ -46,6 +46,7 @@ import { uploads } from "./uploads.js";
 import { UploadError } from "./upload-store.js";
 import { companions } from "./companion-service.js";
 import { DomainError } from "./companion-domain.js";
+import { dispatchInteractive, telegramRoute, publicRequest, interactiveHealth, setInteractiveWebhook, terminalTelegram } from "./telegram-interactive.js";
 const mcpAdmission = new Admission(MCP_MAX_CONCURRENT, MCP_MAX_PER_PRINCIPAL);
 const telegramAdmission = new Admission(TELEGRAM_MAX_PENDING);
 import { stateStoreStatus } from "./state-store.js";
@@ -245,7 +246,7 @@ function createMcpServer(principal, req) {
       return uploads.send(principal, args.upload_id, upload => sendUploadedTelegramDocument({ chatId, upload, caption: args.caption, parseMode: args.parse_mode, disableNotification: args.disable_notification }));
     }));
   }
-  if(COMPANION_ENABLED){
+  if(COMPANION_ENABLED||INTERACTIVE_ENABLED){
     const actor={kind:"admin",id:principal};
     const uid=z.string().min(1).max(128), rev=z.number().int().nonnegative();
     const types=z.array(z.enum(["notification","confirmation","choice","text"])).max(4);
@@ -253,10 +254,16 @@ function createMcpServer(principal, req) {
     const common={...route,request_key:z.string().min(8).max(128),title:z.string().max(200),body:z.string().max(4000),ttl_seconds:z.number().int().min(15).max(86400).optional(),source:uid.optional(),project:uid.optional(),task:uid.optional(),correlation_id:uid.optional(),context:z.string().max(2000).optional(),resource_url:z.string().max(2048).optional(),chat_url:z.string().max(2048).optional(),preset_id:uid.optional()};
     const register=(name,description,schema,op,map=x=>x,readOnly=false)=>{
       server.registerTool(name,{title:name.replaceAll("_"," "),description,inputSchema:schema,annotations:{readOnlyHint:readOnly,destructiveHint:!readOnly},...toolMeta("Processing companion request…","Companion operation completed")},async args=>{
-        try { const result=await companions.execute({op,input:map(args)},actor);return toolResponse("Companion operation completed.",result); }
+        try { let input=map(args);
+          if(op==="create"&&input.type!=="notification"){const route=input.channel??(COMPANION_ENABLED?"companion":"telegram");if(route!=="companion")input.telegram=await telegramRoute(input.chat_id);input.companions=COMPANION_ENABLED&&route!=="telegram";if(route==="companion"&&!COMPANION_ENABLED)throw new DomainError(409,"Companion channel disabled.");}
+          let result=await companions.execute({op,input},actor);
+          if(op==="create"&&result.event){const event=await dispatchInteractive(result.event);result={...result,event:publicRequest(event)};}
+          if(op==="get"||op==="cancel"||op==="update"){if(op==="cancel")await terminalTelegram(result);result=publicRequest(result);}
+          return toolResponse("Companion operation completed.",result); }
         catch(error){const message=error instanceof DomainError?error.message:"Companion state unavailable.";return toolResponse(message,{ok:false,error:message},true);}
       });
     };
+    if(COMPANION_ENABLED){
     register("create_pairing_invitation","Create a single-use 8-digit native device invitation, valid for five minutes. Share only with the intended device owner.",{},"invite");
     register("list_companion_configuration","Read devices, presets, groups, profiles and revision; no credentials.",{},"config",x=>x,true);
     register("revoke_companion_device","Revoke a paired device and its credential.",{device_id:uid,revision:rev},"revoke");
@@ -270,14 +277,18 @@ function createMcpServer(principal, req) {
     register("send_companion_notification","Queue an informational event for eligible paired companions. Queued is not displayed. Telegram is independent.",{...common,status:z.enum(["ok","warning","error","info"]).optional()},"create",x=>({...x,type:"notification"}));
     register("update_companion_notification","Update an existing pending notification without replaying sound.",{event_id:uid,revision:rev,body:z.string().max(4000).optional(),progress:z.number().int().min(0).max(100).optional()},"update");
     register("get_companion_event","Read event and delivery receipts by exact ID.",{event_id:uid},"get",x=>x,true);
+    }
     if(INTERACTIVE_ENABLED){
-      register("create_confirmation_request","Queue explicit approval/rejection/clarification for a precisely described action. Companion channel only in this implementation.",{...common,action:z.string().max(2000),risk:z.string().max(1000).optional()},"create",x=>({...x,type:"confirmation"}));
-      register("create_choice_request","Queue a 2–6 choice request for paired companions.",{...common,choices:z.array(z.object({id:uid,label:z.string().max(200)})).min(2).max(6)},"create",x=>({...x,type:"choice"}));
-      register("create_text_request","Queue a nonsecret text request for paired companions.",common,"create",x=>({...x,type:"text"}));
+      const interactive={...common,channel:z.enum(["companion","telegram","both"]).optional(),chat_id:z.string().optional()};
+      server.registerTool("health_check",{title:"Interactive health",description:"Read interactive transport readiness without secrets.",inputSchema:{},annotations:{readOnlyHint:true},...toolMeta("Checking health…","Health status")},async()=>toolResponse("Interactive health.",{...await interactiveHealth(req),...stateStoreStatus()}));
+      server.registerTool("set_webhook",{title:"Set Telegram webhook",description:"Explicitly register this server webhook; refuses unrelated existing URL.",inputSchema:{},annotations:{readOnlyHint:false,destructiveHint:true},...toolMeta("Registering webhook…","Webhook status")},async()=>{try{return toolResponse("Webhook status.",await setInteractiveWebhook(req));}catch(error){return toolResponse("Webhook setup failed.",{ok:false,error:error instanceof DomainError?error.message:"Provider unavailable."},true);}});
+      register("create_confirmation_request","Queue explicit approval/rejection/clarification for a precisely described action. Explicitly choose Telegram, companion or both.",{...interactive,action:z.string().max(2000),risk:z.string().max(1000).optional()},"create",x=>({...x,type:"confirmation"}));
+      register("create_choice_request","Queue a 2–6 choice request for explicitly selected channels.",{...interactive,choices:z.array(z.object({id:uid,label:z.string().max(200)})).min(2).max(6)},"create",x=>({...x,type:"choice"}));
+      register("create_text_request","Queue a nonsecret text request for selected channels.",interactive,"create",x=>({...x,type:"text"}));
       register("get_request_status","Read exact decision and expiry; an expired decision is not authorization.",{event_id:uid},"get",x=>x,true);
       server.registerTool("wait_for_response",{title:"Wait for response",description:"Wait for an existing request up to 240 seconds; no downstream action is authorized by waiting alone. Reuse the same ID after timeout.",inputSchema:{event_id:uid,wait_seconds:z.number().int().min(0).max(240).default(240)},annotations:{readOnlyHint:true},...toolMeta("Waiting for response…","Request status")},async(args,extra)=>{
         const deadline=Date.now()+args.wait_seconds*1000;
-        try{while(true){const result=await companions.execute({op:"get",input:{event_id:args.event_id}},actor);if(result.state!=="pending"||Date.now()>=deadline||extra?.signal?.aborted)return toolResponse("Request status.",result);await new Promise(resolve=>{let timer;const done=()=>{clearTimeout(timer);extra?.signal?.removeEventListener("abort",done);resolve();};timer=setTimeout(done,Math.min(1000,Math.max(1,deadline-Date.now())));extra?.signal?.addEventListener("abort",done,{once:true});if(extra?.signal?.aborted)done();});}}
+        try{while(true){const result=await companions.execute({op:"get",input:{event_id:args.event_id}},actor);if(result.state!=="pending"||Date.now()>=deadline||extra?.signal?.aborted)return toolResponse("Request status.",publicRequest(result));await new Promise(resolve=>{let timer;const done=()=>{clearTimeout(timer);extra?.signal?.removeEventListener("abort",done);resolve();};timer=setTimeout(done,Math.min(1000,Math.max(1,deadline-Date.now())));extra?.signal?.addEventListener("abort",done,{once:true});if(extra?.signal?.aborted)done();});}}
         catch(error){const message=error instanceof DomainError?error.message:"Companion state unavailable.";return toolResponse(message,{ok:false,error:message},true);}
       });
       register("cancel_request","Cancel an unresolved request.",{event_id:uid},"cancel");

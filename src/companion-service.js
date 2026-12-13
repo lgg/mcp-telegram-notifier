@@ -56,6 +56,8 @@ export async function companionHttp(req,res,path){
     const op=ops[path];
     if(req.method!=="POST"||!op||op==="answer"&&!INTERACTIVE_ENABLED)throw new DomainError(404,"Not found.");
     if(await incrementWithTtl(stateKey("companion","device-global"),60)>2000||await incrementWithTtl(stateKey("companion","device-rate",tokenFingerprint(credential)),60)>180)throw new DomainError(429,"Device request limit reached.");
-    return writeJson(res,200,await companions.execute({op,input:await body(req)},actor));
+    const result=await companions.execute({op,input:await body(req)},actor);
+    if(op==="answer"){const {terminalTelegram}=await import("./telegram-interactive.js");const record=await companionStorage.read();await terminalTelegram(record?.events[result.id]);}
+    return writeJson(res,200,result);
   }catch(error){if(!res.headersSent&&!res.destroyed)return writeJson(res,error instanceof DomainError?error.status:503,{error:error instanceof DomainError?error.message:"Companion state unavailable."});if(!res.writableEnded)res.end();}
 }

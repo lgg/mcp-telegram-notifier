@@ -62,6 +62,11 @@ async function waitForTelegramRateLimit() {
   if (waitMs > 0) await new Promise((resolve) => setTimeout(resolve, waitMs));
 }
 
+export async function telegramInteraction(method,payload={}) {
+  if(!["getMe","getWebhookInfo","setWebhook","sendMessage","answerCallbackQuery","editMessageReplyMarkup","editMessageText"].includes(method))throw new Error("Unsupported interactive provider operation.");
+  return telegramJson(method,payload);
+}
+
 async function telegramJson(method, payload) {
   ensureTelegramToken();
   await waitForTelegramRateLimit();

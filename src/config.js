@@ -53,6 +53,8 @@ export const MAX_BATCH_ITEMS = clamp(numberEnv("MAX_BATCH_ITEMS", 10), 1, 10);
 export const MCP_MAX_BODY_BYTES = clamp(numberEnv("MCP_MAX_BODY_BYTES", 32 * MIB), 64 * KIB, 128 * MIB);
 export const COMPANION_ENABLED = boolEnv("COMPANION_ENABLED", false);
 export const INTERACTIVE_ENABLED = boolEnv("INTERACTIVE_ENABLED", false);
+export const TELEGRAM_WEBHOOK_SECRET = env("TELEGRAM_WEBHOOK_SECRET", "");
+export const TELEGRAM_DECISION_MAKER_IDS = parseCsv(env("TELEGRAM_DECISION_MAKER_IDS", ""));
 export const MCP_MAX_CONCURRENT = clamp(numberEnv("MCP_MAX_CONCURRENT", 4), 1, 16);
 export const MCP_MAX_PER_PRINCIPAL = clamp(numberEnv("MCP_MAX_PER_PRINCIPAL", 2), 1, MCP_MAX_CONCURRENT);
 export const TELEGRAM_MAX_PENDING = clamp(numberEnv("TELEGRAM_MAX_PENDING", 4), 1, 16);
@@ -149,6 +151,8 @@ export function validateStartupAuth() {
     throw new Error("noauth requires LOCAL_DEBUG_NOAUTH=true and a loopback HOST.");
   }
   if (!authReady()) throw new Error("Authentication is not configured.");
+  if(TELEGRAM_WEBHOOK_SECRET&&!/^[A-Za-z0-9_-]{32,256}$/.test(TELEGRAM_WEBHOOK_SECRET))throw new Error("Telegram webhook secret must be 32–256 URL-safe characters.");
+  if(TELEGRAM_DECISION_MAKER_IDS.some(x=>!/^\d{1,20}$/.test(x)))throw new Error("Invalid Telegram decision-maker ID.");
   if ((COMPANION_ENABLED || INTERACTIVE_ENABLED) && MCP_AUTH_MODE === "noauth") throw new Error("Companion and interactive features require authentication.");
   if (DOCUMENT_UPLOAD_ENABLED && MCP_AUTH_MODE === "noauth") throw new Error("Document uploads require authentication.");
 }

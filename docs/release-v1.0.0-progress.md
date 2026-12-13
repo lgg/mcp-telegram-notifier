@@ -43,3 +43,7 @@ Node 22.16.0: 17 dependency-free tests passed (security 5, login session 3, admi
 
 ## Android native client checkpoint
 - Added isolated Kotlin/Compose Android 8+ app, Gradle wrapper, Keystore credential storage, explicit foreground SSE connection, Android notifications and native inbox/decision screens, light/dark and local subscription/mute settings. Added pure Kotlin policy tests. No native build or test execution. Remaining advanced client work tracked in android/README.md.
+
+## Telegram interaction checkpoint
+- Added explicit Telegram decision-maker configuration, webhook ownership checks, secret-authenticated bounded callbacks, inline confirmation/choice and ForceReply text, atomic shared decision path and send claim/outcome state, Telegram-only or combined interactive routing, health and webhook tools, best-effort terminal message updates. Existing ordinary Telegram tools unchanged. Still need mock provider integration, stale expiry reconciliation, optional escalation, combined create-and-wait, exact legacy parity and migration. No live webhook was registered.
+- Fixed Windows preference serialization of default position (nullable instead of NaN). No Windows build run.

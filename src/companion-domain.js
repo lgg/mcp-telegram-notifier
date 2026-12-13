@@ -45,6 +45,7 @@ function expire(s,now) {
   for(const [k,v] of Object.entries(s.invites)) if(v.expires_at<=now) delete s.invites[k];
   for(const [k,v] of Object.entries(s.keys)) if(v.until<=now) delete s.keys[k];
   for(const [k,e] of Object.entries(s.events)) {
+    if(e.telegram?.state==="sending"&&e.telegram.started_at+30000<=now)e.telegram.state="uncertain";
     if(e.expires_at<=now && e.state==="pending") { e.state="expired"; e.revision++; }
     if(e.expires_at+2*DAY<=now) delete s.events[k];
   }
@@ -98,7 +99,7 @@ function createEvent(s,input,now,owner) {
   const payload=eventInput(input);
   const key=str(input.request_key,128,"request key",8);
   const scope=hash(owner+":"+key);
-  const fingerprint=hash(JSON.stringify([payload,input.device_ids??null,input.group_ids??null,input.profile_id??null,input.all===true]));
+  const fingerprint=hash(JSON.stringify([payload,input.device_ids??null,input.group_ids??null,input.profile_id??null,input.all===true,input.companions!==false,input.telegram??null]));
   const previous=own(s.keys,scope);
   if(previous) {
     if(previous.fingerprint!==fingerprint) fail(409,"Request key already used with different content.");
@@ -107,19 +108,19 @@ function createEvent(s,input,now,owner) {
     return {event:prior,reused:true};
   }
   if(Object.keys(s.events).length>=MAX_EVENTS||Object.keys(s.keys).length>=1024) fail(429,"Event quota exhausted.");
-  const recipients=targets(s,input,payload.type,now);
-  if(!recipients.length) fail(409,"No eligible companion devices.");
+  const recipients=input.companions===false?[]:targets(s,input,payload.type,now);
+  if(!recipients.length&&!input.telegram) fail(409,"No eligible delivery destinations.");
+  if(input.telegram&&(payload.type==="notification"||!Array.isArray(input.telegram.sender_ids)||!input.telegram.sender_ids.length))fail(400,"Invalid Telegram interactive destination.");
   const e={...payload,id:id(),owner,revision:1,created_at:now,expires_at:now+payload.ttl_seconds*1000,state:"pending",recipients,receipts:Object.fromEntries(recipients.map(i=>[i,{state:"queued",at:now}]))};
+  if(input.telegram)e.telegram={chat_id:input.telegram.chat_id,sender_ids:input.telegram.sender_ids,bot_id:input.telegram.bot_id,nonce:randomBytes(6).toString("hex"),state:"queued"};
   s.events[e.id]=e; s.keys[scope]={event_id:e.id,fingerprint,until:now+3*DAY+60000};
   return {event:e,reused:false};
 }
 function visibleEvent(e,d) {
-  const {owner,recipients,receipts,decision,...event}=e;
+  const {owner,recipients,receipts,decision,telegram,...event}=e;
   return {...event,receipt:receipts[d.id],...(decision?{decision:{kind:decision.kind,at:decision.at}}:{})};
 }
-function answer(s,d,input,now) {
-  const e=getEvent(s,input.event_id);
-  if(!e.recipients.includes(d.id)||!d.types.includes(e.type)) fail(403,"Device is not an eligible responder.");
+function applyDecision(e,input,now,identity) {
   if(e.type==="notification"||e.state!=="pending"||e.expires_at<=now) fail(409,"Request is no longer actionable.");
   let kind=input.kind,value;
   if(e.type==="confirmation") {
@@ -132,7 +133,13 @@ function answer(s,d,input,now) {
     if(kind!=="text") fail(400,"Invalid response type.");
     value=checkText(input.value,2000,"response");
   }
-  e.decision={kind,...(value!==undefined?{value}:{}),device_id:d.id,at:now}; e.state="answered"; e.revision++;
+  e.decision={kind,...(value!==undefined?{value}:{}),...identity,at:now}; e.state="answered"; e.revision++;
+  return e;
+}
+function answer(s,d,input,now) {
+  const e=getEvent(s,input.event_id);
+  if(!e.recipients.includes(d.id)||!d.types.includes(e.type)) fail(403,"Device is not an eligible responder.");
+  applyDecision(e,input,now,{device_id:d.id});
   return visibleEvent(e,d);
 }
 export function transition(previous,command,actor,now=Date.now()) {
@@ -152,6 +159,22 @@ export function transition(previous,command,actor,now=Date.now()) {
     if(Object.keys(s.devices).length>=MAX_DEVICES*2) fail(429,"Device history quota exhausted.");
     delete s.invites[invitation.id];s.devices[d.id]=d;s.config_revision++;
     result={protocol_version:PROTOCOL_VERSION,device:deviceView(d),token};
+  } else if(actor.kind==="telegram") {
+    if(command.op==="telegram_claim"||command.op==="telegram_outcome") {
+      const e=getEvent(s,input.event_id);const tg=e.telegram;
+      if(!tg)fail(404,"Telegram route unavailable.");
+      if(command.op==="telegram_claim") {if(tg.state!=="queued"||e.state!=="pending")fail(409,"Telegram send already claimed.");tg.state="sending";tg.started_at=now;}
+      else {if(tg.state!=="sending")fail(409,"Telegram send not claimed.");if(!["accepted","uncertain","delivery_failed"].includes(input.state))fail(400,"Invalid outcome.");tg.state=input.state;if(input.state==="accepted")tg.message_id=integer(input.message_id,1,Number.MAX_SAFE_INTEGER,"message ID");}
+      result=e;
+    } else if(command.op==="telegram_answer") {
+      let e;
+      if(input.event_id)e=getEvent(s,input.event_id);else e=Object.values(s.events).find(x=>x.type==="text"&&x.telegram?.chat_id===input.chat_id&&x.telegram?.message_id===input.message_id);
+      if(!e)fail(404,"Request unavailable.");const t=e.telegram;
+      if(!t||t.state!=="accepted"||t.chat_id!==input.chat_id||t.message_id!==input.message_id||t.bot_id!==input.bot_id||!t.sender_ids.includes(input.sender_id)|| (e.type!=="text"&&!equal(t.nonce,input.nonce)))fail(403,"Unauthorized response.");
+      if(e.type==="confirmation"){input.kind=["approve","reject","clarify"][input.index];}
+      else if(e.type==="choice"){input.kind="choice";input.value=e.choices[input.index]?.id;}
+      result=applyDecision(e,input,now,{channel:"telegram",sender_id:input.sender_id});
+    } else fail(403,"Unauthorized Telegram operation.");
   } else if(actor.kind==="device") {
     const d=auth(s,actor.token);
     if(command.op==="snapshot") {
