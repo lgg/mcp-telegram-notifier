@@ -55,15 +55,17 @@ server_changed="$(node -p 'require("./publication.json").serverChanged')"
 candidate_tree="$(node -p 'require("./component-manifest.json").source_tree')"
 actual_tree="$(gh api "repos/$repo/git/commits/$sha" --jq .tree.sha)"
 [[ "$candidate_tree" == "$actual_tree" ]] || { echo "Candidate tree mismatch." >&2; exit 1; }
-if [[ "$server_changed" == true ]]; then
-  # Deployment compatibility is based on actual server inputs, not the
-  # master commit or entire tree. Documentation and native-only changes are irrelevant.
-  git clone --quiet --no-tags --single-branch --branch master "https://github.com/$repo.git" "$dir/master"
-  actual_digest="$(cd "$dir/master" && env -u CANDIDATE_SHA -u PREVIOUS_MANIFEST -u PLAN_FILE -u GITHUB_OUTPUT node "$planner" | node -p 'JSON.parse(require("fs").readFileSync(0,"utf8")).digests.server')"
-  expected_digest="$(node -p 'require("./component-manifest.json").components.server.digest')"
-  [[ "$actual_digest" == "$expected_digest" ]] || { echo "Server build inputs differ from verified artifact." >&2; exit 1; }
-else
-  # Require explicit evidence from the deployed server release manifest, not merely an unverified branch.
+# All integrated component inputs must match; merge and documentation SHA may differ.
+git clone --quiet --no-tags --single-branch --branch master "https://github.com/$repo.git" "$dir/master"
+integrated_sha="$(git -C "$dir/master" rev-parse HEAD)"
+(cd "$dir/master" && env -u CANDIDATE_SHA -u PREVIOUS_MANIFEST -u PLAN_FILE -u GITHUB_OUTPUT node "$planner") > "$dir/integrated-inputs.json"
+node --input-type=module - "$policy" <<'NODE'
+import {readFileSync} from "node:fs";
+import {pathToFileURL} from "node:url";
+const {checkIntegratedInputs}=await import(pathToFileURL(process.argv[2]));
+checkIntegratedInputs(JSON.parse(readFileSync("component-manifest.json","utf8")),JSON.parse(readFileSync("integrated-inputs.json","utf8")).digests);
+NODE
+if [[ "$server_changed" != true ]]; then
   : "${DEPLOYED_SERVER_DIGEST:?Provide the verified deployed server component digest from the active release manifest}"
   expected="$(node -p 'require("./component-manifest.json").components.server.digest')"
   [[ "$DEPLOYED_SERVER_DIGEST" == "$expected" ]] || { echo "Deployed server compatibility not confirmed." >&2; exit 1; }
@@ -71,6 +73,6 @@ fi
 if gh release view "$tag" --repo "$repo" >/dev/null 2>&1; then echo "Release already exists; refuse overwrite." >&2; exit 1; fi
 if gh api "repos/$repo/git/ref/tags/$tag" --silent 2>/dev/null; then echo "Tag already exists; refuse overwrite." >&2; exit 1; fi
 # Every stable channel release carries the same verified assets, including unchanged ones.
-gh release create "$tag" --repo "$repo" --target "$sha" --title "MCP Notifier $tag" --draft --notes "Verified candidate $sha; CI run $run. See component-manifest.json for independent component versions." \
+gh release create "$tag" --repo "$repo" --target "$integrated_sha" --title "MCP Notifier $tag" --draft --notes "Verified candidate $sha; integrated source $integrated_sha; CI run $run. See component-manifest.json for independent component versions." \
   MCP-Notifier-Android.apk MCP-Notifier-Android.apk.sha256 MCP-Notifier-Windows-x64-Portable.zip MCP-Notifier-Windows-x64-Portable.zip.sha256 component-manifest.json
 gh release edit "$tag" --repo "$repo" --draft=false --latest

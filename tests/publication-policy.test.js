@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {publicationPolicy} from "../scripts/release/publication-policy.mjs";
+import {publicationPolicy,checkIntegratedInputs} from "../scripts/release/publication-policy.mjs";
 const sha="a".repeat(40),next="b".repeat(40);
 const manifest={schema:1,source_sha:sha,components:{server:{version:"1.0.0",source_sha:sha,digest:"a".repeat(64),verified:true},android:{version:"1.0.0",source_sha:sha,digest:"b".repeat(64),verified:true,asset:"MCP-Notifier-Android.apk",sha256:"c".repeat(64),certificate_sha256:"d".repeat(64)},windows:{version:"1.0.0",source_sha:sha,digest:"e".repeat(64),verified:true,asset:"MCP-Notifier-Windows-x64-Portable.zip",sha256:"f".repeat(64)}}};
 function update(name){const m=structuredClone(manifest);m.source_sha=next;Object.assign(m.components[name],{version:"1.0.1",source_sha:next,digest:"1".repeat(64)});if(name!=="server")m.components[name].sha256="2".repeat(64);return m;}
@@ -18,3 +18,10 @@ test("rejects signing identity change and mixed component changes",()=>{
 });
 
 test("release accepts original verified component provenance after a metadata-only commit",()=>{const m=update("android");m.components.android.source_sha=sha;assert.deepEqual(publicationPolicy(m,manifest,"android-v1.0.1").changed,["android"]);});
+
+test("integrated source accepts metadata-only commits but rejects drift in any component",()=>{
+ const digests=Object.fromEntries(Object.entries(manifest.components).map(([name,c])=>[name,c.digest]));
+ assert.doesNotThrow(()=>checkIntegratedInputs(manifest,digests));
+ for(const name of Object.keys(digests))assert.throws(()=>checkIntegratedInputs(manifest,{...digests,[name]:"0".repeat(64)}),new RegExp("Integrated build inputs differ: "+name));
+ assert.throws(()=>checkIntegratedInputs(manifest,{}),/Integrated build inputs differ/);
+});

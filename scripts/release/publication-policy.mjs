@@ -36,3 +36,10 @@ export function publicationPolicy(m,prior,tag){
   }else if(!names.every(name=>m.components[name].version===version)||!changed.length)throw Error("Coordinated tag requires matching component versions and actual changes.");
   return {changed,serverChanged:changed.includes("server"),component:component??"coordinated"};
 }
+
+export function checkIntegratedInputs(manifest, digests) {
+  checkManifest(manifest);
+  for (const name of names) {
+    if (digests?.[name] !== manifest.components[name].digest) throw Error("Integrated build inputs differ: " + name);
+  }
+}
