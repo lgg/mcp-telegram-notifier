@@ -305,3 +305,7 @@ The streaming transport is exercised by a synthetic spool-to-loopback HTTP fixtu
 The runtime image creates a private, container-local `notifier-upload-spool` directory. When streaming is enabled, startup removes abandoned upload directories from that exclusive spool before accepting new reservations. It refuses insecure permissions or a symlink root and never follows a symlink to another directory. **Do not mount or share this spool across running instances.** Outside Docker, the default system temporary-directory mode never sweeps other processes' directories. An operator can explicitly set `NOTIFIER_UPLOAD_EXCLUSIVE_SPOOL` to a private absolute directory named `notifier-upload-spool` used exclusively by one process. Do not point it at existing data. Crash recovery intentionally invalidates old upload handles; it never resends a document.
 
 </details>
+
+### Telegram deadline display (next server patch)
+
+Configure deployment defaults using `TELEGRAM_TIMEZONE` (IANA zone, default `UTC`), `TELEGRAM_DATE_FORMAT` (`YYYY-MM-DD`, `DD.MM.YYYY`, or `MM/DD/YYYY`) and `TELEGRAM_TIME_FORMAT` (`24h` or `12h`). A request may override any setting using `presentation: { timezone: "Europe/Moscow", date_format: "DD.MM.YYYY", time_format: "24h" }`. Defaults apply only to presentation; stored timestamps and expiry checks remain unchanged. Set the actual user's timezone explicitly, not the server location. Invalid zones and formats are rejected.

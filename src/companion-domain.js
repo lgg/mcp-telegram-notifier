@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { convertLegacyRecord, legacyView } from "./legacy-compat.js";
+import { normalizePresentation } from "./presentation-preferences.js";
 
 export const PROTOCOL_VERSION = 1;
 export const TYPES = ["notification", "confirmation", "choice", "text"];
@@ -113,6 +114,7 @@ function eventInput(input) {
   const type=input.type;
   if(!TYPES.includes(type)) fail(400,"Invalid event type.");
   const e={type,title:checkText(input.title,200,"title"),body:checkText(input.body,4000,"body"),...metadata(input),...(input.legacy_contract===true?{legacy_contract:true}:{})};
+  if(input.presentation!==undefined){try{e.presentation=normalizePresentation(input.presentation);}catch(error){fail(400,error.message);}}
   if(input.locale!==undefined){if(!["en","ru"].includes(input.locale))fail(400,"Invalid locale.");e.locale=input.locale;}
   if(input.reply_mode!==undefined){if(type!=="text"||!["single","collect"].includes(input.reply_mode))fail(400,"Invalid reply mode.");if(input.reply_mode==="collect"){if(input.channel!=="telegram"||input.companions!==false||!input.telegram||input.escalation!==undefined)fail(400,"Collected replies require an explicit Telegram-only route without escalation.");e.reply_mode="collect";}}
   if(input.legacy_contract===true&&!/^[A-Za-z0-9_.:-]{8,128}$/.test(input.request_key??""))fail(400,"Invalid legacy request key.");

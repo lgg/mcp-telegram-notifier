@@ -1,6 +1,7 @@
 // All dynamic text is escaped before it enters Telegram HTML. Keep action text
 // intact: oversized requests fail explicitly rather than hiding decision context.
 import { REPLY_MAX_PARTS } from "./companion-domain.js";
+import { formatDeadline } from "./presentation-preferences.js";
 const esc=v=>String(v??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;");
 const copy={
  en:{approve:"✅ Approve",reject:"❌ Reject",clarify:"🟡 Clarify",finish:"✅ Finish reply",more:"➕ Add more",reply:"Reply directly to this message with text, a photo or a document. Up to 10 parts, 4 MiB per file. Select Finish reply only when done.",single:"Reply to this message with your answer.",received:"Received",parts:"parts",deadline:"Until",project:"Project",source:"Source",task:"Task",action:"Action",risk:"Risk",context:"Context",progress:"Progress",link:"Resource",chat:"Chat",answered:"✅ Response recorded",cancelled:"⚪ Request cancelled",expired:"⌛ Request expired",delivery_failed:"❌ Delivery failed",pending:"⏳ Awaiting response",nonsecret:"Nonsecret response",recorded:"Part received.",continue:"Send another reply to the original message.",empty:"Send at least one reply before finishing."},
@@ -22,7 +23,7 @@ export function renderTelegram(e,{terminal=false}={}){
    else{
      if(isCollected(e)){lines.push(c.reply);lines.push("<b>"+c.received+": "+(e.telegram?.collection?.parts?.length??0)+" / "+REPLY_MAX_PARTS+" "+c.parts+"</b>");}
      else if(e.type==="text")lines.push(c.single);
-     lines.push(c.pending+" · "+c.deadline+" "+new Date(e.expires_at).toISOString().replace("T"," ").slice(0,16)+" UTC");
+     lines.push(c.pending+" · "+c.deadline+" "+esc(formatDeadline(e.expires_at,e.presentation)));
    }
  }
  let text=lines.join("\n\n");

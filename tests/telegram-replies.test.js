@@ -65,3 +65,17 @@ test("binary reply reader verifies exact length and refuses oversized or incompl
   await assert.rejects(readReplyFile(new Response(Buffer.from("abc"),{headers:{"content-length":"4"}}),3,8),/length mismatch/);
   await assert.rejects(readReplyFile(new Response(Buffer.from("abc")),3,2),/Invalid/);
 });
+
+import {defaultPresentation,normalizePresentation,formatDeadline} from "../src/presentation-preferences.js";
+test("deadline formatting respects explicit timezone and date/time format without changing expiry",()=>{
+  const epoch=Date.UTC(2026,11,13,7,28),base=defaultPresentation({});
+  assert.equal(formatDeadline(epoch,{},base),"2026-12-13 07:28");
+  assert.equal(formatDeadline(epoch,{timezone:"Europe/Moscow",date_format:"DD.MM.YYYY"},base),"13.12.2026 10:28");
+  assert.equal(formatDeadline(Date.UTC(2026,0,1,23,5),{timezone:"Europe/Amsterdam",date_format:"DD.MM.YYYY"},base),"02.01.2026 00:05");
+  assert.equal(formatDeadline(Date.UTC(2026,6,1,12,5),{timezone:"Europe/Amsterdam",date_format:"MM/DD/YYYY",time_format:"12h"},base),"07/01/2026 02:05 PM");
+  assert.throws(()=>normalizePresentation({timezone:"Mars/Olympus"}),/Invalid IANA/);
+  const a=fixture(),e=a.create({request_key:"local-time-fixture",presentation:{timezone:"Europe/Moscow",date_format:"DD.MM.YYYY"}});
+  assert.equal(e.presentation.date_format,"DD.MM.YYYY");assert.equal(e.expires_at,a.e.expires_at);
+  assert.throws(()=>a.create({request_key:"bad-time-fixture",presentation:{timezone:"bad"}}),/Invalid IANA/);
+  assert.ok(renderTelegram(e).includes("01.01.1970 03:02"));
+});
