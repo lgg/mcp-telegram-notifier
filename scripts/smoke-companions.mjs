@@ -4,6 +4,8 @@ import {spawn} from "node:child_process";
 import {once} from "node:events";
 import {createHash,randomUUID} from "node:crypto";
 import {createClient} from "redis";
+import {createFixtureMetrics} from "./audit-fixture-metrics.mjs";
+const metrics=createFixtureMetrics();
 
 const prefix="notifier-fixture:"+randomUUID()+":";
 const redisUrl=process.env.REDIS_URL||"redis://127.0.0.1:6379/0";
@@ -22,7 +24,7 @@ let replyPath="documents/reply.bin",replyDownloads=0,replyGetFile=0;
 const voiceBytes=Buffer.alloc(47);voiceBytes.write("OggS");voiceBytes[5]=2;voiceBytes[26]=1;voiceBytes[27]=19;voiceBytes.write("OpusHead",28);voiceBytes[36]=1;voiceBytes[37]=1;
 const mock=createServer(async(req,res)=>{
   try{
-    const method=req.url.split("/").at(-1);let result;
+    metrics.provider();const method=req.url.split("/").at(-1);let result;
     if(req.url.startsWith("/file/botfixture-bot/")){replyDownloads++;const bytes=method==="reply.jpg"?photoBytes:method==="reply.ogg"?voiceBytes:replyBytes;res.writeHead(200,{"content-type":"application/octet-stream","content-length":bytes.length});res.end(bytes);return;}
     if(method==="sendDocument"||method==="sendPhoto"){
       const chunks=[];for await(const chunk of req)chunks.push(chunk);
@@ -65,13 +67,24 @@ async function start(){
 }
 async function stop(){if(!child)return;const p=child;child=null;if(p.exitCode!==null)return;const ended=once(p,"exit");p.kill("SIGTERM");await ended;}
 async function call(method,params={},signal){
-  const res=await fetch(base+"/mcp",{method:"POST",headers:{"content-type":"application/json",accept:"application/json, text/event-stream",authorization:"Bearer "+access},body:JSON.stringify({jsonrpc:"2.0",id:++requestId,method,params}),signal});
-  assert.equal(res.status,200);const json=await res.json();assert.ok(!json.error,JSON.stringify(json.error));return json.result;
+  const body=JSON.stringify({jsonrpc:"2.0",id:++requestId,method,params});
+  const done=metrics.begin(method==="tools/call"?params.name:method,Buffer.byteLength(body));
+  let responseBytes=0,outcome="transport_error";
+  try{
+    const res=await fetch(base+"/mcp",{method:"POST",headers:{"content-type":"application/json",accept:"application/json, text/event-stream",authorization:"Bearer "+access},body,signal});
+    const raw=await res.text();responseBytes=Buffer.byteLength(raw);
+    assert.equal(res.status,200);const json=JSON.parse(raw);assert.ok(!json.error,JSON.stringify(json.error));
+    outcome=json.result?.isError?"tool_error":"ok";return json.result;
+  }finally{done(responseBytes,outcome);}
 }
 async function tool(name,args={},failure=false){
   const result=await call("tools/call",{name,arguments:args});
   assert.equal(Boolean(result.isError),failure,name+": "+result.content?.[0]?.text);
   return result.structuredContent;
+}
+async function readCheck(id,name,args,check){
+  const result=await tool(name,args);
+  check(result);metrics.evaluation(id);return result;
 }
 async function post(path,body,credential,expected=200,headers={}){
   const r=await fetch(base+path,{method:"POST",headers:{"content-type":"application/json",...(credential?{authorization:"Bearer "+credential}:{}),...headers},body:JSON.stringify(body)});
@@ -111,7 +124,7 @@ try{
   assert.equal(event.telegram_delivery.state,"accepted");
   const same=await tool("create_confirmation_request",input);assert.equal(same.event.id,event.id);assert.equal(messages.size,1);
   const compact=await tool("create_confirmation_request",{...input,response_format:"compact"});assert.equal(compact.id,event.id);assert.equal(compact.reused,true);assert.equal(compact.event,undefined);assert.equal(compact.action,input.action);assert.equal(messages.size,1);
-  const compactPending=await tool("list_pending_requests",{response_format:"compact"});assert.ok(compactPending.items.some(item=>item.id===event.id));assert.equal(compactPending.requests,undefined);
+  const compactPending=await readCheck("pending-owner-compact","list_pending_requests",{response_format:"compact"},x=>{assert.ok(x.items.some(item=>item.id===event.id));assert.equal(x.requests,undefined);});
   const pending=await snapshot(pair.token);assert.equal(pending.events[0].id,event.id);
   const m=messages.get(1);
   const cb={update_id:1,callback_query:{id:"fixture",from:{id:42},message:{message_id:1,chat:{id:123},from:{id:99}},data:m.reply_markup.inline_keyboard[0][0].callback_data}};
@@ -154,7 +167,7 @@ try{
   assert.ok(!JSON.stringify(firstPage).includes("fixture_document"));
   const early=await call("tools/call",{name:"get_reply_attachment",arguments:{request_id:gathered.request_id,part_id:firstPage.parts[1].id}});
   assert.equal(early.isError??false,false);assert.deepEqual(Buffer.from(early.content[1].resource.blob,"base64"),replyBytes);
-  const idle=await tool("get_reply_parts",{request_id:gathered.request_id,after:3,wait_seconds:0});assert.equal(idle.parts.length,0);assert.equal(idle.complete,false);
+  const idle=await readCheck("empty-incremental-cursor","get_reply_parts",{request_id:gathered.request_id,after:3,wait_seconds:0},x=>{assert.equal(x.parts.length,0);assert.equal(x.complete,false);});
   const earlyVoiceUpdate=19;
   const latestBeforeVoice=seq;
   await sendPart(earlyVoiceUpdate,115,{voice:{file_id:"fixture_voice",file_size:voiceBytes.length,duration:1,mime_type:"audio/ogg"}},42,latestBeforeVoice);
@@ -222,12 +235,9 @@ try{
 
   // Cover the remaining actual SDK tool calls after legacy message-count
   // assertions, so these independent scenarios cannot mask earlier failures.
-  const capabilities=await tool("get_file_transport_capabilities");
-  assert.equal(capabilities.streaming_enabled,true);assert.equal(capabilities.reply_asr_enabled,false);
-  assert.ok(capabilities.reply_limits.max_file_bytes>0);
-  const localConfig=await tool("get_config_status");
-  assert.equal(localConfig.state_store,"redis");assert.equal(localConfig.reply_asr_enabled,false);
-  const health=await tool("health_check");assert.equal(health.webhook,"configured");
+  const capabilities=await readCheck("effective-file-capabilities","get_file_transport_capabilities",{},x=>{assert.equal(x.streaming_enabled,true);assert.equal(x.reply_asr_enabled,false);assert.ok(x.reply_limits.max_file_bytes>0);});
+  const localConfig=await readCheck("local-readiness","get_config_status",{},x=>{assert.equal(x.state_store,"redis");assert.equal(x.reply_asr_enabled,false);});
+  const health=await readCheck("current-webhook-readiness","health_check",{},x=>{assert.equal(x.webhook,"configured");assert.equal(x.telegram_reachable,true);});
   const direct=await tool("send_message",{text:"Fixture direct"});assert.equal(direct.chat_id,123);
   const summary=await tool("send_result_summary",{title:"Fixture summary",summary:"One confirmed result",status:"ok"});assert.equal(summary.chat_id,123);
   const inline={filename:"fixture.txt",mime_type:"text/plain",data_base64:Buffer.from("fixture document").toString("base64")};
@@ -247,7 +257,7 @@ try{
   assert.equal(media.at(-1).json.document,document.file_id);assert.equal(replyDownloads,beforeReuse.downloads);assert.equal(replyGetFile,beforeReuse.getFile);
 
   const disposable=await tool("create_document_upload",{filename:"cancel-fixture.bin",size_bytes:payload.length,sha256:sha(payload)});
-  assert.equal((await tool("get_document_upload",{upload_id:disposable.upload_id})).state,"pending");
+  await readCheck("upload-reservation-metadata","get_document_upload",{upload_id:disposable.upload_id},x=>{assert.equal(x.state,"pending");assert.equal(x.received_bytes,0);});
   assert.equal((await tool("cancel_document_upload",{upload_id:disposable.upload_id})).state,"cancelled");
   assert.equal((await tool("cancel_document_upload",{upload_id:disposable.upload_id})).state,"cancelled");
   const beforeCancelledSend=documents;
@@ -259,7 +269,7 @@ try{
   const deviceId=pair.device.id;
   let cfg=await tool("list_companion_configuration");
   assert.ok(cfg.devices.some(d=>d.id===deviceId));assert.ok(!JSON.stringify(cfg).includes("token_hash"));
-  const scopedCfg=await tool("list_companion_configuration",{sections:["devices"]});assert.equal(scopedCfg.revision,cfg.revision);assert.equal(scopedCfg.groups,undefined);assert.equal(scopedCfg.profiles,undefined);assert.ok(scopedCfg.devices.some(d=>d.id===deviceId));
+  const scopedCfg=await readCheck("scoped-device-inventory","list_companion_configuration",{sections:["devices"]},x=>{assert.equal(x.revision,cfg.revision);assert.equal(x.groups,undefined);assert.equal(x.profiles,undefined);assert.ok(x.devices.some(d=>d.id===deviceId));});
   cfg=await tool("rename_companion_device",{device_id:deviceId,name:"Audit fixture",revision:cfg.revision});
   assert.equal(cfg.devices.find(d=>d.id===deviceId).name,"Audit fixture");
   const noOpRevision=cfg.revision;
@@ -274,10 +284,10 @@ try{
   cfg=await tool("set_routing_profile",{id:"audit-profile",name:"Audit profile",device_ids:[deviceId],group_ids:["audit-group"],types:["notification"],revision:cfg.revision});
   cfg=await tool("activate_presence_profile",{profile_id:"audit-profile",revision:cfg.revision});assert.equal(cfg.active_profile,"audit-profile");
   const route=()=>tool("preview_companion_route",{profile_id:"audit-profile",type:"notification"});
-  assert.deepEqual((await route()).device_ids,[deviceId]);
+  await readCheck("profile-eligible-recipients","preview_companion_route",{profile_id:"audit-profile",type:"notification"},x=>assert.deepEqual(x.device_ids,[deviceId]));
   cfg=await tool("pause_companion_reception",{device_id:deviceId,seconds:null,revision:cfg.revision});assert.deepEqual((await route()).device_ids,[]);
   cfg=await tool("pause_companion_reception",{device_id:deviceId,seconds:0,revision:cfg.revision});assert.deepEqual((await route()).device_ids,[deviceId]);
-  const backup=await tool("export_companion_configuration");assert.equal(backup.version,1);assert.ok(!JSON.stringify(backup).includes(pair.token));
+  const backup=await readCheck("portable-backup","export_companion_configuration",{},x=>{assert.equal(x.version,1);assert.ok(!JSON.stringify(x).includes(pair.token));});
   backup.groups.find(g=>g.id==="audit-group").name="Restored audit group";
   const revisionBeforePreview=cfg.revision;
   const preview=await tool("import_companion_configuration",{backup,mode:"merge",preview:true,revision:cfg.revision});
@@ -295,10 +305,8 @@ try{
   const updated=await tool("update_companion_notification",{event_id:bothNotice.id,revision:bothNotice.revision,progress:50,response_format:"compact"});
   assert.equal(updated.progress,50);assert.equal(updated.telegram_delivery.synced_revision,updated.revision);
   assert.equal(messages.size,beforeEdit);assert.ok(messages.get(noticeMid).text.includes("50%"));
-  const correlation=await tool("get_notification_correlation",{correlation_id:"audit-correlation"});
-  assert.equal(correlation.items.length,2);
-  const eventStatus=await tool("get_companion_event",{event_id:bothNotice.id,response_format:"compact"});
-  assert.equal(eventStatus.id,bothNotice.id);assert.equal(eventStatus.progress,50);
+  const correlation=await readCheck("correlation-delivery-status","get_notification_correlation",{correlation_id:"audit-correlation"},x=>assert.equal(x.items.length,2));
+  const eventStatus=await readCheck("event-progress-by-id","get_companion_event",{event_id:bothNotice.id,response_format:"compact"},x=>{assert.equal(x.id,bothNotice.id);assert.equal(x.progress,50);});
 
   const createdAt=Date.now()-60000,legacyId="ab".repeat(16);
   const historical={id:legacyId,kind:"confirmation",state:"answered",question:"Historical fixture",risk_level:"low",ttl:120,created:createdAt,expires:createdAt+120000,decision:{type:"confirmation",value:"approved"},answered_at:createdAt+1000,delivery:"sent"};
@@ -307,8 +315,7 @@ try{
   await tool("get_request_status",{request_id:legacyId},true);
   assert.equal((await tool("import_legacy_control_records",{...legacyArgs,preview:false})).imported,1);
   assert.equal((await tool("import_legacy_control_records",{...legacyArgs,preview:false})).reused,1);
-  const historicalStatus=await tool("get_request_status",{request_id:legacyId});
-  assert.equal(historicalStatus.imported_historical,true);assert.equal(historicalStatus.decision_is_current,false);
+  const historicalStatus=await readCheck("historical-not-authorization","get_request_status",{request_id:legacyId},x=>{assert.equal(x.imported_historical,true);assert.equal(x.decision_is_current,false);});
   // Positive bounded wait must expose durable presence, wake on new data and
   // clean up both a successful waiter and a disconnected HTTP client.
   const waitCollection=await tool("create_text_request",{request_key:"audit-wait-collection",title:"Audit wait",body:"Reply with one word",channel:"telegram",reply_mode:"collect",ttl_seconds:300});
@@ -338,6 +345,8 @@ try{
   cfg=await tool("revoke_companion_device",{device_id:deviceId,revision:cfg.revision});
   assert.ok(!cfg.devices.some(d=>d.id===deviceId));
   assert.equal((await fetch(base+"/companion/v1/events",{headers:{authorization:"Bearer "+pair.token}})).status,401);
+  const report=metrics.report();assert.equal(report.evaluations.length,12);
+  console.log("AUDIT_FIXTURE_METRICS "+JSON.stringify(report));
   console.log("Additional actual SDK media, upload, native management, notification, correlation and historical import scenarios passed");
 }finally{
   await stop();mock.close();
