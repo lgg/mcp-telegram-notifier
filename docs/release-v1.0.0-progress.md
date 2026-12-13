@@ -226,3 +226,6 @@ Remaining gates (do not repeat completed implementation or unchanged successful 
 
 ## Overlay DPI and persistence checkpoint
 - Added testable physical work-area geometry with target-monitor DPI, negative coordinate support, oversized window clamping and invalid saved-coordinate fallback. Move HWND before measuring per-window DPI; bound actual window to selected work area. Debounce drag persistence and flush on close. .NET geometry tests added, not executed here. Actual mixed-DPI WPF runtime validation remains pending.
+
+## Independent component input checkpoint
+- Refined component digests to include common/plan and the relevant workflow job, actual protocol schema inputs, per-component release tooling and code, excluding documentation-only and publication-only changes. Unknown workflow job layout fails closed. Moved mocked signing-bootstrap tests from server suite to Android CI job; no duplicate server execution. Added synthetic real-Git digest isolation test; local execution pending.

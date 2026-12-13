@@ -1,0 +1,49 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync} from "node:fs";
+import {tmpdir} from "node:os";
+import {join,dirname,resolve} from "node:path";
+import {execFileSync} from "node:child_process";
+const source=readFileSync(resolve("scripts/component-digests.mjs"));
+const workflow=`name: Final candidate
+on:
+  workflow_dispatch:
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    steps: []
+  server:
+    runs-on: ubuntu-latest
+    steps: []
+  android:
+    runs-on: ubuntu-latest
+    steps: []
+  windows:
+    runs-on: windows-latest
+    steps: []
+  seal:
+    runs-on: ubuntu-latest
+    steps: []
+`;
+test("independent component inputs and workflow job digests",t=>{
+  const root=mkdtempSync(join(tmpdir(),"notifier-digest-fixture-"));t.after(()=>rmSync(root,{recursive:true,force:true}));
+  const env={...process.env};for(const key of ["CANDIDATE_SHA","PREVIOUS_MANIFEST","PLAN_FILE","GITHUB_OUTPUT"])delete env[key];
+  const git=(...args)=>execFileSync("git",args,{cwd:root,env,stdio:["ignore","pipe","pipe"]});
+  const put=(path,value)=>{const file=join(root,path);mkdirSync(dirname(file),{recursive:true});writeFileSync(file,value);};
+  git("init","-q");git("config","user.email","fixture@example.test");git("config","user.name","Fixture");
+  put("scripts/component-digests.mjs",source);put(".github/workflows/smoke.yml",workflow);put("src/index.js","server");put("android/app/build.gradle.kts","android");put("desktop/windows/app.cs","windows");put("protocol/v1.schema.json","{}");
+  const plan=()=>{git("add","-A");git("commit","-qm","fixture");return JSON.parse(execFileSync(process.execPath,["scripts/component-digests.mjs"],{cwd:root,env,encoding:"utf8"})).digests;};
+  let before=plan();
+  const change=(path,value,expected)=>{put(path,value);const after=plan();assert.deepEqual(Object.keys(after).filter(k=>before[k]!==after[k]),expected);before=after;};
+  change("protocol/README.md","docs",[]);
+  change("android/README.md","docs",[]);
+  change("desktop/windows/README.md","docs",[]);
+  change("scripts/release/validate-lockfile.mjs","server-only",["server"]);
+  change("scripts/release/signing-bootstrap.sh","android-only",["android"]);
+  change("desktop/windows/app.cs","changed",["windows"]);
+  change("protocol/v1.schema.json",'{"version":1}',["server","android","windows"]);
+  change(".github/workflows/smoke.yml",workflow.replace("server:\n    runs-on: ubuntu-latest","server:\n    runs-on: ubuntu-24.04"),["server"]);
+  change(".github/workflows/smoke.yml",workflow.replace("server:\n    runs-on: ubuntu-latest","server:\n    runs-on: ubuntu-24.04").replace("seal:\n    runs-on: ubuntu-latest","seal:\n    runs-on: ubuntu-24.04"),[]);
+  put(".github/workflows/smoke.yml",workflow+"  unexpected:\n    runs-on: ubuntu-latest\n");git("add","-A");git("commit","-qm","unexpected");
+  assert.throws(()=>execFileSync(process.execPath,["scripts/component-digests.mjs"],{cwd:root,env,stdio:"pipe"}),/Command failed/);
+});

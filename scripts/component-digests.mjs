@@ -7,14 +7,36 @@ const candidate=process.env.CANDIDATE_SHA;
 if(candidate&&candidate!==sha)throw Error("Candidate checkout does not match requested SHA.");
 if(git("status","--porcelain","--untracked-files=no"))throw Error("Candidate tracked tree is dirty.");
 const files=execFileSync("git",["ls-tree","-r","-z","HEAD"],{encoding:"utf8",maxBuffer:32*1024*1024}).split("\0").filter(Boolean).map(line=>{const [entry,path]=line.split("\t");return {entry,path};});
-const shared=p=>p.startsWith("protocol/")||p===".github/workflows/smoke.yml"||(p.startsWith("scripts/release/")&&!["scripts/release/publish-candidate.sh","scripts/release/publication-policy.mjs","scripts/release/server-inputs.txt"].includes(p))||p==="scripts/component-digests.mjs";
+// This repository's controlled workflow uses top-level job blocks. Refuse an
+// unexpected layout instead of silently omitting a job from its input digest.
+const workflowPath=".github/workflows/smoke.yml";
+const workflow=execFileSync("git",["show","HEAD:"+workflowPath],{encoding:"utf8"}).split("\n");
+const jobsAt=workflow.indexOf("jobs:");
+if(jobsAt<0||workflow.lastIndexOf("jobs:")!==jobsAt)throw Error("Unrecognized release workflow layout.");
+const common=workflow.slice(0,jobsAt+1).join("\n");
+const blocks={};let current=null;
+for(const line of workflow.slice(jobsAt+1)){
+  if(/^  \S/.test(line)&&!/^  #/.test(line)){
+    const match=/^  (plan|server|android|windows|seal):$/.exec(line);
+    if(!match||Object.hasOwn(blocks,match[1]))throw Error("Unrecognized or duplicate release job.");
+    current=match[1];blocks[current]=[line];
+  }else if(current)blocks[current].push(line);
+  else if(line.trim()&&!line.trimStart().startsWith("#"))throw Error("Unexpected content before release jobs.");
+}
+for(const name of ["plan","server","android","windows","seal"])if(!blocks[name])throw Error("Missing release job: "+name);
+const shared=p=>(p.startsWith("protocol/")&&!p.endsWith(".md"))||p==="scripts/component-digests.mjs";
 const selects={
-  server:p=>shared(p)||p.startsWith("src/")||p.startsWith("tests/")||(p.startsWith("scripts/")&&!p.startsWith("scripts/release/"))||["package.json","package-lock.json","app.js","main.js","Dockerfile",".dockerignore",".env.example","docker-compose.yml","docker-compose.coolify.yml","docker-compose.local.yml"].includes(p),
-  android:p=>shared(p)||p.startsWith("android/"),
-  windows:p=>shared(p)||p.startsWith("desktop/windows/")
+  server:p=>shared(p)||p.startsWith("src/")||p.startsWith("tests/")||(p.startsWith("scripts/")&&!p.startsWith("scripts/release/"))||["scripts/release/prepare-lockfile.sh","scripts/release/validate-lockfile.mjs","scripts/release/publication-policy.mjs","package.json","package-lock.json","app.js","main.js","Dockerfile",".dockerignore",".env.example","docker-compose.yml","docker-compose.coolify.yml","docker-compose.local.yml"].includes(p),
+  android:p=>shared(p)||(p.startsWith("android/")&&!p.endsWith(".md"))||["scripts/release/signing-bootstrap.sh","scripts/release/verify-android.sh"].includes(p),
+  windows:p=>shared(p)||(p.startsWith("desktop/windows/")&&!p.endsWith(".md"))
 };
 const digests=Object.fromEntries(Object.entries(selects).map(([name,include])=>{
-  const hash=createHash("sha256");for(const f of files.filter(x=>include(x.path)))hash.update(f.entry+"\t"+f.path+"\0");return [name,hash.digest("hex")];
+  const hash=createHash("sha256");
+  // The plan always runs; the seal always re-verifies final artifacts. Only
+  // common workflow inputs, the plan, and this build job invalidate its build.
+  hash.update("component-input-v2\0"+common+"\0"+blocks.plan.join("\n")+"\0"+blocks[name].join("\n")+"\0");
+  for(const f of files.filter(x=>include(x.path)))hash.update(f.entry+"\t"+f.path+"\0");
+  return [name,hash.digest("hex")];
 }));
 const previous=process.env.PREVIOUS_MANIFEST?JSON.parse(readFileSync(process.env.PREVIOUS_MANIFEST,"utf8")):null;
 if(previous&&previous.schema!==1)throw Error("Unknown previous manifest schema.");
