@@ -18,6 +18,7 @@ const expiresAt=Date.now()+3600000;
 const record={clientId:client,resource,scope:"telegram.notify",expiresAt};
 const webhookSecret="fixture-webhook-secret-1234567890";
 let webhook="https://unrelated.example.test/hook",seq=0,messages=new Map(),documents=0;
+let wrongEditReceipt=false;
 const media=[];
 const replyBytes=Buffer.from("Synthetic reply attachment.\n");
 // Complete locally generated 16x16 JPEG and 0.2565s synthetic Opus tone.
@@ -52,7 +53,7 @@ const mock=createServer(async(req,res)=>{
         case "getWebhookInfo":result={url:webhook};break;
         case "setWebhook":webhook=data.url;assert.equal(data.secret_token,webhookSecret);result=true;break;
         case "sendMessage":result={chat:{id:Number(data.chat_id)},message_id:++seq,date:1};messages.set(seq,data);break;
-        case "editMessageText":case "editMessageReplyMarkup":{const prior=messages.get(data.message_id);assert.ok(prior);messages.set(data.message_id,{...prior,...data});result=true;break;}
+        case "editMessageText":case "editMessageReplyMarkup":{const prior=messages.get(data.message_id);assert.ok(prior);if(wrongEditReceipt){result={chat:{id:123},message_id:data.message_id+10000};break;}messages.set(data.message_id,{...prior,...data});result=true;break;}
         case "answerCallbackQuery":result=true;break;
         case "getFile":replyGetFile++;result=data.file_id==="fixture_voice"?{file_id:data.file_id,file_size:voiceBytes.length,file_path:"voice/reply.ogg"}:data.file_id==="fixture_photo"?{file_id:data.file_id,file_size:photoBytes.length,file_path:"photos/reply.jpg"}:{file_id:data.file_id,file_size:replyBytes.length,file_path:replyPath};break;
         default:throw Error("Unexpected fixture method: "+method);
@@ -317,8 +318,14 @@ try{
   const updated=await tool("update_companion_notification",{event_id:bothNotice.id,revision:bothNotice.revision,progress:50,response_format:"compact"});
   assert.equal(updated.progress,50);assert.equal(updated.telegram_delivery.synced_revision,updated.revision);
   assert.equal(messages.size,beforeEdit);assert.ok(messages.get(noticeMid).text.includes("50%"));
+  wrongEditReceipt=true;
+  const rejectedEdit=await tool("update_companion_notification",{event_id:bothNotice.id,revision:updated.revision,progress:75,response_format:"compact"});
+  wrongEditReceipt=false;
+  assert.equal(rejectedEdit.progress,75);
+  assert.notEqual(rejectedEdit.telegram_delivery.synced_revision,rejectedEdit.revision);
+  assert.ok(messages.get(noticeMid).text.includes("50%"));assert.equal(messages.size,beforeEdit);
   const correlation=await readCheck("correlation-delivery-status","get_notification_correlation",{correlation_id:"audit-correlation"},x=>assert.equal(x.items.length,2));
-  const eventStatus=await readCheck("event-progress-by-id","get_companion_event",{event_id:bothNotice.id,response_format:"compact"},x=>{assert.equal(x.id,bothNotice.id);assert.equal(x.progress,50);});
+  const eventStatus=await readCheck("event-progress-by-id","get_companion_event",{event_id:bothNotice.id,response_format:"compact"},x=>{assert.equal(x.id,bothNotice.id);assert.equal(x.progress,75);assert.notEqual(x.telegram_delivery.synced_revision,x.revision);});
 
   const createdAt=Date.now()-60000,legacyId="ab".repeat(16);
   const historical={id:legacyId,kind:"confirmation",state:"answered",question:"Historical fixture",risk_level:"low",ttl:120,created:createdAt,expires:createdAt+120000,decision:{type:"confirmation",value:"approved"},answered_at:createdAt+1000,delivery:"sent"};

@@ -33,3 +33,16 @@ export function messageIdentity(result){
   if(!Number.isSafeInteger(result?.chat?.id)||!Number.isSafeInteger(result?.message_id)||result.message_id<=0)throw Error("Telegram message identity was not confirmed.");
   return result;
 }
+
+export function interactionResult(method,payload,result){
+  // The Bot API returns True or the edited Message. A successful envelope
+  // alone is insufficient proof that the intended card changed.
+  if(method==="editMessageText"||method==="editMessageReplyMarkup"){
+    if(result===true)return result;
+    messageIdentity(result);
+    if(String(result.chat.id)!==String(payload.chat_id)||result.message_id!==payload.message_id)throw Error("Telegram edit identity was not confirmed.");
+  }else if(method==="setWebhook"||method==="answerCallbackQuery"){
+    if(result!==true)throw Error("Telegram operation was not confirmed.");
+  }
+  return result;
+}

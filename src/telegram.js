@@ -24,7 +24,7 @@ import { detectReplyAudio } from "./reply-audio.js";
 import { BoundedSpacing } from "./admission.js";
 import { deliverDocument } from "./document-delivery.js";
 import { sendBatch } from "./telegram-batch.js";
-import { parseTelegramResponse, TelegramProviderError, messageIdentity } from "./provider-response.js";
+import { parseTelegramResponse, TelegramProviderError, messageIdentity, interactionResult } from "./provider-response.js";
 const spacing = new BoundedSpacing(TELEGRAM_MIN_INTERVAL_MS, 30000);
 
 export function sanitizeAndAuthorizeChatId(chatId) {
@@ -74,7 +74,7 @@ async function waitForTelegramRateLimit(signal) {
 
 export async function telegramInteraction(method,payload={},signal) {
   if(!["getMe","getWebhookInfo","setWebhook","sendMessage","answerCallbackQuery","editMessageReplyMarkup","editMessageText","getFile"].includes(method))throw new Error("Unsupported interactive provider operation.");
-  return telegramJson(method,payload,signal);
+  return interactionResult(method,payload,await telegramJson(method,payload,signal));
 }
 
 export async function downloadTelegramReplyFile(attachment,signal){
