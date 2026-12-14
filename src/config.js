@@ -59,6 +59,10 @@ export const CHATGPT_FILE_MAX_BYTES = Math.min(50_000_000, DOCUMENT_CAPABILITIES
 export const CHATGPT_FILE_DOWNLOAD_TIMEOUT_MS = clamp(numberEnv("CHATGPT_FILE_DOWNLOAD_TIMEOUT_MS", 120000), 1000, 600000);
 export const UPLOAD_QUOTA_BYTES = clamp(numberEnv("UPLOAD_QUOTA_BYTES", DOCUMENT_CAPABILITIES.documentBytes * 2), DOCUMENT_CAPABILITIES.documentBytes, 4_000_000_000);
 export const UPLOAD_TTL_SECONDS = clamp(numberEnv("UPLOAD_TTL_SECONDS", 1800), 60, 1800);
+export const UPLOAD_FAILURE_TTL_SECONDS = clamp(numberEnv("UPLOAD_FAILURE_TTL_SECONDS", 10800), 0, 86400);
+export const UPLOAD_PERSISTENT_SPOOL = boolEnv("UPLOAD_PERSISTENT_SPOOL", false);
+export const TELEGRAM_LOCAL_FILES_ROOT = env("TELEGRAM_LOCAL_FILES_ROOT", "");
+export const TELEGRAM_LOCAL_DELETE_AFTER_READ = boolEnv("TELEGRAM_LOCAL_DELETE_AFTER_READ", false);
 export const UPLOAD_SEND_TIMEOUT_MS = clamp(numberEnv("UPLOAD_SEND_TIMEOUT_MS", 600000), 10000, 1200000);
 export const MAX_BATCH_ITEMS = clamp(numberEnv("MAX_BATCH_ITEMS", 10), 1, 10);
 export const MCP_MAX_BODY_BYTES = clamp(numberEnv("MCP_MAX_BODY_BYTES", 32 * MIB), 64 * KIB, 128 * MIB);
@@ -169,6 +173,9 @@ export function validateStartupAuth() {
   if(TELEGRAM_DECISION_MAKER_IDS.some(x=>!/^\d{1,20}$/.test(x)))throw new Error("Invalid Telegram decision-maker ID.");
   if ((COMPANION_ENABLED || INTERACTIVE_ENABLED) && MCP_AUTH_MODE === "noauth") throw new Error("Companion and interactive features require authentication.");
   if (DOCUMENT_UPLOAD_ENABLED && MCP_AUTH_MODE === "noauth") throw new Error("Document uploads require authentication.");
+  if (UPLOAD_PERSISTENT_SPOOL && !process.env.NOTIFIER_UPLOAD_EXCLUSIVE_SPOOL) throw new Error("Persistent uploads require a private exclusive spool.");
+  if (TELEGRAM_LOCAL_FILES_ROOT && TELEGRAM_API_MODE !== "local") throw new Error("Local files root requires local Bot API mode.");
+  if (TELEGRAM_LOCAL_DELETE_AFTER_READ && !TELEGRAM_LOCAL_FILES_ROOT) throw new Error("Local file cleanup requires a configured media root.");
 }
 
 export function getResourceUrl(req) {

@@ -76,7 +76,7 @@ const port=18790,base="http://127.0.0.1:"+port;
 let child,access=token,requestId=0;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function start(){
-  child=spawn(process.execPath,["main.js"],{stdio:["ignore","ignore","inherit"],env:{...process.env,PORT:String(port),HOST:"127.0.0.1",PUBLIC_BASE_URL:publicUrl,MCP_AUTH_MODE:"oauth",OAUTH_LOGIN_PASSWORD:"fixture-password",STATE_STORE:"redis",STATE_PREFIX:prefix,REDIS_URL:redisUrl,COMPANION_ENABLED:"true",INTERACTIVE_ENABLED:"true",TELEGRAM_WEBHOOK_SECRET:webhookSecret,TELEGRAM_DECISION_MAKER_IDS:"42",TELEGRAM_BOT_TOKEN:"fixture-bot",DEFAULT_CHAT_ID:"123",ALLOWED_CHAT_IDS:"123",TELEGRAM_API_MODE:"local",TELEGRAM_API_BASE_URL:"http://127.0.0.1:"+mock.address().port,TELEGRAM_MIN_INTERVAL_MS:"0",DOCUMENT_UPLOAD_ENABLED:"true",DIRECT_DOCUMENT_UPLOAD_ENABLED:"true",REPLY_ASR_ENABLED:"false",LOG_LEVEL:"error"}});
+  child=spawn(process.execPath,["main.js"],{stdio:["ignore","ignore","inherit"],env:{...process.env,PORT:String(port),HOST:"127.0.0.1",PUBLIC_BASE_URL:publicUrl,MCP_AUTH_MODE:"oauth",OAUTH_LOGIN_PASSWORD:"fixture-password",STATE_STORE:"redis",STATE_PREFIX:prefix,REDIS_URL:redisUrl,COMPANION_ENABLED:"true",INTERACTIVE_ENABLED:"true",TELEGRAM_WEBHOOK_SECRET:webhookSecret,TELEGRAM_DECISION_MAKER_IDS:"42",TELEGRAM_BOT_TOKEN:"fixture-bot",DEFAULT_CHAT_ID:"123",ALLOWED_CHAT_IDS:"123",TELEGRAM_API_MODE:"local",TELEGRAM_API_BASE_URL:"http://127.0.0.1:"+mock.address().port,TELEGRAM_MIN_INTERVAL_MS:"0",DOCUMENT_UPLOAD_ENABLED:"true",DIRECT_DOCUMENT_UPLOAD_ENABLED:"true",UPLOAD_FAILURE_TTL_SECONDS:"10800",UPLOAD_PERSISTENT_SPOOL:"false",REPLY_ASR_ENABLED:"false",LOG_LEVEL:"error"}});
   for(let i=0;i<100;i++){try{if((await fetch(base+"/health")).ok)return;}catch{}await sleep(100);}
   throw Error("Fixture server not ready.");
 }
@@ -119,7 +119,8 @@ try{
   await db.set(prefix+"oauth:refresh:"+sha(refresh),JSON.stringify(record),{EX:3600});
   await start();
   const discovered=(await call("tools/list")).tools;
-  assert.equal(new Set(discovered.map(t=>t.name)).size,46);
+  assert.equal(new Set(discovered.map(t=>t.name)).size,48);
+  assert.ok(discovered.some(t=>t.name==="retry_uploaded_document"));
   assert.ok(discovered.some(t=>t.name==="create_direct_document_upload"));
   assert.deepEqual(discovered.find(t=>t.name==="send_chatgpt_file")?._meta?.["openai/fileParams"],["file"]);
   assert.ok(discovered.some(t=>t.name==="create_confirmation_request"));
