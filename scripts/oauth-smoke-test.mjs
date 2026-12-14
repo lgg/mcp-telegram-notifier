@@ -21,6 +21,8 @@ const child = spawn(process.execPath, ["main.js"], {
     DEFAULT_CHAT_ID: "123",
     ALLOWED_CHAT_IDS: "123",
     CHATGPT_FILE_INPUT_ENABLED: "true",
+    DIRECT_DOCUMENT_UPLOAD_ENABLED: "true",
+    DOCUMENT_UPLOAD_ENABLED: "false",
     DOCUMENT_UPLOAD_PRESET: "50mb",
     STATE_STORE: stateStore,
     REDIS_URL: process.env.REDIS_URL || "",
@@ -257,6 +259,26 @@ try {
   if (!caps.result?.structuredContent?.native_chatgpt_file_enabled || caps.result.structuredContent.max_native_chatgpt_file_bytes !== 50_000_000) throw Error("Native file capabilities missing.");
   const rejected = await postMcp({ jsonrpc: "2.0", id: 4, method: "tools/call", params: {name:"send_chatgpt_file",arguments:{file:{download_url:"https://127.0.0.1/secret",file_id:"file_fixture"}}} }, refreshResponse.access_token);
   if (!rejected.result?.isError || !rejected.result.structuredContent?.error?.includes("download host is not allowed")) throw Error("Unsafe attachment host was not rejected by the native downloader.");
+  if (listed.result.tools.some(t=>t.name==="create_document_upload")) throw Error("Legacy raw upload unexpectedly enabled.");
+  for(const name of ["create_direct_document_upload","get_document_upload","cancel_document_upload","send_uploaded_document"]) if(!listed.result.tools.some(t=>t.name===name)) throw Error("Missing direct transfer method: "+name);
+  const directBytes=Buffer.from("direct upload fixture");
+  const direct=await postMcp({jsonrpc:"2.0",id:5,method:"tools/call",params:{name:"create_direct_document_upload",arguments:{filename:"fixture.bin",size_bytes:directBytes.length,sha256:createHash("sha256").update(directBytes).digest("hex")}}},refreshResponse.access_token);
+  const grant=direct.result.structuredContent;
+  if(direct.result.isError||!grant.upload_token||grant.authorization_scheme!=="Upload"||!grant.upload_url.startsWith(baseUrl+"/uploads/")) throw Error("Direct upload reservation failed.");
+  const putHeaders={"content-type":"application/octet-stream",authorization:"Upload "+grant.upload_token};
+  const denied=await fetch(grant.upload_url,{headers:putHeaders});
+  if(denied.status!==401)throw Error("Direct grant could read status.");
+  const legacy=await fetch(grant.upload_url,{method:"PUT",headers:{"content-type":"application/octet-stream",authorization:"Bearer "+refreshResponse.access_token},body:directBytes});
+  if(legacy.status!==401)throw Error("Disabled legacy raw upload accepted.");
+  const put=await fetch(grant.upload_url,{method:"PUT",headers:putHeaders,body:directBytes});
+  const verified=await put.json();
+  if(!put.ok||verified.state!=="ready"||verified.verified_sha256!==createHash("sha256").update(directBytes).digest("hex")||verified.upload_token)throw Error("Direct PUT failed.");
+  const replayPut=await fetch(grant.upload_url,{method:"PUT",headers:putHeaders,body:directBytes});
+  if(replayPut.status!==401)throw Error("Direct grant replay accepted.");
+  const deniedMcp=await fetch(baseUrl+"/mcp",{method:"POST",headers:{"content-type":"application/json",accept:"application/json, text/event-stream",authorization:"Upload "+grant.upload_token},body:JSON.stringify({jsonrpc:"2.0",id:6,method:"tools/list",params:{}})});
+  if(deniedMcp.status!==401)throw Error("Direct grant authenticated to MCP.");
+  const cancelled=await postMcp({jsonrpc:"2.0",id:7,method:"tools/call",params:{name:"cancel_document_upload",arguments:{upload_id:grant.upload_id}}},refreshResponse.access_token);
+  if(cancelled.result.structuredContent.state!=="cancelled")throw Error("Owner cancellation failed.");
   console.log(`oauth smoke ok (${stateStore})`);
 } finally {
   child.kill("SIGTERM");

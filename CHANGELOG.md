@@ -1,5 +1,11 @@
 # Changelog
 
+## Server 1.0.6
+
+- Add authenticated, content-bound direct computer-to-Notifier document upload grants. A short-lived, single-use write-only credential permits an exact HTTPS PUT; the originating MCP principal alone can inspect, cancel or send the uploaded file. The existing private bounded spool checks exact size and SHA-256 before Telegram delivery.
+- Enable direct grants by default only on authenticated servers; keep the legacy raw OAuth HTTP upload switch and native ChatGPT file input independent. Existing URL/Base64, photo, batch and Telegram file reference contracts are unchanged.
+- Report verified SHA-256 and the confirmed Telegram receipt for direct transfers. No extra storage service, public source file URL, Telegram token on the source computer or ChatGPT attachment identifier is needed.
+
 ## Server 1.0.5
 
 - Accept native ChatGPT file references via the separate authenticated `send_chatgpt_file` tool and `openai/fileParams` metadata. Stream the original bytes to a private bounded temporary spool and the existing Telegram multipart document sender, up to 50,000,000 bytes or a lower configured provider preset.

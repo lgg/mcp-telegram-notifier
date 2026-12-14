@@ -71,3 +71,39 @@ test("confirmed upload delivery survives spool cleanup failure; quota retained u
   assert.equal(store.reservedBytes,0);
   assert.equal(store.status("one",s.upload_id).cleanup_pending,undefined);
 });
+
+test("direct grant is content-bound, single-use, expiring, and not an owner credential", async t => {
+  let now=100;
+  const store=new UploadStore({maxBytes:10,quotaBytes:30,ttlMs:10000,now:()=>now});
+  await store.init();t.after(()=>store.close());
+  const create=(owner="one")=>store.create(owner,{filename:"fixture.bin",size:3,sha256:hash("abc"),grantTtlMs:500});
+  const a=create(),b=create("two");
+  assert.match(a.upload_token,/^[A-Za-z0-9_-]{43}$/);
+  assert.equal(store.status("one",a.upload_id).upload_token,undefined);
+  assert.throws(()=>store.status(a.upload_token,a.upload_id),/not found/);
+  await assert.rejects(store.putDelegated(a.upload_id,b.upload_token,request("abc")),/Invalid or expired/);
+  await assert.rejects(store.putDelegated(a.upload_id,a.upload_token,request("ab")),/Content-Length/);
+  const ready=await store.putDelegated(a.upload_id,a.upload_token,request("abc"));
+  assert.equal(ready.verified_sha256,hash("abc"));
+  assert.equal(ready.upload_token,undefined);
+  await assert.rejects(store.putDelegated(a.upload_id,a.upload_token,request("abc")),/Invalid or expired/);
+  await assert.rejects(store.send("two",a.upload_id,()=>assert.fail()),/not found/);
+  const receipt=await store.send("one",a.upload_id,async file=>{assert.equal((await readFile(file.path)).toString(),"abc");return {ok:true,message_id:7,chat_id:123,file_name:"fixture.bin"};});
+  assert.equal(receipt.message_id,7);
+  assert.deepEqual(store.status("one",a.upload_id).receipt,receipt);
+  now+=501;
+  await assert.rejects(store.putDelegated(b.upload_id,b.upload_token,request("abc")),/Invalid or expired/);
+  await store.cancel("two",b.upload_id);
+  const wrong=create();
+  await assert.rejects(store.putDelegated(wrong.upload_id,wrong.upload_token,request("bad")),/checksum/);
+  assert.equal(store.reservedBytes,0);
+  await assert.rejects(store.putDelegated(wrong.upload_id,wrong.upload_token,request("abc")),/Invalid or expired/);
+});
+test("concurrent direct PUT admits only one claimant",async t=>{
+  const store=new UploadStore({maxBytes:10,quotaBytes:20});await store.init();t.after(()=>store.close());
+  const s=store.create("one",{filename:"fixture.bin",size:3,sha256:hash("abc"),grantTtlMs:1000});
+  const results=await Promise.allSettled([store.putDelegated(s.upload_id,s.upload_token,request("abc")),store.putDelegated(s.upload_id,s.upload_token,request("abc"))]);
+  assert.equal(results.filter(x=>x.status==="fulfilled").length,1);
+  assert.equal(results.filter(x=>x.status==="rejected").length,1);
+  assert.equal(store.status("one",s.upload_id).state,"ready");
+});

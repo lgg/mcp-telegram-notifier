@@ -23,6 +23,9 @@ import {
   TELEGRAM_MAX_PENDING,
   DOCUMENT_CAPABILITIES,
   DOCUMENT_UPLOAD_ENABLED,
+  DIRECT_DOCUMENT_UPLOAD_ENABLED,
+  DIRECT_UPLOAD_GRANT_TTL_SECONDS,
+  isValidHttpsOrLocalUrl,
   CHATGPT_FILE_INPUT_ENABLED,
   CHATGPT_FILE_MAX_BYTES,
   CHATGPT_FILE_DOWNLOAD_TIMEOUT_MS,
@@ -218,7 +221,7 @@ function createMcpServer(principal, req, disconnectSignal) {
     annotations: { readOnlyHint: true },
     ...toolMeta("Checking file transport…", "File transport capabilities")
   }, async () => {
-    const result = { mode: DOCUMENT_CAPABILITIES.mode, provider_max_document_bytes: DOCUMENT_CAPABILITIES.providerMaxBytes, max_stream_document_bytes: DOCUMENT_UPLOAD_ENABLED ? DOCUMENT_CAPABILITIES.documentBytes : 0, streaming_enabled: DOCUMENT_UPLOAD_ENABLED, base64_document_bytes: MAX_FILE_BYTES, base64_photo_bytes: MAX_PHOTO_BYTES, aggregate_mcp_body_bytes: MCP_MAX_BODY_BYTES, reply_limits: REPLY_LIMITS, reply_asr_enabled: Boolean(privateAsr), native_chatgpt_file_enabled: CHATGPT_FILE_INPUT_ENABLED, max_native_chatgpt_file_bytes: CHATGPT_FILE_INPUT_ENABLED ? CHATGPT_FILE_MAX_BYTES : 0, note: "Use send_chatgpt_file for native ChatGPT attachments when enabled. Raw streaming upload sessions require a separate authenticated HTTP client." };
+    const result = { mode: DOCUMENT_CAPABILITIES.mode, provider_max_document_bytes: DOCUMENT_CAPABILITIES.providerMaxBytes, max_stream_document_bytes: DOCUMENT_UPLOAD_ENABLED ? DOCUMENT_CAPABILITIES.documentBytes : 0, streaming_enabled: DOCUMENT_UPLOAD_ENABLED, base64_document_bytes: MAX_FILE_BYTES, base64_photo_bytes: MAX_PHOTO_BYTES, aggregate_mcp_body_bytes: MCP_MAX_BODY_BYTES, reply_limits: REPLY_LIMITS, reply_asr_enabled: Boolean(privateAsr), direct_document_upload_enabled: DIRECT_DOCUMENT_UPLOAD_ENABLED, max_direct_document_bytes: DIRECT_DOCUMENT_UPLOAD_ENABLED ? DOCUMENT_CAPABILITIES.documentBytes : 0, direct_grant_ttl_seconds: DIRECT_UPLOAD_GRANT_TTL_SECONDS, native_chatgpt_file_enabled: CHATGPT_FILE_INPUT_ENABLED, max_native_chatgpt_file_bytes: CHATGPT_FILE_INPUT_ENABLED ? CHATGPT_FILE_MAX_BYTES : 0, note: "For remote computers, create_direct_document_upload issues a one-time PUT credential. Upload original bytes from the source computer and call send_uploaded_document after verified ready status. send_chatgpt_file remains available for host-native attachments." };
     return toolResponse("File transport capabilities.", result);
   });
   server.registerTool("send_telegram_file_id", {
@@ -268,7 +271,7 @@ function createMcpServer(principal, req, disconnectSignal) {
       try { return toolResponse("Upload session.", await fn()); }
       catch (error) { const message = error instanceof UploadError ? error.message : "Upload operation failed."; return toolResponse(message, { ok: false, error: message }, true); }
     };
-    server.registerTool("create_document_upload", {
+    if (DOCUMENT_UPLOAD_ENABLED) server.registerTool("create_document_upload", {
       title: "Create document upload",
       description: "Reserve an expiring upload session for raw bytes. PUT application/octet-stream to the returned URL with the same authorization; provide the exact size and SHA-256. No chat attachment URL is inferred.",
       inputSchema: { filename: z.string().min(1).max(180), mime_type: z.string().max(120).optional(), size_bytes: z.number().int().positive().max(DOCUMENT_CAPABILITIES.documentBytes), sha256: z.string().regex(/^[a-fA-F0-9]{64}$/) },
@@ -279,8 +282,20 @@ function createMcpServer(principal, req, disconnectSignal) {
       const session = uploads.create(principal, { filename: args.filename, mimeType: args.mime_type, size: args.size_bytes, sha256: args.sha256 });
       return { ...session, upload_url: `${origin}/uploads/${session.upload_id}`, method: "PUT", content_type: "application/octet-stream" };
     }));
+    if (DIRECT_DOCUMENT_UPLOAD_ENABLED) server.registerTool("create_direct_document_upload", {
+      title: "Reserve direct file transfer",
+      description: "For an exact file on an authorized remote computer, reserve a size and SHA-256 bound upload. From the source computer PUT the original file bytes (application/octet-stream) to upload_url with Authorization: Upload <upload_token>. The grant is one-use and short-lived; never put it in a URL or share it with another destination. After ready status, call send_uploaded_document with upload_id. Does not require a ChatGPT attachment ID or Telegram credentials on the source computer.",
+      inputSchema: { filename: z.string().min(1).max(180), mime_type: z.string().max(120).optional(), size_bytes: z.number().int().positive().max(DOCUMENT_CAPABILITIES.documentBytes), sha256: z.string().regex(/^[a-fA-F0-9]{64}$/) },
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      ...toolMeta("Reserving direct upload…", "Direct upload reserved")
+    }, async args => uploadCall(() => {
+      const origin = getExternalBaseUrl(req);
+      if (!isValidHttpsOrLocalUrl(origin)) throw new UploadError(400, "Direct upload requires a configured HTTPS origin.");
+      const session = uploads.create(principal, { filename: args.filename, mimeType: args.mime_type, size: args.size_bytes, sha256: args.sha256, grantTtlMs: DIRECT_UPLOAD_GRANT_TTL_SECONDS * 1000 });
+      return { ...session, upload_url: `${origin}/uploads/${session.upload_id}`, method: "PUT", content_type: "application/octet-stream", authorization_scheme: "Upload" };
+    }));
     server.registerTool("get_document_upload", {
-      title: "Get upload status", description: "Get progress and state of an authorized upload session.",
+      title: "Get upload status", description: "Get progress and state of an authorized upload session, verified SHA-256 and confirmed direct-delivery receipt when available.",
       inputSchema: { upload_id: uploadId }, annotations: { readOnlyHint: true }, ...toolMeta("Checking upload…", "Upload status")
     }, async args => uploadCall(() => uploads.status(principal, args.upload_id)));
     server.registerTool("cancel_document_upload", {

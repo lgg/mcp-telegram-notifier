@@ -1,7 +1,7 @@
 services:
   telegram-notifier-mcp:
     # Release promotion replaces only this digest after successful final CI.
-    image: ghcr.io/lgg/mcp-telegram-notifier@sha256:ccf90381b7a9a2462cbdda31d0134b879a40b7f7928a15dea3e24f1dbdf3dd9c
+    image: ghcr.io/lgg/mcp-telegram-notifier@sha256:5be091a22d77731e7fdd670019a6fd43911cf38cb1fb756c0154c6a65ef77936
     restart: unless-stopped
     depends_on:
       redis:
@@ -48,6 +48,8 @@ services:
       TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
       TELEGRAM_DECISION_MAKER_IDS: ${TELEGRAM_DECISION_MAKER_IDS:-}
       DOCUMENT_UPLOAD_ENABLED: ${DOCUMENT_UPLOAD_ENABLED:-false}
+      DIRECT_DOCUMENT_UPLOAD_ENABLED: ${DIRECT_DOCUMENT_UPLOAD_ENABLED:-true}
+      DIRECT_UPLOAD_GRANT_TTL_SECONDS: ${DIRECT_UPLOAD_GRANT_TTL_SECONDS:-300}
       CHATGPT_FILE_INPUT_ENABLED: ${CHATGPT_FILE_INPUT_ENABLED:-true}
       CHATGPT_FILE_DOWNLOAD_TIMEOUT_MS: ${CHATGPT_FILE_DOWNLOAD_TIMEOUT_MS:-120000}
       DOCUMENT_UPLOAD_PRESET: ${DOCUMENT_UPLOAD_PRESET:-50mb}
