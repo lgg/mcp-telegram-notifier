@@ -1,8 +1,11 @@
 services:
   telegram-notifier-mcp:
     # Release promotion replaces only this digest after successful final CI.
-    image: ghcr.io/lgg/mcp-telegram-notifier@sha256:5be091a22d77731e7fdd670019a6fd43911cf38cb1fb756c0154c6a65ef77936
+    image: ghcr.io/lgg/mcp-telegram-notifier@sha256:157030a0d865809f1d63e8a35da21bf450e328efbd13515a8c1a780dc1d1629e
     restart: unless-stopped
+    volumes:
+      - notifier-upload-data:/app/notifier-upload-spool
+      - telegram-media:/app/notifier-telegram-media
     depends_on:
       redis:
         condition: service_healthy
@@ -27,6 +30,7 @@ services:
       TELEGRAM_MAX_PENDING: ${TELEGRAM_MAX_PENDING:-4}
       TELEGRAM_API_MODE: ${TELEGRAM_API_MODE:-cloud}
       TELEGRAM_API_BASE_URL: ${TELEGRAM_API_BASE_URL:-}
+      TELEGRAM_MIGRATE_FROM_CLOUD: ${TELEGRAM_MIGRATE_FROM_CLOUD:-false}
       COMPANION_ENABLED: ${COMPANION_ENABLED:-false}
       INTERACTIVE_ENABLED: ${INTERACTIVE_ENABLED:-false}
       TELEGRAM_TIMEZONE: ${TELEGRAM_TIMEZONE:-UTC}
@@ -55,6 +59,11 @@ services:
       DOCUMENT_UPLOAD_PRESET: ${DOCUMENT_UPLOAD_PRESET:-50mb}
       UPLOAD_QUOTA_BYTES: ${UPLOAD_QUOTA_BYTES:-}
       UPLOAD_TTL_SECONDS: ${UPLOAD_TTL_SECONDS:-1800}
+      UPLOAD_FAILURE_TTL_SECONDS: ${UPLOAD_FAILURE_TTL_SECONDS:-10800}
+      UPLOAD_PERSISTENT_SPOOL: ${UPLOAD_PERSISTENT_SPOOL:-true}
+      UPLOAD_MIN_FREE_BYTES: ${UPLOAD_MIN_FREE_BYTES:-536870912}
+      TELEGRAM_LOCAL_FILES_ROOT: ${TELEGRAM_LOCAL_FILES_ROOT:-}
+      TELEGRAM_LOCAL_DELETE_AFTER_READ: ${TELEGRAM_LOCAL_DELETE_AFTER_READ:-false}
       UPLOAD_SEND_TIMEOUT_MS: ${UPLOAD_SEND_TIMEOUT_MS:-600000}
       OAUTH_MAX_CLIENTS: ${OAUTH_MAX_CLIENTS:-2000}
       OAUTH_REQUIRE_RESOURCE: ${OAUTH_REQUIRE_RESOURCE:-}
@@ -95,3 +104,5 @@ services:
 
 volumes:
   redis-data:
+  notifier-upload-data:
+  telegram-media:

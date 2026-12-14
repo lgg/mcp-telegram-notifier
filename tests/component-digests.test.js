@@ -51,6 +51,7 @@ test("independent component inputs and workflow job digests",t=>{
   change("docker-compose.coolify.yml","services:\n  telegram-notifier-mcp:\n    image: ghcr.io/lgg/mcp-telegram-notifier@sha256:"+"a".repeat(64)+"\n    restart: unless-stopped\n",["server"]);
   change("docker-compose.coolify.yml","services:\n  telegram-notifier-mcp:\n    image: ghcr.io/lgg/mcp-telegram-notifier@sha256:"+"b".repeat(64)+"\n    restart: unless-stopped\n",[]);
   change("docker-compose.coolify.yml","services:\n  telegram-notifier-mcp:\n    image: ghcr.io/lgg/mcp-telegram-notifier@sha256:"+"b".repeat(64)+"\n    restart: always\n",["server"]);
+  change("docker-compose.coolify-local.yml","include: [docker-compose.coolify.yml]\n",["server"]);
   change("README.md","docs",[]);
   change(".github/final-candidate-request.json","request",[]);
   change("protocol/README.md","docs",[]);

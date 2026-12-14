@@ -235,6 +235,19 @@ export function stateStoreStatus() {
 
 
 // Separate versioned namespace; existing OAuth keys are untouched.
+// Migration evidence is isolated by bot token fingerprint and exact local
+// origin. An uncertain logout cannot be silently retried by container restart.
+export function botApiMigrationStorage(identity) {
+  if(storeKind!=="redis")throw Error("Bot API migration requires durable Redis.");
+  const k=key("telegram","api-migration-v1",fingerprint(identity));
+  return {
+    read:()=>redisClient.get(k),
+    async compareAndSet(expected,next){
+      const script="local old=redis.call('GET',KEYS[1]); if (not old and ARGV[1]~='') or (old and old~=ARGV[1]) then return 0 end; redis.call('SET',KEYS[1],ARGV[2]); return 1";
+      return Number(await redisClient.eval(script,{keys:[k],arguments:[expected??"",next]}))===1;
+    }
+  };
+}
 const companionKey = key("companion", "v1", "state");
 export const companionStorage = {
   read: () => getJson(companionKey),

@@ -23,6 +23,8 @@ const child = spawn(process.execPath, ["main.js"], {
     CHATGPT_FILE_INPUT_ENABLED: "true",
     DIRECT_DOCUMENT_UPLOAD_ENABLED: "true",
     DOCUMENT_UPLOAD_ENABLED: "false",
+    UPLOAD_PERSISTENT_SPOOL: "false",
+    UPLOAD_FAILURE_TTL_SECONDS: "10800",
     DOCUMENT_UPLOAD_PRESET: "50mb",
     STATE_STORE: stateStore,
     REDIS_URL: process.env.REDIS_URL || "",

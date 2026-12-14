@@ -1,3 +1,35 @@
+import { open, realpath, lstat, unlink } from "node:fs/promises";
+import { constants } from "node:fs";
+import { isAbsolute, resolve, relative, sep } from "node:path";
+import { Readable } from "node:stream";
+
+// Only provider-returned files in the dedicated local media volume can be
+// opened. Session databases, HTTP temporary files and arbitrary paths are
+// outside this root. Reject symlinks and check the exact inode before cleanup.
+export async function readLocalReplyFile({path,root,expected,max,signal,deleteAfterRead=false}){
+  if(typeof root!=="string"||!isAbsolute(root)||resolve(root)==="/"||typeof path!=="string"||!isAbsolute(path)||path.length>2048||
+      !Number.isSafeInteger(expected)||expected<1||expected>max)throw Error("Invalid local reply file.");
+  const base=await realpath(root),resolved=resolve(path),rel=relative(base,resolved);
+  if(base!==resolve(root)||resolved!==path||!rel||rel===".."||rel.startsWith(".."+sep)||isAbsolute(rel)||await realpath(resolved)!==resolved)throw Error("Invalid local reply file path.");
+  // Upstream stores media in per-bot subdirectories. Never delete
+  // auxiliary files at the root or temporary directories.
+  if(rel.split(sep).length<3||rel.split(sep).some(x=>x==="temp"||x==="tmp"))throw Error("Unexpected local media path.");
+  const handle=await open(resolved,constants.O_RDONLY|constants.O_NOFOLLOW);
+  try{
+    const stat=await handle.stat();
+    if(!stat.isFile()||stat.size!==expected)throw Error("Local reply file size mismatch.");
+    const stream=handle.createReadStream({autoClose:false,highWaterMark:65536,signal});
+    const bytes=await readReplyFile(new Response(Readable.toWeb(stream),{headers:{"content-length":String(stat.size)}}),expected,max);
+    if(deleteAfterRead){
+      try{
+        const current=await lstat(resolved);
+        if(current.isFile()&&!current.isSymbolicLink()&&current.ino===stat.ino&&current.dev===stat.dev&&current.size===stat.size)await unlink(resolved);
+      }catch{/* Upstream optimizer remains responsible for unremoved cache entries. */}
+    }
+    return bytes;
+  }finally{await handle.close();}
+}
+
 // Bounded binary download; only the trusted Telegram transport calls this.
 export async function readReplyFile(response,expected,max){
   if(!Number.isSafeInteger(expected)||expected<1||expected>max||!response.ok||!response.body){await response.body?.cancel().catch(()=>{});throw Error("Invalid reply file response.");}
