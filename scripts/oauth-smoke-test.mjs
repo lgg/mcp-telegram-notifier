@@ -242,6 +242,19 @@ try {
     throw new Error(`Unexpected initialize response: ${JSON.stringify(init)}`);
   }
 
+  const listed = await postMcp({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }, refreshResponse.access_token);
+  const native = listed.result?.tools?.find(tool => tool.name === "send_chatgpt_file");
+  if (JSON.stringify(native?._meta?.["openai/fileParams"]) !== '["file"]') throw Error("Native ChatGPT file metadata missing.");
+  const shape = native.inputSchema?.properties?.file;
+  if (!shape?.properties || !["download_url","file_id","mime_type","file_name"].every(k => shape.properties[k]?.type === "string") ||
+      JSON.stringify([...shape.required].sort()) !== '["download_url","file_id"]' ||
+      shape.additionalProperties !== false || !native.inputSchema.required.includes("file")) throw Error("Native ChatGPT file schema mismatch.");
+  const old = listed.result.tools.find(t => t.name === "send_document");
+  if (!old?.inputSchema?.properties?.file?.properties?.data_base64 || !old.inputSchema.properties.file.properties.url || old._meta?.["openai/fileParams"]) throw Error("Legacy document contract changed.");
+  const caps = await postMcp({ jsonrpc: "2.0", id: 3, method: "tools/call", params: {name:"get_file_transport_capabilities",arguments:{}} }, refreshResponse.access_token);
+  if (!caps.result?.structuredContent?.native_chatgpt_file_enabled || caps.result.structuredContent.max_native_chatgpt_file_bytes !== 50_000_000) throw Error("Native file capabilities missing.");
+  const rejected = await postMcp({ jsonrpc: "2.0", id: 4, method: "tools/call", params: {name:"send_chatgpt_file",arguments:{file:{download_url:"https://127.0.0.1/secret",file_id:"file_fixture"}}} }, refreshResponse.access_token);
+  if (!rejected.result?.isError) throw Error("Unsafe attachment accepted.");
   console.log(`oauth smoke ok (${stateStore})`);
 } finally {
   child.kill("SIGTERM");

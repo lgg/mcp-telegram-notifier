@@ -66,3 +66,44 @@ test("abort and uncertain delivery remove spool and never expose signed URLs", a
   await assert.rejects(withChatgptFile({ ...options, spoolBase, fetchImpl: async () => { throw Error(file.download_url); }, deliver: () => assert.fail("unexpected delivery") }), error => !error.message.includes("signature") && !error.message.includes("secret"));
   await assert.rejects(withChatgptFile({ ...options, spoolBase, fetchImpl: async () => new Response(stream(100)), deliver: async () => { throw Error("provider timed out"); } }), /Inspect Telegram before retrying/);
 }));
+
+test("native spool reaches real multipart HTTP transport with unchanged bytes", async () => fixture(async spoolBase => {
+  const { createServer } = await import("node:http");
+  const { once } = await import("node:events");
+  const { deliverDocument } = await import("../src/document-delivery.js");
+  const expected = createHash("sha256");
+  for (let remaining = size; remaining; remaining -= Math.min(chunk.length, remaining)) expected.update(chunk.subarray(0, Math.min(chunk.length, remaining)));
+  const expectedHash = expected.digest("hex");
+  let received = false;
+  const server = createServer(async (req, res) => {
+    try {
+      const boundary = req.headers["content-type"].split("boundary=")[1];
+      let header = Buffer.alloc(0), parsed = false, tail = Buffer.alloc(0), total = 0, bodyBytes = 0;
+      const actual = createHash("sha256");
+      const ending = Buffer.from("\r\n--" + boundary + "--\r\n");
+      for await (const part of req) {
+        total += part.length;
+        let payload = part;
+        if (!parsed) {
+          header = Buffer.concat([header, part]);
+          const start = header.indexOf('name="document"; filename="video.mp4"');
+          const delimiter = start >= 0 ? header.indexOf("\r\n\r\n",start) : -1;
+          if (delimiter < 0) { assert.ok(header.length < 65536); continue; }
+          payload = header.subarray(delimiter + 4); parsed = true;
+        }
+        const combined = Buffer.concat([tail,payload]);
+        const end = Math.max(0,combined.length-ending.length);
+        actual.update(combined.subarray(0,end)); bodyBytes += end; tail=combined.subarray(end);
+      }
+      assert.equal(total, Number(req.headers["content-length"]));
+      assert.equal(bodyBytes,size); assert.deepEqual(tail,ending); assert.equal(actual.digest("hex"),expectedHash);
+      received = true;
+      res.setHeader("content-type","application/json"); res.end(JSON.stringify({ok:true,message_id:7}));
+    } catch { res.writeHead(500); res.end(); }
+  });
+  server.listen(0,"127.0.0.1"); await once(server,"listening");
+  try {
+    const result = await withChatgptFile({...options,spoolBase,fetchImpl:async()=>new Response(stream(size)),deliver:upload=>deliverDocument({endpoint:"http://127.0.0.1:"+server.address().port+"/sendDocument",upload,fields:{chat_id:"123"},signal:upload.signal,parseResponse:async response=>{assert.equal(response.status,200);return response.json();}})});
+    assert.equal(result.message_id,7);assert.equal(received,true);
+  } finally {server.closeAllConnections();await new Promise(resolve=>server.close(resolve));}
+}));
