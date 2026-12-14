@@ -1,4 +1,4 @@
-import { randomBytes, createHash } from "node:crypto";
+import { randomBytes, createHash, timingSafeEqual } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createWriteStream } from "node:fs";
 import { tmpdir } from "node:os";
@@ -29,7 +29,7 @@ export class UploadStore {
     this.#timer.unref();
   }
   get reservedBytes() { return this.#reserved; }
-  create(owner, { filename, mimeType, size, sha256 }) {
+  create(owner, { filename, mimeType, size, sha256, grantTtlMs }) {
     if (!this.#dir || this.#closed) throw new UploadError(503, "Uploads unavailable.");
     if (!Number.isSafeInteger(size) || size < 1 || size > this.maxBytes) throw new UploadError(413, "Document exceeds upload limit.");
     if (!/^[a-f0-9]{64}$/i.test(sha256 || "")) throw new UploadError(400, "A SHA-256 checksum is required.");
@@ -37,18 +37,28 @@ export class UploadStore {
     try { name = safeUploadName(filename); mime = safeUploadMime(mimeType); } catch { throw new UploadError(400, "Invalid filename or MIME type."); }
     if (this.#entries.size >= this.maxSessions || this.#reserved + size > this.quotaBytes ||
         [...this.#entries.values()].filter(e => e.owner === owner && e.reserved).length >= this.perOwner) throw new UploadError(429, "Upload quota exhausted; cancel or wait for expiry.");
+    if (grantTtlMs !== undefined && (!Number.isSafeInteger(grantTtlMs) || grantTtlMs < 1)) throw new UploadError(400, "Invalid grant lifetime.");
     const id = randomBytes(24).toString("hex");
     const e = { id, owner, filename: name, mimeType: mime, size, sha256: sha256.toLowerCase(), expiresAt: this.now() + this.ttlMs, received: 0, state: "pending", reserved: true, path: join(this.#dir, id) };
+    let grant;
+    if (grantTtlMs !== undefined) {
+      grant = randomBytes(32).toString("base64url");
+      e.delegated = true;
+      e.grantHash = createHash("sha256").update(grant).digest();
+      e.grantExpiresAt = Math.min(e.expiresAt, this.now() + grantTtlMs);
+    }
     this.#entries.set(id, e);
     this.#reserved += size;
-    return this.#view(e);
+    return { ...this.#view(e), ...(grant ? { upload_token: grant, grant_expires_at: new Date(e.grantExpiresAt).toISOString() } : {}) };
   }
   #find(owner, id, permitExpired = false) {
     const e = this.#entries.get(id);
     if (!e || e.owner !== owner || (!permitExpired && e.expiresAt <= this.now())) throw new UploadError(404, "Upload not found or expired.");
     return e;
   }
-  #view(e) { return { upload_id: e.id, filename: e.filename, mime_type: e.mimeType, bytes: e.size, received_bytes: e.received, state: e.state, expires_at: new Date(e.expiresAt).toISOString(), ...(e.cleanupPending?{cleanup_pending:true}:{}) }; }
+  #view(e) { return { upload_id: e.id, filename: e.filename, mime_type: e.mimeType, bytes: e.size, received_bytes: e.received, state: e.state, expires_at: new Date(e.expiresAt).toISOString(), ...(e.cleanupPending?{cleanup_pending:true}:{}),
+    ...(e.delegated && e.verified ? { verified_sha256: e.sha256 } : {}),
+    ...(e.delegated && e.receipt ? { receipt: e.receipt } : {}) }; }
   status(owner, id) { return this.#view(this.#find(owner, id)); }
   async #release(e) {
     if (!e.reserved) return;
@@ -56,11 +66,28 @@ export class UploadStore {
     delete e.cleanupPending;
     if (e.reserved) { e.reserved = false; this.#reserved -= e.size; }
   }
+  async putDelegated(id, grant, req) {
+    // All invalid, expired or consumed grants fail identically. A grant is
+    // write-only for one reserved upload and cannot authorize any MCP call.
+    const e = this.#entries.get(id);
+    if (!e?.grantHash || e.state !== "pending" || e.expiresAt <= this.now() || e.grantExpiresAt <= this.now() ||
+        typeof grant !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(grant) ||
+        !timingSafeEqual(e.grantHash, createHash("sha256").update(grant).digest())) {
+      throw new UploadError(401, "Invalid or expired upload grant.");
+    }
+    // A grant can start only once. No async gap between authorization and
+    // claiming the entry; malformed length is rejected before the claim.
+    const declared = req.headers?.["content-length"];
+    if (declared !== undefined && (!/^\d+$/.test(String(declared)) || Number(declared) !== e.size)) throw new UploadError(400, "Content-Length must match the declared size.");
+    delete e.grantHash;
+    return this.put(e.owner, id, req);
+  }
   async put(owner, id, req) {
     const e = this.#find(owner, id);
     if (e.state !== "pending") throw new UploadError(409, "Upload is not pending.");
     const declared = req.headers?.["content-length"];
     if (declared !== undefined && (!/^\d+$/.test(String(declared)) || Number(declared) !== e.size)) throw new UploadError(400, "Content-Length must match the declared size.");
+    delete e.grantHash;
     e.state = "uploading";
     e.controller = new AbortController();
     const timer = setTimeout(() => e.controller.abort(), Math.max(1, e.expiresAt - this.now()));
@@ -76,6 +103,7 @@ export class UploadStore {
         await pipeline(req, meter, createWriteStream(e.path, { flags: "wx", mode: 0o600 }), { signal: e.controller.signal });
         if (e.received !== e.size || hash.digest("hex") !== e.sha256) throw new UploadError(422, "Size or checksum mismatch.");
         if (e.controller.signal.aborted || this.now() >= e.expiresAt) throw new UploadError(410, "Upload expired.");
+        e.verified = true;
         e.state = "ready";
         return this.#view(e);
       } catch (error) {
@@ -98,6 +126,9 @@ export class UploadStore {
       try {
         const result = await fn({ path: e.path, filename: e.filename, mimeType: e.mimeType, size: e.size, signal: e.controller.signal });
         e.state = "sent";
+        if (e.delegated && result?.ok === true && Number.isSafeInteger(result.message_id)) {
+          e.receipt = Object.fromEntries(["ok", "chat_id", "message_id", "date", "file_id", "file_name"].filter(k => result[k] !== undefined).map(k => [k, result[k]]));
+        }
         return result;
       } catch {
         e.state = "delivery_unknown";
@@ -115,6 +146,7 @@ export class UploadStore {
     const e = this.#find(owner, id);
     if (e.state === "sending") throw new UploadError(409, "Delivery already in progress; cancellation cannot be guaranteed.");
     if (e.task) { e.controller?.abort(); await e.task.catch(() => {}); }
+    delete e.grantHash;
     if (["pending", "ready", "uploading"].includes(e.state)) e.state = "cancelled";
     try{await this.#release(e);}catch{e.cleanupPending=true;}
     return this.#view(e);

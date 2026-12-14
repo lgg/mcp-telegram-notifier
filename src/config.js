@@ -50,6 +50,10 @@ export const TELEGRAM_API_MODE = env("TELEGRAM_API_MODE", "cloud");
 export const TELEGRAM_API_BASE = telegramBase(TELEGRAM_API_MODE, env("TELEGRAM_API_BASE_URL", ""));
 export const DOCUMENT_CAPABILITIES = telegramCapabilities(TELEGRAM_API_MODE, env("DOCUMENT_UPLOAD_PRESET", "50mb"));
 export const DOCUMENT_UPLOAD_ENABLED = boolEnv("DOCUMENT_UPLOAD_ENABLED", false);
+// Direct grants are only issued to an authenticated MCP principal. They do
+// not enable the separate legacy OAuth-authenticated raw upload interface.
+export const DIRECT_DOCUMENT_UPLOAD_ENABLED = MCP_AUTH_MODE !== "noauth" && boolEnv("DIRECT_DOCUMENT_UPLOAD_ENABLED", true);
+export const DIRECT_UPLOAD_GRANT_TTL_SECONDS = clamp(numberEnv("DIRECT_UPLOAD_GRANT_TTL_SECONDS", 300), 30, 600);
 export const CHATGPT_FILE_INPUT_ENABLED = MCP_AUTH_MODE !== "noauth" && boolEnv("CHATGPT_FILE_INPUT_ENABLED", true);
 export const CHATGPT_FILE_MAX_BYTES = Math.min(50_000_000, DOCUMENT_CAPABILITIES.documentBytes);
 export const CHATGPT_FILE_DOWNLOAD_TIMEOUT_MS = clamp(numberEnv("CHATGPT_FILE_DOWNLOAD_TIMEOUT_MS", 120000), 1000, 600000);
