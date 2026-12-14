@@ -42,7 +42,16 @@ const mock=createServer(async(req,res)=>{
         assert.equal(body.length,Number(req.headers["content-length"]));assert.ok(body.length>128);
         assert.match(String(req.headers["content-type"]),/^multipart\/form-data; boundary=/);
       }
-      media.push({method,json,bytes:body.length});
+      let fileSha256,fileBytes;
+      if(!json&&body.includes(Buffer.from('filename="direct-large.mp4"'))){
+        const headerStart=body.indexOf(Buffer.from('filename="direct-large.mp4"'));
+        const start=body.indexOf(Buffer.from("\r\n\r\n"),headerStart)+4;
+        const boundary=String(req.headers["content-type"]).split("boundary=")[1];
+        const end=body.lastIndexOf(Buffer.from("\r\n--"+boundary+"--\r\n"));
+        assert.ok(start>headerStart&&end>start);
+        const file=body.subarray(start,end);fileSha256=sha(file);fileBytes=file.length;
+      }
+      media.push({method,json,bytes:body.length,fileSha256,fileBytes});
       if(method==="sendDocument")documents++;
       result={chat:{id:123},message_id:++seq,date:1,...(kind==="document"?{document:{file_id:"fixture_document_ref"}}:{photo:[{file_id:"fixture_photo_ref"}]})};
     }else{
@@ -417,6 +426,32 @@ try{
   cfg=await tool("revoke_companion_device",{device_id:deviceId,revision:cfg.revision});
   assert.ok(!cfg.devices.some(d=>d.id===deviceId));
   assert.equal((await fetch(base+"/companion/v1/events",{headers:{authorization:"Bearer "+pair.token}})).status,401);
+  // Exercise an actual HTTP upload and actual Telegram multipart client at
+  // the size of the original remote video, independently of ChatGPT file IDs.
+  const largeBytes=Buffer.alloc(28_344_181,0x6a);
+  const largeSha=sha(largeBytes);
+  const directUpload=await tool("create_direct_document_upload",{filename:"direct-large.mp4",mime_type:"video/mp4",size_bytes:largeBytes.length,sha256:largeSha});
+  assert.equal(directUpload.upload_url,publicUrl+"/uploads/"+directUpload.upload_id);
+  const directUrl=base+"/uploads/"+directUpload.upload_id;
+  const directHeaders={authorization:"Upload "+directUpload.upload_token,"content-type":"application/octet-stream"};
+  assert.equal((await fetch(directUrl,{method:"DELETE",headers:directHeaders})).status,401);
+  const put=await fetch(directUrl,{method:"PUT",headers:directHeaders,body:largeBytes});
+  assert.equal(put.status,200);
+  const putResult=await put.json();
+  assert.equal(putResult.verified_sha256,largeSha);
+  assert.equal(putResult.received_bytes,largeBytes.length);
+  assert.equal((await fetch(directUrl,{method:"PUT",headers:directHeaders,body:Buffer.from("x")})).status,401);
+  const readyDirect=await tool("get_document_upload",{upload_id:directUpload.upload_id});
+  assert.equal(readyDirect.state,"ready");assert.equal(readyDirect.verified_sha256,largeSha);
+  const beforeDirect=documents;
+  const directReceipt=await tool("send_uploaded_document",{upload_id:directUpload.upload_id});
+  assert.equal(documents,beforeDirect+1);
+  assert.equal(media.at(-1).method,"sendDocument");
+  assert.equal(media.at(-1).fileSha256,largeSha);
+  assert.equal(media.at(-1).fileBytes,largeBytes.length);
+  const sentDirect=await tool("get_document_upload",{upload_id:directUpload.upload_id});
+  assert.equal(sentDirect.state,"sent");assert.equal(sentDirect.receipt.message_id,directReceipt.message_id);
+  await tool("send_uploaded_document",{upload_id:directUpload.upload_id},true);assert.equal(documents,beforeDirect+1);
   const report=metrics.report();assert.equal(report.evaluations.length,12);
   console.log("AUDIT_FIXTURE_METRICS "+JSON.stringify(report));
   console.log("Additional actual SDK media, upload, native management, notification, correlation and historical import scenarios passed");
