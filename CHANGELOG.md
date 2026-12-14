@@ -1,5 +1,12 @@
 # Changelog
 
+## Server 1.0.7
+
+- Preserve checksum-verified staged uploads after failed Telegram delivery for configurable explicit retry (default 3 hours). Never retry automatically after uncertain delivery; require duplicate-risk acknowledgement. Use owner-scoped list, status, cancellation and retry.
+- Keep a private persistent upload journal and spool in the Compose deployment; restore verified retained files after ordinary restarts, recover interrupted sends as uncertain and remove incomplete/orphaned uploads. Delete bytes on confirmed send, cancellation or expiry.
+- Add an optional private Local Bot API Compose configuration, with separate media and session volumes, no published API port and runtime-only application credentials. Cloud deployments do not require Telegram application credentials. Support safe local absolute getFile paths for existing bounded reply attachments.
+- Add a deliberately opt-in cloud-to-local migration that verifies the local gateway before cloud logout, persists logout evidence and checks exact bot identity. Never automatically fall back to cloud or repeat an uncertain logout.
+
 ## Server 1.0.6
 
 - Add authenticated, content-bound direct computer-to-Notifier document upload grants. A short-lived, single-use write-only credential permits an exact HTTPS PUT; the originating MCP principal alone can inspect, cancel or send the uploaded file. The existing private bounded spool checks exact size and SHA-256 before Telegram delivery.

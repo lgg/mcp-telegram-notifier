@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {Readable} from "node:stream";
 import {documentMultipart,telegramCapabilities} from "../src/telegram-transport.js";
 const MiB=1024**2;
-for(const size of [15*MiB,50_000_000,512*MiB,1024*MiB]){
+for(const size of [15*MiB,50_000_000,512*MiB,1024*MiB,2_000_000_000]){
   test("synthetic streaming multipart "+size+" bytes",{timeout:30000},async()=>{
     const chunk=Buffer.alloc(64*1024,0x5a);
     let consumed=0;

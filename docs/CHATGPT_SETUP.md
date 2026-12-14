@@ -23,3 +23,7 @@ Refresh the connector tools after deployment. Select an actual ChatGPT attachmen
 ## Remote computer → Notifier → Telegram (server 1.0.6)
 
 When a remote MCP-controlled computer holds the original file, do not export it into ChatGPT just to send it elsewhere. Read its exact size and SHA-256, call `create_direct_document_upload`, then use the authorized source computer's HTTPS client to PUT the bytes to the returned Notifier upload URL using the one-use `Authorization: Upload <upload_token>` header and `Content-Type: application/octet-stream`. Do not redirect, expose the source file publicly, or transfer the Telegram bot token or MCP OAuth token. Confirm `get_document_upload` reports ready and the verified SHA-256 matches. Call `send_uploaded_document` once; check status on uncertain responses. After a server upgrade, refresh tools. Native ChatGPT attachment and legacy transport remain available independently.
+
+## Retained failed direct uploads (server 1.0.7)
+
+Use `list_document_uploads` or `get_document_upload` to locate a retained verified file, then `retry_uploaded_document` using its original ID, without sending bytes again. The default failure window is 3 hours and restarts after each failed attempt. When delivery is uncertain, inspect Telegram and ask the user to confirm duplicate risk before setting `confirm_delivery_unknown=true`. Successful delivery removes the file immediately; incomplete, cancelled or expired uploads are cleaned automatically. No provider token is stored in the upload journal.
