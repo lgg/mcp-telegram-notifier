@@ -6,7 +6,7 @@ import { Readable } from "node:stream";
 // Only provider-returned files in the dedicated local media volume can be
 // opened. Session databases, HTTP temporary files and arbitrary paths are
 // outside this root. Reject symlinks and check the exact inode before cleanup.
-export async function readLocalReplyFile({path,root,expected,max,signal,deleteAfterRead=false}){
+export async function openLocalReplyFile({path,root,expected,max}){
   if(typeof root!=="string"||!isAbsolute(root)||resolve(root)==="/"||typeof path!=="string"||!isAbsolute(path)||path.length>2048||
       !Number.isSafeInteger(expected)||expected<1||expected>max)throw Error("Invalid local reply file.");
   const base=await realpath(root),resolved=resolve(path),rel=relative(base,resolved);
@@ -18,14 +18,22 @@ export async function readLocalReplyFile({path,root,expected,max,signal,deleteAf
   try{
     const stat=await handle.stat();
     if(!stat.isFile()||stat.size!==expected)throw Error("Local reply file size mismatch.");
-    const stream=handle.createReadStream({autoClose:false,highWaterMark:65536,signal});
-    const bytes=await readReplyFile(new Response(Readable.toWeb(stream),{headers:{"content-length":String(stat.size)}}),expected,max);
-    if(deleteAfterRead){
+    const cleanup=async()=>{
       try{
         const current=await lstat(resolved);
-        if(current.isFile()&&!current.isSymbolicLink()&&current.ino===stat.ino&&current.dev===stat.dev&&current.size===stat.size)await unlink(resolved);
-      }catch{/* Upstream optimizer remains responsible for unremoved cache entries. */}
-    }
+        if(current.isFile()&&!current.isSymbolicLink()&&current.ino===stat.ino&&current.dev===stat.dev&&current.size===stat.size&&current.mtimeMs===stat.mtimeMs){await unlink(resolved);return true;}
+      }catch(error){if(error.code==="ENOENT")return true;}
+      return false;
+    };
+    return {handle,stat,cleanup};
+  }catch(error){await handle.close();throw error;}
+}
+export async function readLocalReplyFile({path,root,expected,max,signal,deleteAfterRead=false}){
+  const {handle,stat,cleanup}=await openLocalReplyFile({path,root,expected,max});
+  try{
+    const stream=handle.createReadStream({autoClose:false,highWaterMark:65536,signal});
+    const bytes=await readReplyFile(new Response(Readable.toWeb(stream),{headers:{"content-length":String(stat.size)}}),expected,max);
+    if(deleteAfterRead)await cleanup();
     return bytes;
   }finally{await handle.close();}
 }

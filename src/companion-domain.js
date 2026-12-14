@@ -7,7 +7,7 @@ export const PROTOCOL_VERSION = 1;
 export const TYPES = ["notification", "confirmation", "choice", "text"];
 const MAX_EVENTS = 512, MAX_DEVICES = 32, MAX_INVITES = 16, MAX_GROUPS = 32, MAX_PROFILES = 32;
 const DAY = 86400000;
-import { REPLY_LIMITS, REPLY_MAX_PARTS, REPLY_MAX_FILE_BYTES, REPLY_MAX_TOTAL_BYTES, REPLY_MAX_TEXT } from "./reply-limits.js";
+import { REPLY_LIMITS, REPLY_MAX_PARTS, REPLY_MAX_FILE_BYTES, REPLY_MAX_TOTAL_BYTES, REPLY_MAX_TEXT, REPLY_METADATA_MAX_FILE_BYTES, REPLY_METADATA_MAX_TOTAL_BYTES } from "./reply-limits.js";
 export { REPLY_MAX_PARTS, REPLY_MAX_FILE_BYTES, REPLY_MAX_TOTAL_BYTES, REPLY_MAX_TEXT };
 export class DomainError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -270,7 +270,7 @@ function buildReplyPart(input){
   if(input.attachment!==undefined){
     const a=input.attachment;
     if(!a||!["photo","document","voice","audio"].includes(a.kind)||typeof a.file_id!=="string"||!/^[A-Za-z0-9_-]{1,512}$/.test(a.file_id))fail(400,"Invalid attachment.");
-    const size=integer(a.size,1,REPLY_MAX_FILE_BYTES,"attachment size");
+    const size=integer(a.size,1,REPLY_METADATA_MAX_FILE_BYTES,"attachment size");
     const filename=a.kind==="photo"?"photo.jpg":checkText(a.filename??(a.kind==="voice"?"voice.ogg":a.kind==="audio"?"audio.bin":"document.bin"),180,"filename").replace(/[\\/\u0000-\u001f\u007f]/g,"_");
     if(filename==="."||filename===".."||hasSecret(filename))fail(400,"Invalid attachment filename.");
     const mime_type=a.kind==="photo"?"image/jpeg":typeof a.mime_type==="string"&&/^[a-zA-Z0-9.+-]+\/[a-zA-Z0-9.+-]+$/.test(a.mime_type)&&a.mime_type.length<=120?a.mime_type.toLowerCase():"application/octet-stream";
@@ -284,7 +284,7 @@ function appendCollectedPart(e,part){
   const parts=e.telegram.collection.parts;
   if(parts.some(p=>p.message_id===part.message_id))return false;
   if(parts.length>=REPLY_MAX_PARTS)fail(429,"Reply part limit reached. Finish this response.");
-  if(parts.reduce((sum,p)=>sum+(p.attachment?.size??0),0)+(part.attachment?.size??0)>REPLY_MAX_TOTAL_BYTES)fail(429,"Total reply attachment size exceeded.");
+  if(parts.reduce((sum,p)=>sum+(p.attachment?.size??0),0)+(part.attachment?.size??0)>REPLY_METADATA_MAX_TOTAL_BYTES)fail(429,"Total reply attachment size exceeded.");
   if(parts.reduce((sum,p)=>sum+(p.text?.length??0),0)+(part.text?.length??0)>REPLY_MAX_TEXT)fail(429,"Total reply text limit exceeded.");
   parts.push(part);e.revision++;return true;
 }

@@ -211,8 +211,8 @@ export async function telegramWebhook(req,res){
       if(!msg||msg.is_automatic_forward||msg.sender_chat||msg.from?.is_bot||(!reply&&msg.chat?.type!=="private")||(reply&&String(reply.from?.id)!==botId))throw new DomainError(403,"Invalid reply.");
       if(!TELEGRAM_DECISION_MAKER_IDS.includes(String(msg.from?.id)))throw new DomainError(403,"Unauthorized response.");
       try{sanitizeAndAuthorizeChatId(String(msg.chat.id));}catch{throw new DomainError(403,"Unauthorized response.");}
-      const photo=Array.isArray(msg.photo)?msg.photo.at(-1):undefined,doc=msg.document,audio=msg.voice??msg.audio;
-      const attachment=photo?{kind:"photo",file_id:photo.file_id,size:photo.file_size}:doc?{kind:"document",file_id:doc.file_id,size:doc.file_size,filename:doc.file_name,mime_type:doc.mime_type}:audio?{kind:msg.voice?"voice":"audio",file_id:audio.file_id,size:audio.file_size,filename:audio.file_name,mime_type:audio.mime_type,duration_seconds:audio.duration}:undefined;
+      const photo=Array.isArray(msg.photo)?msg.photo.at(-1):undefined,doc=msg.document??msg.video??msg.animation,audio=msg.voice??msg.audio;
+      const attachment=photo?{kind:"photo",file_id:photo.file_id,size:photo.file_size}:doc?{kind:"document",file_id:doc.file_id,size:doc.file_size,filename:doc.file_name??(msg.video?"video.mp4":msg.animation?"animation.mp4":undefined),mime_type:doc.mime_type}:audio?{kind:msg.voice?"voice":"audio",file_id:audio.file_id,size:audio.file_size,filename:audio.file_name,mime_type:audio.mime_type,duration_seconds:audio.duration}:undefined;
       input={chat_id:String(msg.chat.id),sender_id:String(msg.from?.id),message_id:reply?.message_id,unbound:!reply,bot_id:botId,kind:"text",value:typeof msg.text==="string"?msg.text:attachment?msg.caption:undefined,part_message_id:msg.message_id,forwarded:Boolean(msg.forward_origin),forward_origin:msg.forward_origin,media_group_id:msg.media_group_id,entities:typeof msg.text==="string"?msg.entities:msg.caption_entities,...(attachment?{attachment}:{})};
     }
     const e=await companions.execute({op:"telegram_answer",input:{...input,update_id:update.update_id}},actor);

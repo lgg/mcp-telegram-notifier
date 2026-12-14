@@ -14,3 +14,12 @@ export function replyLimits(env=process.env){
 }
 export const REPLY_LIMITS=replyLimits();
 export const REPLY_MAX_FILE_BYTES=REPLY_LIMITS.max_file_bytes,REPLY_MAX_TOTAL_BYTES=REPLY_LIMITS.max_total_bytes;
+
+export function streamedReplyLimits(env=process.env){
+  const enabled=env.TELEGRAM_API_MODE==="local"&&Boolean(env.TELEGRAM_LOCAL_FILES_ROOT);
+  const file=enabled?bounded(env,"REPLY_STREAM_MAX_FILE_BYTES",2000000000,20000000,4000000000):0;
+  return Object.freeze({enabled,max_file_bytes:file,max_total_bytes:enabled?bounded(env,"REPLY_STREAM_MAX_TOTAL_BYTES",Math.max(file,4000000000),file,8000000000):0});
+}
+export const REPLY_STREAM_LIMITS=streamedReplyLimits();
+export const REPLY_METADATA_MAX_FILE_BYTES=Math.max(REPLY_MAX_FILE_BYTES,REPLY_STREAM_LIMITS.max_file_bytes);
+export const REPLY_METADATA_MAX_TOTAL_BYTES=Math.max(REPLY_MAX_TOTAL_BYTES,REPLY_STREAM_LIMITS.max_total_bytes);

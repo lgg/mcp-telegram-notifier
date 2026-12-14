@@ -9,7 +9,8 @@ import { handleOAuthAuthorize, handleOAuthRegister, handleOAuthToken, oauthMetad
 import { closeStateStore, initStateStore, stateStoreKind, botApiMigrationStorage } from "./src/state-store.js";
 import { TELEGRAM_MIGRATE_FROM_CLOUD, TELEGRAM_API_BASE, TELEGRAM_BOT_TOKEN } from "./src/config.js";
 import { migrateFromCloud } from "./src/bot-api-migration.js";
-import { uploads, handleUploadHttp } from "./src/uploads.js";
+import { uploads, handleUploadHttp, transferRetention } from "./src/uploads.js";
+import { handleReplyDownload,startReplyDownloadCleanup,replyDownloads } from "./src/reply-downloads.js";
 import { companionHttp, stopCompanions } from "./src/companion-service.js";
 import { telegramWebhook, startInteractiveMaintenance } from "./src/telegram-interactive.js";
 
@@ -32,6 +33,7 @@ const httpServer = createServer({ maxHeaderSize: 16384, headersTimeout: 15000, r
   try {
     const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
     const corsHeaders = getCorsHeaders(req);
+    if (url.pathname.startsWith("/reply-downloads/")) return await handleReplyDownload(req,res,url.pathname);
     if (url.pathname.startsWith("/uploads/")) return await handleUploadHttp(req, res, url.pathname);
     if (!req.complete) {
       const deadline = setTimeout(() => { if (!req.complete) req.destroy(); }, 120000);
@@ -76,6 +78,7 @@ async function shutdown(signal) {
   if(stopping)return;stopping=true;
   log("info", `${signal} received, shutting down`);
   stopCompanions();
+  stopReplyDownloadCleanup();
   stopInteractiveMaintenance();
   const deadline=setTimeout(()=>{httpServer.closeAllConnections();process.exit(1);},15000);deadline.unref();
   httpServer.close(async () => {
@@ -95,6 +98,10 @@ if(TELEGRAM_MIGRATE_FROM_CLOUD){
   log("info","Local Bot API migration confirmed.");
 }
 const stopInteractiveMaintenance=await startInteractiveMaintenance();
+await transferRetention.init();
+replyDownloads.retentionMs=()=>transferRetention.get().failure_ttl_seconds*1000;
+replyDownloads.grantMs=()=>transferRetention.get().grant_ttl_seconds*1000;
+const stopReplyDownloadCleanup=startReplyDownloadCleanup();
 await uploads?.init();
 httpServer.listen(PORT, HOST, () => log("info", "server started", { service: APP_NAME, version: APP_VERSION, url: `http://${HOST}:${PORT}${MCP_PATH}`, auth_mode: MCP_AUTH_MODE, public_base_url_configured: Boolean(PUBLIC_BASE_URL) }));
 process.on("SIGTERM", () => { void shutdown("SIGTERM"); });

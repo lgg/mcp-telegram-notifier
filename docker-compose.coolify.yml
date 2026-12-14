@@ -1,7 +1,7 @@
 services:
   telegram-notifier-mcp:
     # Release promotion replaces only this digest after successful final CI.
-    image: ghcr.io/lgg/mcp-telegram-notifier@sha256:157030a0d865809f1d63e8a35da21bf450e328efbd13515a8c1a780dc1d1629e
+    image: ghcr.io/lgg/mcp-telegram-notifier@sha256:75de3c5c926588c6a4807a82329aed8c18f0b68b8891b444d0bb9e777a399822
     restart: unless-stopped
     volumes:
       - notifier-upload-data:/app/notifier-upload-spool
@@ -64,6 +64,8 @@ services:
       UPLOAD_MIN_FREE_BYTES: ${UPLOAD_MIN_FREE_BYTES:-536870912}
       TELEGRAM_LOCAL_FILES_ROOT: ${TELEGRAM_LOCAL_FILES_ROOT:-}
       TELEGRAM_LOCAL_DELETE_AFTER_READ: ${TELEGRAM_LOCAL_DELETE_AFTER_READ:-false}
+      REPLY_STREAM_MAX_FILE_BYTES: ${REPLY_STREAM_MAX_FILE_BYTES:-2000000000}
+      REPLY_STREAM_MAX_TOTAL_BYTES: ${REPLY_STREAM_MAX_TOTAL_BYTES:-4000000000}
       UPLOAD_SEND_TIMEOUT_MS: ${UPLOAD_SEND_TIMEOUT_MS:-600000}
       OAUTH_MAX_CLIENTS: ${OAUTH_MAX_CLIENTS:-2000}
       OAUTH_REQUIRE_RESOURCE: ${OAUTH_REQUIRE_RESOURCE:-}

@@ -123,8 +123,15 @@ try{
   await db.set(prefix+"oauth:refresh:"+sha(refresh),JSON.stringify(record),{EX:3600});
   await start();
   const discovered=(await call("tools/list")).tools;
-  assert.equal(new Set(discovered.map(t=>t.name)).size,48);
+  assert.equal(new Set(discovered.map(t=>t.name)).size,50);
   assert.ok(discovered.some(t=>t.name==="retry_uploaded_document"));
+  assert.ok(!discovered.some(t=>t.name==="create_reply_download"),"Local stream must not appear in cloud mode");
+  const defaultRetention=await tool("get_transfer_retention_settings");
+  const changedRetention=await tool("set_transfer_retention_settings",{expected_revision:defaultRetention.revision,failure_ttl_seconds:21600});
+  assert.equal(changedRetention.failure_ttl_seconds,21600);
+  assert.equal((await tool("get_file_transport_capabilities")).upload_failure_ttl_seconds,21600);
+  await tool("set_transfer_retention_settings",{expected_revision:defaultRetention.revision,failure_ttl_seconds:60},true);
+  assert.equal((await tool("set_transfer_retention_settings",{expected_revision:changedRetention.revision,reset:true})).failure_ttl_seconds,10800);
   assert.ok(discovered.some(t=>t.name==="create_direct_document_upload"));
   assert.deepEqual(discovered.find(t=>t.name==="send_chatgpt_file")?._meta?.["openai/fileParams"],["file"]);
   assert.ok(discovered.some(t=>t.name==="create_confirmation_request"));
