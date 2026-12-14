@@ -23,6 +23,9 @@ import {
   TELEGRAM_MAX_PENDING,
   DOCUMENT_CAPABILITIES,
   DOCUMENT_UPLOAD_ENABLED,
+  CHATGPT_FILE_INPUT_ENABLED,
+  CHATGPT_FILE_MAX_BYTES,
+  CHATGPT_FILE_DOWNLOAD_TIMEOUT_MS,
   getExternalBaseUrl,
   MCP_PATH,
   OAUTH_ACCESS_TOKEN_TTL_SECONDS,
@@ -43,6 +46,7 @@ import { readRequestBody, writeJson, writeText } from "./http-utils.js";
 import { authorizedPrincipal, unauthorizedHeaders } from "./oauth.js";
 import { Admission, BodyLimitError , guardJsonStructure, JsonStructureError } from "./admission.js";
 import { uploads } from "./uploads.js";
+import { withChatgptFile } from "./chatgpt-file.js";
 import { UploadError } from "./upload-store.js";
 import { companions } from "./companion-service.js";
 import { DomainError } from "./companion-domain.js";
@@ -214,7 +218,7 @@ function createMcpServer(principal, req, disconnectSignal) {
     annotations: { readOnlyHint: true },
     ...toolMeta("Checking file transport…", "File transport capabilities")
   }, async () => {
-    const result = { mode: DOCUMENT_CAPABILITIES.mode, provider_max_document_bytes: DOCUMENT_CAPABILITIES.providerMaxBytes, max_stream_document_bytes: DOCUMENT_UPLOAD_ENABLED ? DOCUMENT_CAPABILITIES.documentBytes : 0, streaming_enabled: DOCUMENT_UPLOAD_ENABLED, base64_document_bytes: MAX_FILE_BYTES, base64_photo_bytes: MAX_PHOTO_BYTES, aggregate_mcp_body_bytes: MCP_MAX_BODY_BYTES, reply_limits: REPLY_LIMITS, reply_asr_enabled: Boolean(privateAsr), note: "Streaming requires an authenticated HTTP client that can supply the original bytes; chat attachments are not automatically accessible." };
+    const result = { mode: DOCUMENT_CAPABILITIES.mode, provider_max_document_bytes: DOCUMENT_CAPABILITIES.providerMaxBytes, max_stream_document_bytes: DOCUMENT_UPLOAD_ENABLED ? DOCUMENT_CAPABILITIES.documentBytes : 0, streaming_enabled: DOCUMENT_UPLOAD_ENABLED, base64_document_bytes: MAX_FILE_BYTES, base64_photo_bytes: MAX_PHOTO_BYTES, aggregate_mcp_body_bytes: MCP_MAX_BODY_BYTES, reply_limits: REPLY_LIMITS, reply_asr_enabled: Boolean(privateAsr), native_chatgpt_file_enabled: CHATGPT_FILE_INPUT_ENABLED, max_native_chatgpt_file_bytes: CHATGPT_FILE_INPUT_ENABLED ? CHATGPT_FILE_MAX_BYTES : 0, note: "Use send_chatgpt_file for native ChatGPT attachments when enabled. Raw streaming upload sessions require a separate authenticated HTTP client." };
     return toolResponse("File transport capabilities.", result);
   });
   server.registerTool("send_telegram_file_id", {
@@ -225,6 +229,39 @@ function createMcpServer(principal, req, disconnectSignal) {
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
     ...toolMeta("Sending existing file…", "File sent")
   }, async args => runTelegramTool("telegram file reference", () => sendTelegramFileId({ chatId: sanitizeAndAuthorizeChatId(args.chat_id), fileId: args.file_id, kind: args.kind, caption: args.caption, parseMode: args.parse_mode, disableNotification: args.disable_notification })));
+  if (CHATGPT_FILE_INPUT_ENABLED) {
+    const nativeMeta = toolMeta("Sending ChatGPT attachment…", "Document sent");
+    server.registerTool("send_chatgpt_file", {
+      title: "Send ChatGPT attachment to Telegram",
+      description: `Send an original ChatGPT attachment as a Telegram document without base64 or compression. Select an actual attachment using the native file reference; do not construct URLs. Maximum ${CHATGPT_FILE_MAX_BYTES} bytes. For public URLs or small base64 payloads, use send_document instead.`,
+      inputSchema: {
+        file: z.object({
+          download_url: z.string().min(1).max(8192),
+          file_id: z.string().min(1).max(512),
+          mime_type: z.string().max(120).optional(),
+          file_name: z.string().max(512).optional()
+        }).strict(),
+        filename: z.string().min(1).max(180).optional(),
+        chat_id: z.string().optional(),
+        caption: z.string().max(MAX_CAPTION_LENGTH).optional(),
+        parse_mode: parseModeSchema,
+        disable_notification: z.boolean().optional()
+      },
+      outputSchema: telegramOutputSchema,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+      ...nativeMeta,
+      _meta: { ...nativeMeta._meta, "openai/fileParams": ["file"] }
+    }, async (args, extra) => runTelegramTool("telegram ChatGPT attachment", async () => {
+      const chatId = sanitizeAndAuthorizeChatId(args.chat_id);
+      const signal = extra?.signal ? AbortSignal.any([disconnectSignal, extra.signal]) : disconnectSignal;
+      return withChatgptFile({
+        file: args.file, filename: args.filename, maxBytes: CHATGPT_FILE_MAX_BYTES,
+        timeoutMs: CHATGPT_FILE_DOWNLOAD_TIMEOUT_MS, signal,
+        onCleanupError: () => log("warn", "ChatGPT file temporary cleanup failed"),
+        deliver: upload => sendUploadedTelegramDocument({ chatId, upload, caption: args.caption, parseMode: args.parse_mode, disableNotification: args.disable_notification })
+      });
+    }));
+  }
   if (uploads) {
     const uploadId = z.string().regex(/^[a-f0-9]{48}$/);
     const uploadCall = async (fn) => {
