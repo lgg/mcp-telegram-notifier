@@ -107,3 +107,56 @@ test("concurrent direct PUT admits only one claimant",async t=>{
   assert.equal(results.filter(x=>x.status==="rejected").length,1);
   assert.equal(store.status("one",s.upload_id).state,"ready");
 });
+
+test("verified upload retry has a three-hour window after each failure, exact destination and immediate cleanup on success",async t=>{
+  const {TelegramProviderError}=await import("../src/provider-response.js");
+  let now=100;const store=new UploadStore({maxBytes:10,quotaBytes:20,now:()=>now,ttlMs:1000,retryTtlMs:10800000});
+  await store.init();t.after(()=>store.close());
+  const s=store.create("one",{filename:"fixture.bin",size:3,sha256:hash("abc"),grantTtlMs:500});
+  await store.putDelegated(s.upload_id,s.upload_token,request("abc"));
+  const delivery={chatId:"123",caption:"original"};
+  now+=700;
+  await assert.rejects(store.send("one",s.upload_id,async()=>{now+=2000;throw new TelegramProviderError(429,true);},{delivery}),/retained/);
+  let view=store.status("one",s.upload_id);assert.equal(view.state,"retryable");
+  assert.equal(Date.parse(view.retry_until),now+10800000);assert.equal(store.reservedBytes,3);
+  assert.equal(store.list("two").length,0);assert.equal(store.list("one").length,1);
+  await assert.rejects(store.send("one",s.upload_id,async()=>assert.fail()),/already consumed/);
+  now+=1000;
+  await assert.rejects(store.send("one",s.upload_id,async()=>{throw Error("timeout");},{retry:true}),/inspect Telegram/);
+  view=store.status("one",s.upload_id);assert.equal(view.state,"delivery_unknown");
+  assert.equal(Date.parse(view.retry_until),now+10800000);
+  await assert.rejects(store.send("one",s.upload_id,async()=>assert.fail(),{retry:true}),/explicitly confirm/);
+  const receipt=await store.send("one",s.upload_id,async(file,target)=>{assert.deepEqual(target,delivery);assert.equal((await readFile(file.path)).toString(),"abc");return {ok:true,message_id:7,chat_id:123};},{retry:true,allowUnknown:true});
+  assert.equal(receipt.message_id,7);assert.equal(store.reservedBytes,0);
+  assert.equal(store.status("one",s.upload_id).state,"sent");
+  await assert.rejects(store.send("one",s.upload_id,async()=>assert.fail(),{retry:true,allowUnknown:true}),/not available/);
+});
+test("expired retry releases retained bytes, and incomplete uploads never retain",async t=>{
+  const {TelegramProviderError}=await import("../src/provider-response.js");
+  let now=100;const store=new UploadStore({maxBytes:10,quotaBytes:20,now:()=>now,retryTtlMs:1000});
+  await store.init();t.after(()=>store.close());
+  const create=()=>store.create("one",{filename:"fixture.bin",size:3,sha256:hash("abc"),grantTtlMs:500});
+  let s=create();await assert.rejects(store.putDelegated(s.upload_id,s.upload_token,request("bad")),/checksum/);assert.equal(store.reservedBytes,0);
+  s=create();await store.putDelegated(s.upload_id,s.upload_token,request("abc"));
+  await assert.rejects(store.send("one",s.upload_id,async()=>{throw new TelegramProviderError(400,true);}),/retained/);
+  now+=1001;await store.sweep();assert.equal(store.reservedBytes,0);assert.throws(()=>store.status("one",s.upload_id),/expired/);
+});
+test("persistent spool survives restart and recovers retained payload without credentials",async t=>{
+  const {mkdtemp,mkdir,rm,readdir}=await import("node:fs/promises");
+  const {tmpdir}=await import("node:os"),{join}=await import("node:path");
+  const {TelegramProviderError}=await import("../src/provider-response.js");
+  const root=await mkdtemp(join(tmpdir(),"notifier-persist-test-")),spoolBase=join(root,"notifier-upload-spool");
+  await mkdir(spoolBase,{mode:0o700});t.after(()=>rm(root,{recursive:true,force:true}));
+  const opts={maxBytes:10,quotaBytes:20,retryTtlMs:10800000,spoolBase,exclusiveSpool:true,persistentSpool:true};
+  let store=new UploadStore(opts);await store.init();
+  const s=store.create("owner",{filename:"fixture.bin",size:3,sha256:hash("abc"),grantTtlMs:5000});
+  await store.putDelegated(s.upload_id,s.upload_token,request("abc"));
+  await assert.rejects(store.send("owner",s.upload_id,async()=>{throw new TelegramProviderError(429,true);},{delivery:{chatId:"123"}}),/retained/);
+  const journal=join(spoolBase,"notifier-upload-persistent",s.upload_id+".json");
+  assert.ok(!(await readFile(journal,"utf8")).includes(s.upload_token));
+  await store.close();store=new UploadStore(opts);await store.init();t.after(()=>store.close());
+  assert.equal(store.status("owner",s.upload_id).state,"retryable");assert.equal(store.reservedBytes,3);
+  await store.send("owner",s.upload_id,async(file,target)=>{assert.equal(target.chatId,"123");assert.equal((await readFile(file.path)).toString(),"abc");return {ok:true,message_id:9};},{retry:true});
+  assert.equal(store.reservedBytes,0);
+  assert.ok(!(await readdir(join(spoolBase,"notifier-upload-persistent"))).includes(s.upload_id));
+});
