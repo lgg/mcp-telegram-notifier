@@ -18,8 +18,10 @@ const child = spawn(process.execPath, ["main.js"], {
     MCP_AUTH_MODE: "oauth",
     OAUTH_LOGIN_PASSWORD: loginPassword,
     TELEGRAM_BOT_TOKEN: "",
-    DEFAULT_CHAT_ID: "",
-    ALLOWED_CHAT_IDS: "",
+    DEFAULT_CHAT_ID: "123",
+    ALLOWED_CHAT_IDS: "123",
+    CHATGPT_FILE_INPUT_ENABLED: "true",
+    DOCUMENT_UPLOAD_PRESET: "50mb",
     STATE_STORE: stateStore,
     REDIS_URL: process.env.REDIS_URL || "",
     LOG_LEVEL: "error"
@@ -254,7 +256,7 @@ try {
   const caps = await postMcp({ jsonrpc: "2.0", id: 3, method: "tools/call", params: {name:"get_file_transport_capabilities",arguments:{}} }, refreshResponse.access_token);
   if (!caps.result?.structuredContent?.native_chatgpt_file_enabled || caps.result.structuredContent.max_native_chatgpt_file_bytes !== 50_000_000) throw Error("Native file capabilities missing.");
   const rejected = await postMcp({ jsonrpc: "2.0", id: 4, method: "tools/call", params: {name:"send_chatgpt_file",arguments:{file:{download_url:"https://127.0.0.1/secret",file_id:"file_fixture"}}} }, refreshResponse.access_token);
-  if (!rejected.result?.isError) throw Error("Unsafe attachment accepted.");
+  if (!rejected.result?.isError || !rejected.result.structuredContent?.error?.includes("download host is not allowed")) throw Error("Unsafe attachment host was not rejected by the native downloader.");
   console.log(`oauth smoke ok (${stateStore})`);
 } finally {
   child.kill("SIGTERM");
