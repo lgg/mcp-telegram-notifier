@@ -1,7 +1,7 @@
 services:
   telegram-notifier-mcp:
     # Release promotion replaces only this digest after successful final CI.
-    image: ghcr.io/lgg/mcp-telegram-notifier@sha256:5be091a22d77731e7fdd670019a6fd43911cf38cb1fb756c0154c6a65ef77936
+    image: ghcr.io/lgg/mcp-telegram-notifier@sha256:157030a0d865809f1d63e8a35da21bf450e328efbd13515a8c1a780dc1d1629e
     restart: unless-stopped
     volumes:
       - notifier-upload-data:/app/notifier-upload-spool
