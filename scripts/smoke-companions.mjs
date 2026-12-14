@@ -18,7 +18,7 @@ const expiresAt=Date.now()+3600000;
 const record={clientId:client,resource,scope:"telegram.notify",expiresAt};
 const webhookSecret="fixture-webhook-secret-1234567890";
 let webhook="https://unrelated.example.test/hook",seq=0,messages=new Map(),documents=0;
-let wrongEditReceipt=false,omitNextInlineKeyboard=false;
+let wrongEditReceipt=false,omitNextInlineKeyboard=false,rejectNextDocument=false;
 const media=[];
 const replyBytes=Buffer.from("Synthetic reply attachment.\n");
 // Complete locally generated 16x16 JPEG and 0.2565s synthetic Opus tone.
@@ -50,6 +50,10 @@ const mock=createServer(async(req,res)=>{
         const end=body.lastIndexOf(Buffer.from("\r\n--"+boundary+"--\r\n"));
         assert.ok(start>headerStart&&end>start);
         const file=body.subarray(start,end);fileSha256=sha(file);fileBytes=file.length;
+      }
+      if(method==="sendDocument"&&rejectNextDocument){
+        rejectNextDocument=false;
+        res.writeHead(429,{"content-type":"application/json"});res.end(JSON.stringify({ok:false,error_code:429,description:"Too Many Requests"}));return;
       }
       media.push({method,json,bytes:body.length,fileSha256,fileBytes});
       if(method==="sendDocument")documents++;
@@ -445,7 +449,14 @@ try{
   const readyDirect=await tool("get_document_upload",{upload_id:directUpload.upload_id});
   assert.equal(readyDirect.state,"ready");assert.equal(readyDirect.verified_sha256,largeSha);
   const beforeDirect=documents;
-  const directReceipt=await tool("send_uploaded_document",{upload_id:directUpload.upload_id});
+  rejectNextDocument=true;
+  await tool("send_uploaded_document",{upload_id:directUpload.upload_id},true);assert.equal(documents,beforeDirect);
+  const retryState=await tool("get_document_upload",{upload_id:directUpload.upload_id});
+  assert.equal(retryState.state,"retryable");assert.equal(retryState.retry_available,true);
+  assert.ok(Date.parse(retryState.retry_until)-Date.now()>10790000);
+  const listedUploads=await tool("list_document_uploads",{});
+  assert.ok(listedUploads.uploads.some(x=>x.upload_id===directUpload.upload_id&&x.retry_available));
+  const directReceipt=await tool("retry_uploaded_document",{upload_id:directUpload.upload_id});
   assert.equal(documents,beforeDirect+1);
   assert.equal(media.at(-1).method,"sendDocument");
   assert.equal(media.at(-1).fileSha256,largeSha);

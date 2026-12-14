@@ -1,6 +1,6 @@
 import { randomBytes, createHash, timingSafeEqual } from "node:crypto";
 import { mkdtemp, mkdir, lstat, realpath, readdir, rm } from "node:fs/promises";
-import { createWriteStream, writeFileSync, renameSync, readFileSync, unlinkSync } from "node:fs";
+import { createWriteStream, createReadStream, statfsSync, writeFileSync, renameSync, readFileSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Transform } from "node:stream";
@@ -18,10 +18,10 @@ export class UploadStore {
   #dir;
   #timer;
   #closed = false;
-  constructor({ maxBytes, quotaBytes, maxSessions = 8, perOwner = 2, ttlMs = 1800000, retryTtlMs = 0, sendTimeoutMs = 600000, now = Date.now, spoolBase = tmpdir(), exclusiveSpool = false, persistentSpool = false }) {
+  constructor({ maxBytes, quotaBytes, maxSessions = 8, perOwner = 2, ttlMs = 1800000, retryTtlMs = 0, sendTimeoutMs = 600000, minFreeBytes = 0, now = Date.now, spoolBase = tmpdir(), exclusiveSpool = false, persistentSpool = false }) {
     if (![maxBytes, quotaBytes, maxSessions, perOwner, ttlMs].every(x => Number.isSafeInteger(x) && x > 0) || quotaBytes < maxBytes || perOwner > maxSessions) throw new Error("Invalid upload limits.");
-    if (!Number.isSafeInteger(retryTtlMs) || retryTtlMs < 0 || !Number.isSafeInteger(sendTimeoutMs) || sendTimeoutMs < 1 || (persistentSpool && !exclusiveSpool)) throw new Error("Invalid retry/spool configuration.");
-    Object.assign(this, { maxBytes, quotaBytes, maxSessions, perOwner, ttlMs, retryTtlMs, sendTimeoutMs, now, spoolBase, exclusiveSpool, persistentSpool });
+    if (!Number.isSafeInteger(retryTtlMs) || retryTtlMs < 0 || !Number.isSafeInteger(sendTimeoutMs) || sendTimeoutMs < 1 || (persistentSpool && !exclusiveSpool) || !Number.isSafeInteger(minFreeBytes) || minFreeBytes<0) throw new Error("Invalid retry/spool configuration.");
+    Object.assign(this, { maxBytes, quotaBytes, maxSessions, perOwner, ttlMs, retryTtlMs, sendTimeoutMs, minFreeBytes, now, spoolBase, exclusiveSpool, persistentSpool });
   }
   async init() {
     if(this.#dir||this.#closed)throw Error("Upload store already initialized or closed.");
@@ -73,7 +73,7 @@ export class UploadStore {
             r.received!==r.size || !r.verified || !/^[a-f0-9]{64}$/.test(r.sha256) ||
             safeUploadName(r.filename)!==r.filename || safeUploadMime(r.mimeType)!==r.mimeType ||
             !Number.isSafeInteger(r.expiresAt) || !["ready","sending","sent","retryable","delivery_unknown","cancelled"].includes(r.state)) throw Error("Invalid upload journal.");
-        e={...r,path,reserved:false};
+        e={...r,path,reserved:false,recovered:true};
         if (e.state==="sending") {
           e.state="delivery_unknown";
           e.retryUntil=Math.min(this.now()+this.retryTtlMs,e.expiresAt+this.retryTtlMs);
@@ -116,6 +116,11 @@ export class UploadStore {
     if (this.#entries.size >= this.maxSessions || this.#reserved + size > this.quotaBytes ||
         [...this.#entries.values()].filter(e => e.owner === owner && e.reserved).length >= this.perOwner) throw new UploadError(429, "Upload quota exhausted; cancel or wait for expiry.");
     if (grantTtlMs !== undefined && (!Number.isSafeInteger(grantTtlMs) || grantTtlMs < 1)) throw new UploadError(400, "Invalid grant lifetime.");
+    if(this.minFreeBytes){
+      const stat=statfsSync(this.#dir,{bigint:true});
+      const outstanding=[...this.#entries.values()].reduce((sum,x)=>sum+(x.reserved?Math.max(0,x.size-x.received):0),0);
+      if(stat.bavail*stat.bsize<BigInt(this.minFreeBytes+size+outstanding))throw new UploadError(507,"Insufficient free disk reserve for upload.");
+    }
     const id = randomBytes(24).toString("hex");
     const e = { id, owner, filename: name, mimeType: mime, size, sha256: sha256.toLowerCase(), expiresAt: this.now() + this.ttlMs, received: 0, state: "pending", reserved: true, path: join(this.#dir, id) };
     let grant;
@@ -213,6 +218,15 @@ export class UploadStore {
     const timer=setTimeout(()=>e.controller.abort(),this.sendTimeoutMs);
     const task=(async()=>{
       try{
+        if(retry||e.recovered){
+          // Revalidate the exact on-disk bytes before any retry or restored send.
+          const hash=createHash("sha256");let bytes=0;
+          for await(const chunk of createReadStream(e.path,{highWaterMark:65536,signal:e.controller.signal})){
+            bytes+=chunk.length;if(bytes>e.size)throw new UploadError(422,"Retained file failed integrity check.");
+            hash.update(chunk);
+          }
+          if(bytes!==e.size||hash.digest("hex")!==e.sha256)throw new UploadError(422,"Retained file failed integrity check.");
+        }
         const result=await fn({path:e.path,filename:e.filename,mimeType:e.mimeType,size:e.size,signal:e.controller.signal},e.delivery);
         if(result?.ok===false) throw Error("Delivery was not confirmed.");
         e.state="sent";e.expiresAt=this.now()+this.ttlMs;
@@ -226,6 +240,13 @@ export class UploadStore {
         try{this.#save(e);}catch{}
         return result;
       }catch(error){
+        if(error instanceof UploadError&&error.status===422){
+          e.state="cancelled";delete e.retryUntil;
+          try{this.#save(e);}catch{}
+          try{await this.#release(e);}catch{e.cleanupPending=true;}
+          try{this.#save(e);}catch{}
+          throw error;
+        }
         const definite=error instanceof TelegramProviderError&&error.definite===true;
         e.state=definite&&this.retryTtlMs?"retryable":"delivery_unknown";
         if(this.retryTtlMs){

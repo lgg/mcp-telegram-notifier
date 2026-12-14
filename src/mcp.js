@@ -27,6 +27,7 @@ import {
   DIRECT_UPLOAD_GRANT_TTL_SECONDS,
   UPLOAD_FAILURE_TTL_SECONDS,
   UPLOAD_PERSISTENT_SPOOL,
+  UPLOAD_MIN_FREE_BYTES,
   isValidHttpsOrLocalUrl,
   CHATGPT_FILE_INPUT_ENABLED,
   CHATGPT_FILE_MAX_BYTES,
@@ -223,7 +224,7 @@ function createMcpServer(principal, req, disconnectSignal) {
     annotations: { readOnlyHint: true },
     ...toolMeta("Checking file transport…", "File transport capabilities")
   }, async () => {
-    const result = { mode: DOCUMENT_CAPABILITIES.mode, provider_max_document_bytes: DOCUMENT_CAPABILITIES.providerMaxBytes, max_stream_document_bytes: DOCUMENT_UPLOAD_ENABLED ? DOCUMENT_CAPABILITIES.documentBytes : 0, streaming_enabled: DOCUMENT_UPLOAD_ENABLED, base64_document_bytes: MAX_FILE_BYTES, base64_photo_bytes: MAX_PHOTO_BYTES, aggregate_mcp_body_bytes: MCP_MAX_BODY_BYTES, reply_limits: REPLY_LIMITS, reply_asr_enabled: Boolean(privateAsr), direct_document_upload_enabled: DIRECT_DOCUMENT_UPLOAD_ENABLED, max_direct_document_bytes: DIRECT_DOCUMENT_UPLOAD_ENABLED ? DOCUMENT_CAPABILITIES.documentBytes : 0, direct_grant_ttl_seconds: DIRECT_UPLOAD_GRANT_TTL_SECONDS, upload_failure_ttl_seconds: UPLOAD_FAILURE_TTL_SECONDS, upload_persistent_spool: UPLOAD_PERSISTENT_SPOOL, native_chatgpt_file_enabled: CHATGPT_FILE_INPUT_ENABLED, max_native_chatgpt_file_bytes: CHATGPT_FILE_INPUT_ENABLED ? CHATGPT_FILE_MAX_BYTES : 0, note: "For remote computers, create_direct_document_upload issues a one-time PUT credential. Upload original bytes from the source computer and call send_uploaded_document after verified ready status. send_chatgpt_file remains available for host-native attachments." };
+    const result = { mode: DOCUMENT_CAPABILITIES.mode, provider_max_document_bytes: DOCUMENT_CAPABILITIES.providerMaxBytes, max_stream_document_bytes: DOCUMENT_UPLOAD_ENABLED ? DOCUMENT_CAPABILITIES.documentBytes : 0, streaming_enabled: DOCUMENT_UPLOAD_ENABLED, base64_document_bytes: MAX_FILE_BYTES, base64_photo_bytes: MAX_PHOTO_BYTES, aggregate_mcp_body_bytes: MCP_MAX_BODY_BYTES, reply_limits: REPLY_LIMITS, reply_asr_enabled: Boolean(privateAsr), direct_document_upload_enabled: DIRECT_DOCUMENT_UPLOAD_ENABLED, max_direct_document_bytes: DIRECT_DOCUMENT_UPLOAD_ENABLED ? DOCUMENT_CAPABILITIES.documentBytes : 0, direct_grant_ttl_seconds: DIRECT_UPLOAD_GRANT_TTL_SECONDS, upload_failure_ttl_seconds: UPLOAD_FAILURE_TTL_SECONDS, upload_persistent_spool: UPLOAD_PERSISTENT_SPOOL, upload_min_free_bytes: UPLOAD_MIN_FREE_BYTES, native_chatgpt_file_enabled: CHATGPT_FILE_INPUT_ENABLED, max_native_chatgpt_file_bytes: CHATGPT_FILE_INPUT_ENABLED ? CHATGPT_FILE_MAX_BYTES : 0, note: "For remote computers, create_direct_document_upload issues a one-time PUT credential. Upload original bytes from the source computer and call send_uploaded_document after verified ready status. send_chatgpt_file remains available for host-native attachments." };
     return toolResponse("File transport capabilities.", result);
   });
   server.registerTool("send_telegram_file_id", {

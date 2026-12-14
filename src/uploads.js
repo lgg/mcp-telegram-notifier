@@ -1,10 +1,10 @@
-import { DOCUMENT_UPLOAD_ENABLED, DIRECT_DOCUMENT_UPLOAD_ENABLED, DOCUMENT_CAPABILITIES, UPLOAD_QUOTA_BYTES, UPLOAD_TTL_SECONDS, UPLOAD_FAILURE_TTL_SECONDS, UPLOAD_SEND_TIMEOUT_MS, UPLOAD_PERSISTENT_SPOOL, isOriginAllowed, getCorsHeaders } from "./config.js";
+import { DOCUMENT_UPLOAD_ENABLED, DIRECT_DOCUMENT_UPLOAD_ENABLED, DOCUMENT_CAPABILITIES, UPLOAD_QUOTA_BYTES, UPLOAD_TTL_SECONDS, UPLOAD_FAILURE_TTL_SECONDS, UPLOAD_SEND_TIMEOUT_MS, UPLOAD_PERSISTENT_SPOOL, UPLOAD_MIN_FREE_BYTES, isOriginAllowed, getCorsHeaders } from "./config.js";
 import { UploadStore, UploadError } from "./upload-store.js";
 import { authorizedPrincipal, unauthorizedHeaders } from "./oauth.js";
 import { writeJson } from "./http-utils.js";
 
 const exclusiveSpool=process.env.NOTIFIER_UPLOAD_EXCLUSIVE_SPOOL;
-export const uploads = (DOCUMENT_UPLOAD_ENABLED || DIRECT_DOCUMENT_UPLOAD_ENABLED) ? new UploadStore({ maxBytes: DOCUMENT_CAPABILITIES.documentBytes, quotaBytes: UPLOAD_QUOTA_BYTES, ttlMs: UPLOAD_TTL_SECONDS * 1000, retryTtlMs: UPLOAD_FAILURE_TTL_SECONDS * 1000, sendTimeoutMs: UPLOAD_SEND_TIMEOUT_MS, persistentSpool: UPLOAD_PERSISTENT_SPOOL, ...(exclusiveSpool?{spoolBase:exclusiveSpool,exclusiveSpool:true}:{}) }) : null;
+export const uploads = (DOCUMENT_UPLOAD_ENABLED || DIRECT_DOCUMENT_UPLOAD_ENABLED) ? new UploadStore({ maxBytes: DOCUMENT_CAPABILITIES.documentBytes, quotaBytes: UPLOAD_QUOTA_BYTES, ttlMs: UPLOAD_TTL_SECONDS * 1000, retryTtlMs: UPLOAD_FAILURE_TTL_SECONDS * 1000, sendTimeoutMs: UPLOAD_SEND_TIMEOUT_MS, minFreeBytes: UPLOAD_MIN_FREE_BYTES, persistentSpool: UPLOAD_PERSISTENT_SPOOL, ...(exclusiveSpool?{spoolBase:exclusiveSpool,exclusiveSpool:true}:{}) }) : null;
 
 export async function handleUploadHttp(req, res, path) {
   if (!uploads) return writeJson(res, 404, { ok: false, error: "Not found." });
