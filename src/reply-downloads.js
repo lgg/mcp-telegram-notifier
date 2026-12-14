@@ -26,7 +26,7 @@ export class ReplyDownloads{
     if(!Number.isSafeInteger(attachment.size)||attachment.size<1||attachment.size>this.maxBytes)throw new DownloadError(413,"Streaming reply limit exceeded.");
     for(const [id,e] of this.#entries)if(e.state==="received"&&!e.cleanupPending&&e.expires<=this.now())this.#entries.delete(id);
     if(this.#entries.size>=this.maxSessions)throw new DownloadError(429,"Download session limit reached.");
-    if([...this.#entries.values()].some(e=>e.attachment.file_id===attachment.file_id&&e.state!=="received"))throw new DownloadError(409,"This file has an existing download; use its status or wait for expiry.");
+    if([...this.#entries.values()].some(e=>e.attachment.file_id===attachment.file_id&&(e.state!=="received"||e.cleanupPending)))throw new DownloadError(409,"This file has an existing download; use its status or wait for expiry.");
     const id=randomBytes(24).toString("hex");
     const e={id,owner,attachment:structuredClone(attachment),authorize,filename:safeUploadName(attachment.filename),mime:safeUploadMime(attachment.mime_type)};
     this.#entries.set(id,e);return this.#grant(e);
@@ -69,13 +69,14 @@ export class ReplyDownloads{
     const e=this.#find(owner,id);
     if(e.state==="received"){if(sha256!==e.sha256||size!==e.attachment.size)throw new DownloadError(409,"Receipt differs.");return this.#view(e);}
     if(e.state!=="awaiting_receipt"||sha256!==e.sha256||size!==e.attachment.size)throw new DownloadError(409,"Exact destination size and SHA-256 must match.");
-    e.state="received";e.expires=this.now()+300000;
-    if(this.cleanupEnabled&&e.cleanup){try{e.cleanupPending=!await e.cleanup();}catch{e.cleanupPending=true;}}
+    e.state="confirming";e.expires=this.now()+300000;
+    if(this.cleanupEnabled&&e.cleanup){try{e.cleanupPending=!await e.cleanup();if(!e.cleanupPending)delete e.cleanup;}catch{e.cleanupPending=true;}}
+    e.state="received";
     return this.#view(e);
   }
   async sweep(){
     for(const [id,e] of this.#entries){
-      if(["streaming","expiring"].includes(e.state)||e.expires>this.now())continue;
+      if(["streaming","confirming","expiring"].includes(e.state)||e.expires>this.now())continue;
       e.state="expiring";delete e.hash;
       if(this.cleanupEnabled&&e.cleanup){try{if(!await e.cleanup())e.cleanupPending=true;}catch{e.cleanupPending=true;}}
       // Upstream optimizer owns files whose exact inode could not be removed.
@@ -85,12 +86,12 @@ export class ReplyDownloads{
 }
 export const replyDownloads=new ReplyDownloads({openSource:openTelegramReplyStream,maxBytes:REPLY_STREAM_LIMITS.max_file_bytes,cleanupEnabled:TELEGRAM_LOCAL_DELETE_AFTER_READ});
 export function startReplyDownloadCleanup(){const timer=setInterval(()=>void replyDownloads.sweep().catch(()=>{}),15000);timer.unref();return ()=>clearInterval(timer);}
-export async function handleReplyDownload(req,res,path){
+export async function handleReplyDownload(req,res,path,{downloads=replyDownloads,enabled=REPLY_STREAM_LIMITS.enabled}={}){
   const match=/^\/reply-downloads\/([a-f0-9]{48})$/.exec(path),auth=/^Download ([A-Za-z0-9_-]{43})$/.exec(String(req.headers.authorization||""));
-  if(!REPLY_STREAM_LIMITS.enabled||req.method!=="GET"||!match||!auth)return writeJson(res,401,{ok:false,error:"Invalid download grant."},{"cache-control":"no-store",connection:"close"});
+  if(!enabled||req.method!=="GET"||!match||!auth)return writeJson(res,401,{ok:false,error:"Invalid download grant."},{"cache-control":"no-store",connection:"close"});
   const disconnect=new AbortController();res.once("close",()=>{if(!res.writableFinished)disconnect.abort();});
   try{
-    await replyDownloads.stream(match[1],auth[1],res,(filename,mime,size)=>{
+    await downloads.stream(match[1],auth[1],res,(filename,mime,size)=>{
       res.writeHead(200,{"content-type":"application/octet-stream","content-length":String(size),"content-disposition":"attachment; filename*=UTF-8''"+encodeURIComponent(filename).replace(/['()*]/g,c=>"%"+c.charCodeAt(0).toString(16)),"cache-control":"no-store","x-content-type-options":"nosniff"});
     },disconnect.signal);
   }catch(error){if(!res.headersSent&&!res.destroyed)writeJson(res,error instanceof DownloadError?error.status:500,{ok:false,error:error instanceof DownloadError?error.message:"Download failed."},{"cache-control":"no-store",connection:"close"});else if(!res.writableEnded)res.destroy();}

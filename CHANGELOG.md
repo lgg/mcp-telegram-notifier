@@ -1,5 +1,10 @@
 # Changelog
 
+## Server 1.0.8
+
+- Add revisioned Redis-backed transfer retention settings, adjustable over authenticated MCP without a restart; ENV defaults remain available. Previously recorded deadlines are not retroactively shortened.
+- Add scoped local Bot API streaming replies directly to remote computers using one-time download credentials, independent metadata and memory limits, SHA-256 receipt and exact consumed media cleanup. Original file IDs and bot tokens are not exported. The local default is 2 GB per file; cloud mode and inline reads keep their previous limits. Direct-download sessions are runtime-scoped; Telegram retains the original for a fresh authorized grant after restart.
+
 ## Server 1.0.7
 
 - Preserve checksum-verified staged uploads after failed Telegram delivery for configurable explicit retry (default 3 hours). Never retry automatically after uncertain delivery; require duplicate-risk acknowledgement. Use owner-scoped list, status, cancellation and retry.

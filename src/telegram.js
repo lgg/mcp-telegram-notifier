@@ -14,12 +14,14 @@ import {
   TELEGRAM_LOCAL_FILES_ROOT,
   TELEGRAM_LOCAL_DELETE_AFTER_READ,
   UPLOAD_SEND_TIMEOUT_MS,
+  UPLOAD_MIN_FREE_BYTES,
   TELEGRAM_MIN_INTERVAL_MS,
   TELEGRAM_TIMEOUT_MS,
   isValidHttpUrl
 } from "./config.js";
 
 import { createHash } from "node:crypto";
+import {statfs} from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { readReplyFile, readLocalReplyFile, openLocalReplyFile } from "./telegram-reply-file.js";
 import { REPLY_MAX_FILE_BYTES, REPLY_STREAM_LIMITS } from "./reply-limits.js";
@@ -85,6 +87,8 @@ export async function openTelegramReplyStream(attachment,signal){
   ensureTelegramToken();
   await waitForTelegramRateLimit(signal);
   try{
+    const disk=await statfs(TELEGRAM_LOCAL_FILES_ROOT,{bigint:true});
+    if(disk.bavail*disk.bsize<BigInt(attachment.size+UPLOAD_MIN_FREE_BYTES))throw Error("Insufficient disk reserve.");
     const response=await fetch(TELEGRAM_API_BASE+"/bot"+TELEGRAM_BOT_TOKEN+"/getFile",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({file_id:attachment.file_id}),redirect:"error",signal});
     const file=await parseTelegramResponse(response);
     if(file?.file_size!==undefined&&file.file_size!==attachment.size)throw Error("File size changed.");
