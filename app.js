@@ -9,7 +9,7 @@ import { handleOAuthAuthorize, handleOAuthRegister, handleOAuthToken, oauthMetad
 import { closeStateStore, initStateStore, stateStoreKind, botApiMigrationStorage } from "./src/state-store.js";
 import { TELEGRAM_MIGRATE_FROM_CLOUD, TELEGRAM_API_BASE, TELEGRAM_BOT_TOKEN } from "./src/config.js";
 import { migrateFromCloud } from "./src/bot-api-migration.js";
-import { uploads, handleUploadHttp } from "./src/uploads.js";
+import { uploads, handleUploadHttp, transferRetention } from "./src/uploads.js";
 import { companionHttp, stopCompanions } from "./src/companion-service.js";
 import { telegramWebhook, startInteractiveMaintenance } from "./src/telegram-interactive.js";
 
@@ -95,6 +95,7 @@ if(TELEGRAM_MIGRATE_FROM_CLOUD){
   log("info","Local Bot API migration confirmed.");
 }
 const stopInteractiveMaintenance=await startInteractiveMaintenance();
+await transferRetention.init();
 await uploads?.init();
 httpServer.listen(PORT, HOST, () => log("info", "server started", { service: APP_NAME, version: APP_VERSION, url: `http://${HOST}:${PORT}${MCP_PATH}`, auth_mode: MCP_AUTH_MODE, public_base_url_configured: Boolean(PUBLIC_BASE_URL) }));
 process.on("SIGTERM", () => { void shutdown("SIGTERM"); });

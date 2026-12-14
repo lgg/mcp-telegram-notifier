@@ -51,7 +51,8 @@ import {
 import { readRequestBody, writeJson, writeText } from "./http-utils.js";
 import { authorizedPrincipal, unauthorizedHeaders } from "./oauth.js";
 import { Admission, BodyLimitError , guardJsonStructure, JsonStructureError } from "./admission.js";
-import { uploads } from "./uploads.js";
+import { uploads, transferRetention } from "./uploads.js";
+import {retentionIsDurable} from "./transfer-settings.js";
 import { withChatgptFile } from "./chatgpt-file.js";
 import { UploadError } from "./upload-store.js";
 import { companions } from "./companion-service.js";
@@ -224,7 +225,7 @@ function createMcpServer(principal, req, disconnectSignal) {
     annotations: { readOnlyHint: true },
     ...toolMeta("Checking file transport…", "File transport capabilities")
   }, async () => {
-    const result = { mode: DOCUMENT_CAPABILITIES.mode, provider_max_document_bytes: DOCUMENT_CAPABILITIES.providerMaxBytes, max_stream_document_bytes: DOCUMENT_UPLOAD_ENABLED ? DOCUMENT_CAPABILITIES.documentBytes : 0, streaming_enabled: DOCUMENT_UPLOAD_ENABLED, base64_document_bytes: MAX_FILE_BYTES, base64_photo_bytes: MAX_PHOTO_BYTES, aggregate_mcp_body_bytes: MCP_MAX_BODY_BYTES, reply_limits: REPLY_LIMITS, reply_asr_enabled: Boolean(privateAsr), direct_document_upload_enabled: DIRECT_DOCUMENT_UPLOAD_ENABLED, max_direct_document_bytes: DIRECT_DOCUMENT_UPLOAD_ENABLED ? DOCUMENT_CAPABILITIES.documentBytes : 0, direct_grant_ttl_seconds: DIRECT_UPLOAD_GRANT_TTL_SECONDS, upload_failure_ttl_seconds: UPLOAD_FAILURE_TTL_SECONDS, upload_persistent_spool: UPLOAD_PERSISTENT_SPOOL, upload_min_free_bytes: UPLOAD_MIN_FREE_BYTES, native_chatgpt_file_enabled: CHATGPT_FILE_INPUT_ENABLED, max_native_chatgpt_file_bytes: CHATGPT_FILE_INPUT_ENABLED ? CHATGPT_FILE_MAX_BYTES : 0, note: "For remote computers, create_direct_document_upload issues a one-time PUT credential. Upload original bytes from the source computer and call send_uploaded_document after verified ready status. send_chatgpt_file remains available for host-native attachments." };
+    const result = { mode: DOCUMENT_CAPABILITIES.mode, provider_max_document_bytes: DOCUMENT_CAPABILITIES.providerMaxBytes, max_stream_document_bytes: DOCUMENT_UPLOAD_ENABLED ? DOCUMENT_CAPABILITIES.documentBytes : 0, streaming_enabled: DOCUMENT_UPLOAD_ENABLED, base64_document_bytes: MAX_FILE_BYTES, base64_photo_bytes: MAX_PHOTO_BYTES, aggregate_mcp_body_bytes: MCP_MAX_BODY_BYTES, reply_limits: REPLY_LIMITS, reply_asr_enabled: Boolean(privateAsr), direct_document_upload_enabled: DIRECT_DOCUMENT_UPLOAD_ENABLED, max_direct_document_bytes: DIRECT_DOCUMENT_UPLOAD_ENABLED ? DOCUMENT_CAPABILITIES.documentBytes : 0, direct_grant_ttl_seconds: transferRetention.get().grant_ttl_seconds, upload_failure_ttl_seconds: transferRetention.get().failure_ttl_seconds, upload_persistent_spool: UPLOAD_PERSISTENT_SPOOL, upload_min_free_bytes: UPLOAD_MIN_FREE_BYTES, native_chatgpt_file_enabled: CHATGPT_FILE_INPUT_ENABLED, max_native_chatgpt_file_bytes: CHATGPT_FILE_INPUT_ENABLED ? CHATGPT_FILE_MAX_BYTES : 0, note: "For remote computers, create_direct_document_upload issues a one-time PUT credential. Upload original bytes from the source computer and call send_uploaded_document after verified ready status. send_chatgpt_file remains available for host-native attachments." };
     return toolResponse("File transport capabilities.", result);
   });
   server.registerTool("send_telegram_file_id", {
@@ -294,7 +295,7 @@ function createMcpServer(principal, req, disconnectSignal) {
     }, async args => uploadCall(() => {
       const origin = getExternalBaseUrl(req);
       if (!isValidHttpsOrLocalUrl(origin)) throw new UploadError(400, "Direct upload requires a configured HTTPS origin.");
-      const session = uploads.create(principal, { filename: args.filename, mimeType: args.mime_type, size: args.size_bytes, sha256: args.sha256, grantTtlMs: DIRECT_UPLOAD_GRANT_TTL_SECONDS * 1000 });
+      const session = uploads.create(principal, { filename: args.filename, mimeType: args.mime_type, size: args.size_bytes, sha256: args.sha256, grantTtlMs: transferRetention.get().grant_ttl_seconds * 1000 });
       return { ...session, upload_url: `${origin}/uploads/${session.upload_id}`, method: "PUT", content_type: "application/octet-stream", authorization_scheme: "Upload" };
     }));
     server.registerTool("get_document_upload", {
@@ -316,7 +317,17 @@ function createMcpServer(principal, req, disconnectSignal) {
       const delivery={chatId,caption:args.caption,parseMode:args.parse_mode,disableNotification:args.disable_notification};
       return uploads.send(principal,args.upload_id,(upload,target)=>sendUploadedTelegramDocument({...target,upload}),{delivery});
     }));
-    if(UPLOAD_FAILURE_TTL_SECONDS>0){
+    if(MCP_AUTH_MODE!=="noauth"&&retentionIsDurable()){
+      server.registerTool("get_transfer_retention_settings",{
+        title:"Get transfer retention settings",description:"Read effective server-wide upload, failed-delivery and grant lifetimes and their revision.",inputSchema:{},annotations:{readOnlyHint:true,openWorldHint:false}
+      },async()=>toolResponse("Transfer retention settings.",transferRetention.get()));
+      server.registerTool("set_transfer_retention_settings",{
+        title:"Set transfer retention settings",description:"Change server-wide retention for future deadlines without redeploy; requires the exact current revision. Existing grants and retained deadlines are unchanged. reset=true restores ENV defaults. 0 failure TTL disables retention for subsequent failures.",
+        inputSchema:{expected_revision:z.number().int().nonnegative(),failure_ttl_seconds:z.number().int().min(0).max(86400).optional(),upload_ttl_seconds:z.number().int().min(60).max(1800).optional(),grant_ttl_seconds:z.number().int().min(30).max(600).optional(),reset:z.boolean().default(false)},
+        annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true,openWorldHint:false}
+      },async args=>{try{return toolResponse("Transfer retention updated.",await transferRetention.update(args));}catch{return toolResponse("Settings rejected or revision changed; read current settings.",{ok:false,error:"Settings rejected or revision changed."},true);}});
+    }
+    {
       server.registerTool("list_document_uploads",{
         title:"List own document transfers", description:"Find own staged files, confirmed receipts and retained failed uploads. No upload credentials are returned.",
         inputSchema:{},annotations:{readOnlyHint:true},...toolMeta("Checking transfers…","Transfer status")

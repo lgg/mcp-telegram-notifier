@@ -81,7 +81,7 @@ export class UploadStore {
         }
         if (e.expiresAt<=this.now()) throw Error("Expired upload journal.");
         if (["ready","retryable","delivery_unknown"].includes(e.state)) {
-          if (e.state!=="ready" && (!this.retryTtlMs || !e.retryUntil || e.retryUntil<=this.now() || r.reserved===false)) throw Error("Expired retry.");
+          if (e.state!=="ready" && (!e.retryUntil || e.retryUntil<=this.now() || r.reserved===false)) throw Error("Expired retry.");
           const data=await lstat(path);
           if(!data.isFile() || data.isSymbolicLink() || data.size!==e.size || (data.mode & 0o077) ||
               (typeof process.getuid==="function" && data.uid!==process.getuid())) throw Error("Invalid upload payload.");
@@ -99,6 +99,11 @@ export class UploadStore {
       }
     }
     for(const name of names) if(/^[a-f0-9]{48}$/.test(name)&&!this.#entries.get(name)?.reserved) await rm(join(this.#dir,name),{force:true});
+  }
+  configureRetention({ttlMs,retryTtlMs}){
+    if(!Number.isSafeInteger(ttlMs)||ttlMs<60000||ttlMs>1800000||!Number.isSafeInteger(retryTtlMs)||retryTtlMs<0||retryTtlMs>86400000)throw Error("Invalid retention settings.");
+    this.ttlMs=ttlMs;this.retryTtlMs=retryTtlMs;
+    // Existing grants and retained files keep their recorded deadlines.
   }
   get reservedBytes() { return this.#reserved; }
   list(owner) { return [...this.#entries.values()].filter(e=>e.owner===owner&&e.expiresAt>this.now()).map(e=>this.#view(e)); }

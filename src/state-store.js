@@ -287,3 +287,13 @@ export async function exchangeOAuthGrant(kind,token,expected,accessToken,access,
   memoryStore.set(b,{value:refresh,expiresAt:now+OAUTH_REFRESH_TOKEN_TTL_SECONDS*1000});
   memoryStore.delete(old);return true;
 }
+
+const retentionKey=key("transfer","retention-v1");
+export const retentionStorage={
+  read:()=>getJson(retentionKey),
+  async compareAndSet(expected,next){
+    if(storeKind!=="redis")throw Error("Durable transfer settings require Redis.");
+    const script="local old=redis.call('GET',KEYS[1]); if (not old and ARGV[1]~='') or (old and old~=ARGV[1]) then return 0 end; redis.call('SET',KEYS[1],ARGV[2]); return 1";
+    return Number(await redisClient.eval(script,{keys:[retentionKey],arguments:[expected===null?"":JSON.stringify(expected),JSON.stringify(next)]}))===1;
+  }
+};

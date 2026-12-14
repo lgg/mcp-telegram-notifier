@@ -123,7 +123,7 @@ try{
   await db.set(prefix+"oauth:refresh:"+sha(refresh),JSON.stringify(record),{EX:3600});
   await start();
   const discovered=(await call("tools/list")).tools;
-  assert.equal(new Set(discovered.map(t=>t.name)).size,48);
+  assert.equal(new Set(discovered.map(t=>t.name)).size,50);
   assert.ok(discovered.some(t=>t.name==="retry_uploaded_document"));
   assert.ok(discovered.some(t=>t.name==="create_direct_document_upload"));
   assert.deepEqual(discovered.find(t=>t.name==="send_chatgpt_file")?._meta?.["openai/fileParams"],["file"]);
