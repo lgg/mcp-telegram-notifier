@@ -160,3 +160,21 @@ test("persistent spool survives restart and recovers retained payload without cr
   assert.equal(store.reservedBytes,0);
   assert.ok(!(await readdir(join(spoolBase,"notifier-upload-persistent"))).includes(s.upload_id));
 });
+
+test("corrupted retained bytes never reach Telegram; their reservation is released",async t=>{
+  const {writeFile}=await import("node:fs/promises");
+  const {TelegramProviderError}=await import("../src/provider-response.js");
+  const store=new UploadStore({maxBytes:10,quotaBytes:20,retryTtlMs:10000});
+  await store.init();t.after(()=>store.close());
+  const s=store.create("one",{filename:"fixture.bin",size:3,sha256:hash("abc"),grantTtlMs:5000});
+  await store.putDelegated(s.upload_id,s.upload_token,request("abc"));
+  await assert.rejects(store.send("one",s.upload_id,async file=>{await writeFile(file.path,"bad");throw new TelegramProviderError(429,true);}),/retained/);
+  await assert.rejects(store.send("one",s.upload_id,async()=>assert.fail("corrupted bytes reached Telegram"),{retry:true}),/integrity check/);
+  assert.equal(store.reservedBytes,0);assert.equal(store.status("one",s.upload_id).state,"cancelled");
+});
+test("minimum disk reserve rejects before creating a session",async t=>{
+  const store=new UploadStore({maxBytes:10,quotaBytes:20,minFreeBytes:Number.MAX_SAFE_INTEGER-100});
+  await store.init();t.after(()=>store.close());
+  assert.throws(()=>store.create("one",{filename:"fixture",size:3,sha256:hash("abc")}),/free disk reserve/);
+  assert.equal(store.reservedBytes,0);assert.equal(store.list("one").length,0);
+});

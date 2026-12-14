@@ -140,6 +140,7 @@ jobs:
           set -euo pipefail
           unset TELEGRAM_API_ID TELEGRAM_API_HASH
           docker compose -f docker-compose.coolify.yml config --quiet
+          if docker compose -f docker-compose.coolify-local.yml config --quiet >/dev/null 2>&1; then echo "Local Compose accepted missing credentials" >&2; exit 1; fi
           TELEGRAM_API_ID=12345 TELEGRAM_API_HASH=00000000000000000000000000000000 TELEGRAM_API_MODE=local TELEGRAM_API_BASE_URL=http://telegram-bot-api:8081 TELEGRAM_LOCAL_FILES_ROOT=/app/notifier-telegram-media DOCUMENT_UPLOAD_PRESET=provider docker compose -f docker-compose.coolify-local.yml config --format json > "$RUNNER_TEMP/local-compose.json"
           node --input-type=module -e 'import {readFileSync} from "node:fs";const c=JSON.parse(readFileSync(process.argv[1]));const n=c.services["telegram-notifier-mcp"],l=c.services["telegram-bot-api"];if(!n||!l||l.ports?.length||n.environment.TELEGRAM_API_MODE!=="local"||n.environment.DOCUMENT_UPLOAD_PRESET!=="provider"||n.environment.TELEGRAM_API_ID||n.environment.TELEGRAM_API_HASH)throw Error("Local Compose contract invalid");' "$RUNNER_TEMP/local-compose.json"
           rm -f "$RUNNER_TEMP/local-compose.json"
