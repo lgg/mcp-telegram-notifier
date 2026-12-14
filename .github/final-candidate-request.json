@@ -1,6 +1,6 @@
 {
   "schema": 1,
   "operation": "final",
-  "sourceSha": "b81f0e9e463333d2f40e82e4a38a365e8f0b2cc3",
-  "previousReleaseTag": "server-v1.0.5"
+  "sourceSha": "f500edb766ac13aaa8da5c54c97d2e1ae8ed8ba0",
+  "previousReleaseTag": "server-v1.0.6"
 }
