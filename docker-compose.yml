@@ -2,6 +2,9 @@ services:
   telegram-notifier-mcp:
     build: .
     restart: unless-stopped
+    volumes:
+      - notifier-upload-data:/app/notifier-upload-spool
+      - telegram-media:/app/notifier-telegram-media
     depends_on:
       redis:
         condition: service_healthy
@@ -48,6 +51,10 @@ services:
       DOCUMENT_UPLOAD_PRESET: ${DOCUMENT_UPLOAD_PRESET:-50mb}
       UPLOAD_QUOTA_BYTES: ${UPLOAD_QUOTA_BYTES:-}
       UPLOAD_TTL_SECONDS: ${UPLOAD_TTL_SECONDS:-1800}
+      UPLOAD_FAILURE_TTL_SECONDS: ${UPLOAD_FAILURE_TTL_SECONDS:-10800}
+      UPLOAD_PERSISTENT_SPOOL: ${UPLOAD_PERSISTENT_SPOOL:-true}
+      TELEGRAM_LOCAL_FILES_ROOT: ${TELEGRAM_LOCAL_FILES_ROOT:-}
+      TELEGRAM_LOCAL_DELETE_AFTER_READ: ${TELEGRAM_LOCAL_DELETE_AFTER_READ:-false}
       UPLOAD_SEND_TIMEOUT_MS: ${UPLOAD_SEND_TIMEOUT_MS:-600000}
       OAUTH_MAX_CLIENTS: ${OAUTH_MAX_CLIENTS:-2000}
       OAUTH_REQUIRE_RESOURCE: ${OAUTH_REQUIRE_RESOURCE:-}
@@ -88,3 +95,5 @@ services:
 
 volumes:
   redis-data:
+  notifier-upload-data:
+  telegram-media:

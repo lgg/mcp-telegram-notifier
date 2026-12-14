@@ -10,6 +10,9 @@ import {
   MAX_PHOTO_BYTES,
   TELEGRAM_BOT_TOKEN,
   TELEGRAM_API_BASE,
+  TELEGRAM_API_MODE,
+  TELEGRAM_LOCAL_FILES_ROOT,
+  TELEGRAM_LOCAL_DELETE_AFTER_READ,
   UPLOAD_SEND_TIMEOUT_MS,
   TELEGRAM_MIN_INTERVAL_MS,
   TELEGRAM_TIMEOUT_MS,
@@ -18,7 +21,7 @@ import {
 
 import { createHash } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
-import { readReplyFile } from "./telegram-reply-file.js";
+import { readReplyFile, readLocalReplyFile } from "./telegram-reply-file.js";
 import { REPLY_MAX_FILE_BYTES } from "./reply-limits.js";
 import { detectReplyAudio } from "./reply-audio.js";
 import { BoundedSpacing } from "./admission.js";
@@ -83,11 +86,12 @@ export async function downloadTelegramReplyFile(attachment,signal){
   if(file?.file_size!==undefined&&file.file_size!==attachment.size)throw Error("Telegram reply file size changed.");
   if(signal?.aborted)throw Error("Reply attachment retrieval cancelled.");
   const path=file?.file_path;
-  if(typeof path!=="string"||path.length>512||!path.split("/").every(x=>/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(x)&&x!==".."&&x!=="."))throw Error("Invalid Telegram file path.");
+  const localAbsolute=TELEGRAM_API_MODE==="local"&&typeof path==="string"&&path.startsWith("/");
+  if(!localAbsolute&&(typeof path!=="string"||path.length>512||!path.split("/").every(x=>/^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/.test(x)&&x!==".."&&x!==".")))throw Error("Invalid Telegram file path.");
   const controller=AbortSignal.timeout(TELEGRAM_TIMEOUT_MS);
   try{
-    const response=await fetch(TELEGRAM_API_BASE+"/file/bot"+TELEGRAM_BOT_TOKEN+"/"+path,{redirect:"error",signal:signal?AbortSignal.any([controller,signal]):controller});
-    const bytes=await readReplyFile(response,attachment.size,REPLY_MAX_FILE_BYTES);
+    const readSignal=signal?AbortSignal.any([controller,signal]):controller;
+    const bytes=localAbsolute?await readLocalReplyFile({path,root:TELEGRAM_LOCAL_FILES_ROOT,expected:attachment.size,max:REPLY_MAX_FILE_BYTES,signal:readSignal,deleteAfterRead:TELEGRAM_LOCAL_DELETE_AFTER_READ}):await readReplyFile(await fetch(TELEGRAM_API_BASE+"/file/bot"+TELEGRAM_BOT_TOKEN+"/"+path,{redirect:"error",signal:readSignal}),attachment.size,REPLY_MAX_FILE_BYTES);
     const image=detectImageMetadata(bytes);
     if(attachment.kind==="photo"&&!image)throw Error("Telegram photo is not a supported image.");
     const audio=["voice","audio"].includes(attachment.kind)?detectReplyAudio(bytes):null;
