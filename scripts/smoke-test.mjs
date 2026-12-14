@@ -85,6 +85,7 @@ try {
 
   const tools = await postMcp({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
   const toolNames = new Set((tools?.result?.tools || []).map((tool) => tool.name));
+  if (tools.result?.tools?.some(t => t.name === "send_chatgpt_file")) throw Error("Native file download must not be exposed in noauth mode.");
   for (const name of ["get_config_status", "send_message", "send_result_summary", "send_document", "send_documents", "send_photo", "send_photos"]) {
     if (!toolNames.has(name)) throw new Error(`Missing MCP tool: ${name}. Found: ${Array.from(toolNames).join(", ")}`);
   }

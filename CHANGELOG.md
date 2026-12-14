@@ -1,5 +1,17 @@
 # Changelog
 
+## Server 1.0.5
+
+- Accept native ChatGPT file references via the separate authenticated `send_chatgpt_file` tool and `openai/fileParams` metadata. Stream the original bytes to a private bounded temporary spool and the existing Telegram multipart document sender, up to 50,000,000 bytes or a lower configured provider preset.
+- Keep existing Base64, URL, photo, batch, Telegram file_id and raw HTTP upload contracts unchanged. Native file inputs are independent of the raw upload flag; authenticated servers enable them by default.
+- Reject untrusted download hosts, redirects, expired links, oversized or truncated payloads; enforce time and concurrency bounds and remove temporary files on success, failure and cancellation. Do not log signed URLs. Actual ChatGPT-to-Telegram attachment acceptance remains a live verification requirement.
+
+## Server 1.0.4 — 2026-12-13
+
+- Fix OAuth browser form submission in Chromium: the login document uses a same-origin referrer policy so native POST requests retain the expected Origin. Other routes keep their restrictive policy.
+- Permit only the validated registered callback origin in the OAuth login form CSP, so Chromium can follow the authorization redirect to MCPProxy without consuming an unusable login session.
+- Keep strict Origin, Fetch Metadata, cookie/session binding and PKCE checks. Add regression coverage for opaque and cross-site origins and exact callback CSP scope. Native client inputs and dependencies are unchanged.
+
 ## Server 1.0.3 — 2026-12-13
 
 - Collect ordinary private-chat forwards without Reply when an authorized active collection is unambiguous or explicitly selected; preserve source attribution, safe links, captions, media group/order and verified attachments.

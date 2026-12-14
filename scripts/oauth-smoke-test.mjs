@@ -18,8 +18,10 @@ const child = spawn(process.execPath, ["main.js"], {
     MCP_AUTH_MODE: "oauth",
     OAUTH_LOGIN_PASSWORD: loginPassword,
     TELEGRAM_BOT_TOKEN: "",
-    DEFAULT_CHAT_ID: "",
-    ALLOWED_CHAT_IDS: "",
+    DEFAULT_CHAT_ID: "123",
+    ALLOWED_CHAT_IDS: "123",
+    CHATGPT_FILE_INPUT_ENABLED: "true",
+    DOCUMENT_UPLOAD_PRESET: "50mb",
     STATE_STORE: stateStore,
     REDIS_URL: process.env.REDIS_URL || "",
     LOG_LEVEL: "error"
@@ -127,6 +129,21 @@ try {
   const cookie = loginPage.headers.get("set-cookie")?.split(";")[0];
   const loginSession = page.match(/name="login_session" value="([A-Za-z0-9_-]{43})"/)?.[1];
   if (!loginPage.ok || !cookie || !loginSession) throw new Error("Login session missing.");
+  if (loginPage.headers.get("referrer-policy") !== "same-origin") throw new Error("OAuth login must preserve the native same-origin form Origin header without leaking referrers cross-origin.");
+  const expectedFormAction = "form-action 'self' " + new URL(redirectUri).origin;
+  const formAction = (loginPage.headers.get("content-security-policy") || "").split(";").map(x => x.trim()).find(x => x.startsWith("form-action "));
+  if (formAction !== expectedFormAction) throw new Error("OAuth form action must allow only self and the registered callback origin.");
+  const healthPage = await fetch(`${baseUrl}/health`);
+  if (!(healthPage.headers.get("content-security-policy") || "").split(";").map(x => x.trim()).includes("form-action 'self'")) throw new Error("Non-login routes must retain the original CSP.");
+  // Chromium emits Origin: null for no-referrer documents. Do not solve that by accepting opaque origins.
+  for (const [origin, site] of [["null", "same-origin"], ["https://untrusted.example", "cross-site"], [baseUrl, "cross-site"]]) {
+    const rejected = await fetch(`${baseUrl}/oauth/authorize`, {
+      method: "POST", redirect: "manual",
+      headers: { "content-type": "application/x-www-form-urlencoded", cookie, origin, "sec-fetch-site": site },
+      body: new URLSearchParams({ ...Object.fromEntries(authorizeParams), login_session: loginSession, password: loginPassword })
+    });
+    if (rejected.status !== 403) throw new Error("Unsafe browser origin/site accepted.");
+  }
   const forged = await fetch(`${baseUrl}/oauth/authorize`, {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -137,7 +154,7 @@ try {
   const authorizeResponse = await fetch(`${baseUrl}/oauth/authorize`, {
     method: "POST",
     redirect: "manual",
-    headers: { "content-type": "application/x-www-form-urlencoded", cookie, origin: baseUrl },
+    headers: { "content-type": "application/x-www-form-urlencoded", cookie, origin: baseUrl, "sec-fetch-site": "same-origin" },
     body: new URLSearchParams({ ...Object.fromEntries(authorizeParams), login_session: loginSession, password: loginPassword })
   });
 
@@ -227,6 +244,19 @@ try {
     throw new Error(`Unexpected initialize response: ${JSON.stringify(init)}`);
   }
 
+  const listed = await postMcp({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} }, refreshResponse.access_token);
+  const native = listed.result?.tools?.find(tool => tool.name === "send_chatgpt_file");
+  if (JSON.stringify(native?._meta?.["openai/fileParams"]) !== '["file"]') throw Error("Native ChatGPT file metadata missing.");
+  const shape = native.inputSchema?.properties?.file;
+  if (!shape?.properties || !["download_url","file_id","mime_type","file_name"].every(k => shape.properties[k]?.type === "string") ||
+      JSON.stringify([...shape.required].sort()) !== '["download_url","file_id"]' ||
+      shape.additionalProperties !== false || !native.inputSchema.required.includes("file")) throw Error("Native ChatGPT file schema mismatch.");
+  const old = listed.result.tools.find(t => t.name === "send_document");
+  if (!old?.inputSchema?.properties?.file?.properties?.data_base64 || !old.inputSchema.properties.file.properties.url || old._meta?.["openai/fileParams"]) throw Error("Legacy document contract changed.");
+  const caps = await postMcp({ jsonrpc: "2.0", id: 3, method: "tools/call", params: {name:"get_file_transport_capabilities",arguments:{}} }, refreshResponse.access_token);
+  if (!caps.result?.structuredContent?.native_chatgpt_file_enabled || caps.result.structuredContent.max_native_chatgpt_file_bytes !== 50_000_000) throw Error("Native file capabilities missing.");
+  const rejected = await postMcp({ jsonrpc: "2.0", id: 4, method: "tools/call", params: {name:"send_chatgpt_file",arguments:{file:{download_url:"https://127.0.0.1/secret",file_id:"file_fixture"}}} }, refreshResponse.access_token);
+  if (!rejected.result?.isError || !rejected.result.structuredContent?.error?.includes("download host is not allowed")) throw Error("Unsafe attachment host was not rejected by the native downloader.");
   console.log(`oauth smoke ok (${stateStore})`);
 } finally {
   child.kill("SIGTERM");
