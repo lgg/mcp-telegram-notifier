@@ -48,6 +48,7 @@ export const MAX_FILE_BYTES = clamp(numberEnv("MAX_FILE_BYTES", 15 * MIB), KIB, 
 export const MAX_PHOTO_BYTES = clamp(numberEnv("MAX_PHOTO_BYTES", 10 * MIB), KIB, 10_000_000);
 export const TELEGRAM_API_MODE = env("TELEGRAM_API_MODE", "cloud");
 export const TELEGRAM_API_BASE = telegramBase(TELEGRAM_API_MODE, env("TELEGRAM_API_BASE_URL", ""));
+export const TELEGRAM_MIGRATE_FROM_CLOUD = boolEnv("TELEGRAM_MIGRATE_FROM_CLOUD", false);
 export const DOCUMENT_CAPABILITIES = telegramCapabilities(TELEGRAM_API_MODE, env("DOCUMENT_UPLOAD_PRESET", "50mb"));
 export const DOCUMENT_UPLOAD_ENABLED = boolEnv("DOCUMENT_UPLOAD_ENABLED", false);
 // Direct grants are only issued to an authenticated MCP principal. They do
@@ -174,6 +175,7 @@ export function validateStartupAuth() {
   if ((COMPANION_ENABLED || INTERACTIVE_ENABLED) && MCP_AUTH_MODE === "noauth") throw new Error("Companion and interactive features require authentication.");
   if (DOCUMENT_UPLOAD_ENABLED && MCP_AUTH_MODE === "noauth") throw new Error("Document uploads require authentication.");
   if (UPLOAD_PERSISTENT_SPOOL && !process.env.NOTIFIER_UPLOAD_EXCLUSIVE_SPOOL) throw new Error("Persistent uploads require a private exclusive spool.");
+  if (TELEGRAM_MIGRATE_FROM_CLOUD && (TELEGRAM_API_MODE !== "local" || MCP_AUTH_MODE === "noauth")) throw new Error("Explicit migration requires authenticated local mode.");
   if (TELEGRAM_LOCAL_FILES_ROOT && TELEGRAM_API_MODE !== "local") throw new Error("Local files root requires local Bot API mode.");
   if (TELEGRAM_LOCAL_DELETE_AFTER_READ && !TELEGRAM_LOCAL_FILES_ROOT) throw new Error("Local file cleanup requires a configured media root.");
 }

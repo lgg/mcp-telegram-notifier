@@ -6,7 +6,9 @@ const httpAdmission = new Admission(32);
 import { writeJson, writeText } from "./src/http-utils.js";
 import { configStatus, handleMcpRequest } from "./src/mcp.js";
 import { handleOAuthAuthorize, handleOAuthRegister, handleOAuthToken, oauthMetadata, protectedResourceMetadata } from "./src/oauth.js";
-import { closeStateStore, initStateStore, stateStoreKind } from "./src/state-store.js";
+import { closeStateStore, initStateStore, stateStoreKind, botApiMigrationStorage } from "./src/state-store.js";
+import { TELEGRAM_MIGRATE_FROM_CLOUD, TELEGRAM_API_BASE, TELEGRAM_BOT_TOKEN } from "./src/config.js";
+import { migrateFromCloud } from "./src/bot-api-migration.js";
 import { uploads, handleUploadHttp } from "./src/uploads.js";
 import { companionHttp, stopCompanions } from "./src/companion-service.js";
 import { telegramWebhook, startInteractiveMaintenance } from "./src/telegram-interactive.js";
@@ -88,6 +90,10 @@ httpServer.maxConnections = 128;
 validateStartupAuth();
 await initStateStore();
 if((COMPANION_ENABLED||INTERACTIVE_ENABLED)&&stateStoreKind()!=="redis")throw new Error("Durable companion and interactive features require Redis.");
+if(TELEGRAM_MIGRATE_FROM_CLOUD){
+  await migrateFromCloud({token:TELEGRAM_BOT_TOKEN,localBase:TELEGRAM_API_BASE,storage:botApiMigrationStorage(TELEGRAM_BOT_TOKEN+"|"+TELEGRAM_API_BASE)});
+  log("info","Local Bot API migration confirmed.");
+}
 const stopInteractiveMaintenance=await startInteractiveMaintenance();
 await uploads?.init();
 httpServer.listen(PORT, HOST, () => log("info", "server started", { service: APP_NAME, version: APP_VERSION, url: `http://${HOST}:${PORT}${MCP_PATH}`, auth_mode: MCP_AUTH_MODE, public_base_url_configured: Boolean(PUBLIC_BASE_URL) }));
