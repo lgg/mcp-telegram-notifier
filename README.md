@@ -16,7 +16,7 @@ A self-hosted, open-source MCP server for ChatGPT and compatible MCP clients.
 
 </div>
 
-> **Server 2.0.1 verified:** universal OAuth CIMD negotiation, no fixed IDs. [Final CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50294104143) passed 85 server and 13 release-policy tests, zero npm audit vulnerabilities, exact image build, synthetic CIMD authorization/PKCE exchange, MCP contract, catalog no-growth gate, registry push and [seal](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50294104143/artifacts/17223569882). Native jobs skipped. Use the [sealed immutable image](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50294104143/artifacts/17223569882); [Docker-only stable promotion](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50294728173) succeeded: `server-v2.0.1` points to the exact sealed digest; [fresh-install artifact](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50294728173/artifacts/17225961707). No rebuild or GitHub Release. Live acceptance is separate.
+> **Server 2.0.2 candidate:** client-independent browser consent Origin correction, with Chromium coverage across all profiles and unknown clients. Verification pending. The previous 2.0.1 immutable image is [verified](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50294104143/artifacts/17223569882); use only a sealed image for deployment.
 
 ## Features
 

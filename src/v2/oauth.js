@@ -79,6 +79,11 @@ export class NotifierOAuth {
       const state=randomToken(),browser=randomToken();
       this.store.putRecord("consent",state,{context,workspaceId:workspace.id,browserDigest:digest(browser)},ttl);
       res.setHeader("Set-Cookie",consentCookie(state)+"="+browser+"; Path=/oauth/consent; HttpOnly; SameSite=Strict; Max-Age="+ttl+(this.baseUrl.protocol==="https:"?"; Secure":""));
+      // Native HTML form POSTs inherit the document referrer policy. The
+      // global no-referrer policy serializes their Origin as null (Fetch spec).
+      // Only this consent document sends an origin-only referrer, never the
+      // OIDC callback query. The 303 response retains global no-referrer.
+      res.setHeader("Referrer-Policy","strict-origin");
       const target=new URL(context.redirectUri);
       res.setHeader("Content-Security-Policy","default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' "+target.origin);
       const suggested=suggestedProfile(client),options=PROFILES.map(p=>'<option value="'+p+'"'+(p===suggested?" selected":"")+'>'+escapeHtml(PROFILE_LABELS[p])+'</option>').join("");

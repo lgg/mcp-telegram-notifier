@@ -1,5 +1,11 @@
 # Changelog
 
+## Server 2.0.2 — candidate
+
+- Fix browser OAuth consent for every compliant client: override the global no-referrer policy only on the local consent document with strict-origin. Native form submissions now carry the actual Notifier Origin, without leaking callback query parameters. The consent response retains no-referrer. Exact Origin, PKCE, browser cookie, one-time state and CSRF checks remain strict; no hardcoded client ID or wildcard Origin.
+- Add a real Chromium native-form regression for ChatGPT, Claude Code, Gemini CLI, Hermes, OpenCode, Orca, DeepSeek, FastMCP Gateway and custom agents, including both CIMD and registered clients and allow/deny paths. Exact-image proof includes negative Origin, cookie and state checks.
+- No MCP schema, provider or native component changes. Final CI and Docker-only publication pending.
+
 ## Server 2.0.1 — verified
 
 - Fix generic CIMD authentication method negotiation: accept public PKCE when advertised in the supported methods array even if the legacy preference is a different method. No hardcoded ChatGPT client or callback ID, permissive redirect matching, auth bypass or custom manual setup. Keep legacy public CIMD and DCR.

@@ -1,5 +1,10 @@
 # Server 2.0 implementation ledger — verified candidate
 
+## Server 2.0.2 — native browser consent correction (candidate)
+
+- Production 2.0.1 deployed successfully and real ChatGPT onboarding progressed through CIMD and Telegram OIDC to consent. A browser-native POST was rejected as `origin_not_allowed`: the consent document inherited no-referrer, which the Fetch standard maps to a null Origin for a native form submission. No-referrer is preserved elsewhere; strict-origin on only the consent document avoids sensitive path/query disclosure and keeps the existing exact same-origin / CSRF / cookie / state / PKCE checks intact. No client-specific exceptions.
+- Added real Chromium native-form coverage for all six profile shapes and unknown agents, synthetic CIMD/DCR, allow/deny, observed Origin and Referer, and token exchange. Exact image evidence now includes consent header, denial, invalid Origin/cookie/replay checks; full CI pending. No new runtime dependencies, tools or schema.
+
 ## Server 2.0.1 — CIMD interoperability correction (verified)
 
 - Live ChatGPT onboarding failed before Telegram OIDC, because current CIMD documents prefer `private_key_jwt` but advertise `none` in their supported methods list. Previous implementation rejected the legacy preference unconditionally. General public PKCE negotiation now uses the supported set (if supplied), without hardcoded client IDs or relaxing redirect/ID/SSRF checks. Legacy public metadata and DCR retained; no signed-client assertions advertised. Synthetic callback-specific HTTP authorization and token exchange regressions and exact-image proof added. Redacted diagnostics identify metadata failures without printing credentials or URLs.

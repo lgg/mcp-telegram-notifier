@@ -80,3 +80,7 @@ All 48 declarations in `src/v2/mcp.js` reviewed. Common guard: live connection/w
 ## 2.0.1 CIMD follow-up — verified
 
 [Final CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50294104143) passed 85 server and 13 release-policy tests, zero npm audit vulnerabilities, exact image build, synthetic CIMD authorization/PKCE exchange, MCP contract, catalog no-growth gate, registry push and [seal](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50294104143/artifacts/17223569882). Native jobs skipped. Public-client method negotiation honors the supported-method list, exact IDs/redirects and PKCE, with no special case for ChatGPT IDs. DNS pinning and sanitized diagnostic regressions passed. Catalog sizes and tool counts unchanged from 2.0.0; this is wire-size evidence, not actual billed tokens. The first run rejected equal catalog sizes rather than growth; the corrected changed-source gate passed. Live authorization still requires real user acceptance.
+
+## 2.0.2 browser Origin follow-up — candidate
+
+Static review: native consent form uses service origin independent of client/profile. Exact Origin + Sec-Fetch-Site cross-site rejection, state format/TTL/one-time consumption, browser-bound HttpOnly SameSite cookie, redirect allowlist and PKCE remain enforced. Only consent document has origin-only referrer; other responses including redirect use no-referrer. No automatic external-origin grants. Browser regression across all covered and universal client names, exact image negative cases, no model-visible schema changes. CI pending.
