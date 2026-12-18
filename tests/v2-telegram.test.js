@@ -142,3 +142,15 @@ test("reject malformed batch before any provider effect and boolean edit respons
   f.api.fetch=async()=>new Response(JSON.stringify({ok:true,result:true}));
   await assert.rejects(f.telegram.editProgress(f.c1,{deliveryId:r.messages[0].delivery_id,text:"Updated"}),e=>e instanceof ProviderError&&!e.definite);
 });
+
+test("malformed Telegram envelopes and webhook evidence never confirm side effects",async t=>{
+  const f=fixture(t);
+  for(const [data,status] of [[{ok:true},200],[{ok:true,result:null},200],[{ok:true,result:{}},200],[{ok:true,result:123},200],[{ok:false,error_code:429},403],[{ok:false,error_code:500},500]]){
+    f.api.fetch=async()=>new Response(JSON.stringify(data),{status});
+    await assert.rejects(f.api.call("cloud","555:fixture_token","getWebhookInfo"),e=>e instanceof ProviderError&&!e.definite);
+  }
+  f.api.fetch=async()=>new Response(JSON.stringify({ok:true,result:{url:23}}));
+  await assert.rejects(f.api.call("cloud","555:fixture_token","getWebhookInfo"));
+  f.api.fetch=async()=>new Response(JSON.stringify({ok:true,result:false}));
+  await assert.rejects(f.api.call("cloud","555:fixture_token","setWebhook"));
+});

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, symlink, rm, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -246,4 +247,89 @@ test("native attachment fetch rejects partial and encoded responses before deliv
   f.media.fetch=async()=>new Response("abc",{headers:{"content-length":"3"}});
   assert.equal((await f.media.nativeOutbound(f.c1,args,telegram)).ok,true);
   assert.equal(sends,1);
+});
+
+test("Local getFile accepts exact per-bot bytes; refuses root files, symlinks, escapes and size changes",async t=>{
+  const f=await fixture(t),root=join(f.media.directory,"local-provider");
+  await mkdir(join(root,"555","documents"),{recursive:true});
+  const path=join(root,"555","documents","file.bin"),database=join(root,"database"),link=join(root,"555","documents","link");
+  await writeFile(path,"abc");await writeFile(database,"abc");await symlink(database,link);
+  const bot=f.store.reserveBot(f.c1,{providerId:"555",username:"sample_bot",name:"Sample",provider:"local",token:"555:fixture"});
+  f.store.run("UPDATE bots SET state='active' WHERE id=?",bot.id);
+  f.store.observe(f.store.bot(f.c1,bot.id),{chatId:"101",kind:"private",actorId:"101",available:true});
+  const destination=f.store.createDestination(f.c1,bot.id,{name:"Personal",chatId:"101"});
+  const operation=f.store.createOperation(f.c1,{destination,type:"collect",prompt:"File"});
+  const localBot=f.store.bot(f.c1,bot.id);
+  let filePath=path,size=3;
+  f.media.localFilesRoot=root;f.media.api={call:async()=>({file_path:filePath,file_size:size})};
+  const get=()=>f.media.inbound({connectionId:f.c1,operationId:operation.id,bot:localBot,attachment:{file_id:"fixture",file_name:"fixture.bin"}});
+  const row=await get();
+  assert.equal(Buffer.from((await f.media.chunk(f.c1,row.id)).data_base64,"base64").toString(),"abc");
+  assert.equal((await stat(path)).size,3);
+  for(const bad of [database,link,"/etc/passwd",join(root,"555","documents","missing")]){
+    filePath=bad;await assert.rejects(get(),/Local Bot API file/);
+  }
+  filePath=path;size=2;await assert.rejects(get(),/invalid/);
+  assert.equal((await stat(database)).size,3);
+  assert.equal(f.store.one("SELECT count(*) AS n FROM media").n,1);
+});
+
+test("private spool refuses a symlink root",async t=>{
+  const f=await fixture(t),other=join(f.media.directory,"other"),link=join(f.media.directory,"link");
+  await mkdir(other,{mode:0o700});await symlink(other,link);
+  const unsafe=new MediaService({store:f.store,api:{},directory:link});
+  await assert.rejects(unsafe.init(),/private/);
+});
+
+test("native attachments stream 27.03 MiB and exact 50 MB through real HTTP multipart", {timeout:120000},async t=>{
+  const f=await fixture(t);
+  const block=Buffer.alloc(64*1024,0x7b);
+  const blocks=async function*(size){for(let left=size;left>0;){const n=Math.min(left,block.length);yield block.subarray(0,n);left-=n;}};
+  let expectedSize=0,expectedHash="",sends=0,observedHash;
+  const server=createServer(async(req,res)=>{
+    sends++;
+    try{
+      assert.match(req.url,/\/sendDocument$/);
+      const boundary=/boundary=([a-f0-9]+)$/.exec(req.headers["content-type"]??"")?.[1];assert.ok(boundary);
+      const prefix=Buffer.from("--"+boundary+"\r\nContent-Disposition: form-data; name=\"chat_id\"\r\n\r\n101\r\n--"+boundary+"\r\nContent-Disposition: form-data; name=\"document\"; filename=\"fixture.bin\"\r\nContent-Type: application/octet-stream\r\n\r\n");
+      const suffix=Buffer.from("\r\n--"+boundary+"--\r\n"),hash=createHash("sha256");
+      let offset=0;
+      for await(const chunk of req){
+        const end=offset+chunk.length;
+        if(offset<prefix.length){const n=Math.min(end,prefix.length)-offset;assert.deepEqual(chunk.subarray(0,n),prefix.subarray(offset,offset+n));}
+        const start=Math.max(offset,prefix.length),stop=Math.min(end,prefix.length+expectedSize);
+        if(stop>start)hash.update(chunk.subarray(start-offset,stop-offset));
+        if(end>prefix.length+expectedSize){const begin=Math.max(offset,prefix.length+expectedSize);assert.deepEqual(chunk.subarray(begin-offset),suffix.subarray(begin-prefix.length-expectedSize,end-prefix.length-expectedSize));}
+        offset=end;
+      }
+      assert.equal(offset,prefix.length+expectedSize+suffix.length);assert.equal(offset,Number(req.headers["content-length"]));
+      observedHash=hash.digest("hex");assert.equal(observedHash,expectedHash);
+      res.setHeader("content-type","application/json");res.end(JSON.stringify({ok:true,result:{message_id:sends,chat:{id:101}}}));
+    }catch{res.writeHead(500);res.end("fixture failure");}
+  });
+  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));t.after(()=>{server.closeAllConnections();server.close();});
+  const api=new BotApi({localBase:"http://127.0.0.1:"+server.address().port});
+  const bot=f.store.reserveBot(f.c1,{providerId:"555",username:"sample_bot",name:"Sample",provider:"local",token:"555:fixture"});
+  f.store.run("UPDATE bots SET state='active' WHERE id=?",bot.id);
+  f.store.observe(f.store.bot(f.c1,bot.id),{chatId:"101",kind:"private",actorId:"101",available:true});
+  const destination=f.store.createDestination(f.c1,bot.id,{name:"Personal",chatId:"101"});
+  const telegram=new TelegramService({store:f.store,api,baseUrl:"https://notifier.example.test"});f.media.api=api;
+  const args={destination,file:{file_id:"fixture",file_name:"fixture.bin",download_url:"https://files.oaiusercontent.com/fixture?signature=secret"}};
+  for(const [size,withLength] of [[Math.round(27.03*1024**2),true],[Math.round(27.03*1024**2),false],[50_000_000,true]]){
+    expectedSize=size;const hash=createHash("sha256");for await(const chunk of blocks(size))hash.update(chunk);expectedHash=hash.digest("hex");
+    f.media.fetch=async(_url,options)=>{
+      assert.equal(options.redirect,"error");assert.equal(options.headers.authorization,undefined);
+      return new Response(Readable.toWeb(Readable.from(blocks(size),{objectMode:false})),{headers:withLength?{"content-length":String(size)}:{}});
+    };
+    assert.equal((await f.media.nativeOutbound(f.c1,args,telegram)).ok,true);
+    assert.equal(observedHash,expectedHash);assert.equal(f.store.one("SELECT count(*) AS n FROM media").n,0);
+  }
+  f.media.fetch=async()=>new Response(Readable.toWeb(Readable.from(blocks(50_000_001),{objectMode:false})));
+  await assert.rejects(f.media.nativeOutbound(f.c1,args,telegram),/size boundary/);
+  f.media.fetch=async()=>{throw Error(args.file.download_url);};
+  await assert.rejects(f.media.nativeOutbound(f.c1,args,telegram),e=>!e.message.includes("signature")&&!e.message.includes("secret"));
+  const controller=new AbortController();controller.abort();
+  f.media.fetch=async()=>new Response(Readable.toWeb(Readable.from(blocks(100),{objectMode:false})));
+  await assert.rejects(f.media.nativeOutbound(f.c1,{...args,signal:controller.signal},telegram));
+  assert.equal(sends,3);assert.equal(f.store.one("SELECT count(*) AS n FROM media").n,0);
 });

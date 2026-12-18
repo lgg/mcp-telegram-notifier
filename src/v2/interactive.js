@@ -81,7 +81,7 @@ export class InteractiveService {
     const bot=this.bot(op),route=decode(op.route);
     try {
       const result=await this.api.call(bot.provider,this.token(bot),"sendMessage",{...routeFields(route),text:renderCard(op,p,bot.provider,false,args.language),reply_markup:markup(op,args.language)});
-      if(String(result?.chat?.id)!==route.chatId||!Number.isSafeInteger(result.message_id))throw new ProviderError({definite:false});
+      if(String(result?.chat?.id)!==route.chatId||(!Number.isSafeInteger(result.message_id)||result.message_id<=0))throw new ProviderError({definite:false});
       this.store.run("UPDATE operations SET card_id=? WHERE id=?",String(result.message_id),op.id);
       if(this.store.one("SELECT state FROM operations WHERE id=?",op.id).state!=="active")await this.reconcile(op.id,args.language);
       else {
@@ -112,7 +112,7 @@ export class InteractiveService {
     if(text.length>4096){this.store.run("DELETE FROM guest_cards WHERE operation_id=? AND chat_id=?",op.id,chatId);return;}
     try {
       const result=await this.api.call(bot.provider,this.token(bot),"sendMessage",{chat_id:chatId,text,reply_markup:control?markup(op,lang):{inline_keyboard:[]}});
-      if(String(result?.chat?.id)!==chatId||!Number.isSafeInteger(result.message_id))throw new ProviderError({definite:false});
+      if(String(result?.chat?.id)!==chatId||(!Number.isSafeInteger(result.message_id)||result.message_id<=0))throw new ProviderError({definite:false});
       this.store.run("UPDATE guest_cards SET card_id=? WHERE operation_id=? AND chat_id=?",String(result.message_id),op.id,chatId);
       if(!this.store.guestAllowed(op.workspace_id,chatId,op.id,bot.id,false))await this.reconcileGuests(op.id);
     } catch(e) {
@@ -295,7 +295,7 @@ export class InteractiveService {
     if(latest.state!=="active")return;
     try {
       const result=await this.api.call(bot.provider,this.token(bot),"sendMessage",{...routeFields(decode(op.route)),text:locale(language).recorded,reply_markup:markup(latest,language)});
-      if(String(result?.chat?.id)!==r.chatId||!Number.isSafeInteger(result.message_id))return;
+      if(String(result?.chat?.id)!==r.chatId||(!Number.isSafeInteger(result.message_id)||result.message_id<=0))return;
       const old=this.store.one("SELECT ack_id,state FROM operations WHERE id=?",op.id);
       this.store.run("UPDATE operations SET ack_id=? WHERE id=?",String(result.message_id),op.id);
       if(old.ack_id)await this.api.call(bot.provider,this.token(bot),"editMessageReplyMarkup",{chat_id:r.chatId,message_id:Number(old.ack_id),reply_markup:{inline_keyboard:[]}});

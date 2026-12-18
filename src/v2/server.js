@@ -97,7 +97,7 @@ export async function makeApp(config,overrides={}) {
     const grant=/^Upload ([^\s]+)$/.exec(req.headers.authorization||"")?.[1];
     if(!grant||!grantOrigin(req,"upload",grant))return res.status(403).json({error:"origin_not_allowed"});
     try{res.json(await media.receiveUpload(grant,req,telegram));}
-    catch(e){if(!res.headersSent)res.status(e instanceof DomainError&&e.code==="not_found"?404:400).json({error:e instanceof DomainError?e.message:"Upload failed."});else res.destroy();}
+    catch(e){if(!res.headersSent){if(!req.complete)res.setHeader("Connection","close");res.status(e instanceof DomainError&&e.code==="not_found"?404:400).json({error:e instanceof DomainError?e.message:"Upload failed."});}else res.destroy();}
   });
   app.get("/media/:grant",async(req,res)=>{
     if(!grantOrigin(req,"media"))return res.status(403).json({error:"origin_not_allowed"});

@@ -62,7 +62,10 @@ export class BotApi {
       const retryAfter=Number.isSafeInteger(data?.parameters?.retry_after)?data.parameters.retry_after:undefined;
       throw new ProviderError({status,code,retryAfter,definite,description:definite?redact(data.description,token):undefined});
     }
-    return data.result;
+    const result=data.result;
+    if((method==="getWebhookInfo"&&(typeof result!=="object"||typeof result.url!=="string"))||
+      (["setWebhook","deleteWebhook","logOut","answerCallbackQuery"].includes(method)&&result!==true))throw new ProviderError({status:response.status,definite:false});
+    return result;
   }
   async upload(provider,token,route,{path,size,filename,mime,caption="",kind="document",signal}) {
     if(!["document","photo"].includes(kind))throw new DomainError("invalid","Invalid media kind.");
@@ -169,7 +172,7 @@ export class TelegramService {
         try {
         const {bot,token,route}=this.providerRoute(connectionId,d.id);
         const result=await this.api.call(bot.provider,token,"sendMessage",{...routeFields(route),text:chunk.text,...(chunk.entities.length?{entities:chunk.entities}:{}),disable_notification:disableNotification});
-        if(String(result?.chat?.id)!==d.chat_id||!Number.isSafeInteger(result.message_id))throw new ProviderError({definite:false});
+        if(String(result?.chat?.id)!==d.chat_id||(!Number.isSafeInteger(result.message_id)||result.message_id<=0))throw new ProviderError({definite:false});
         const p=this.store.principal(connectionId),receipt=randomUUID();
         this.store.run("INSERT INTO deliveries(id,workspace_id,connection_id,destination_id,bot_id,chat_id,topic_id,message_id,expires_at) VALUES(?,?,?,?,?,?,?,?,?)",receipt,p.workspace_id,connectionId,d.id,bot.id,d.chat_id,d.topic_id,String(result.message_id),this.store.now()+p.result_ttl*1000);
         messages.push({message_id:result.message_id,delivery_id:receipt});
@@ -209,7 +212,7 @@ export class TelegramService {
     const {d,bot,token,route}=this.providerRoute(connectionId,destination);
     return this.effect(connectionId,idempotencyKey,{destination:d.id,fileId,kind,caption},async()=>{
       const result=await this.api.call(bot.provider,token,kind==="photo"?"sendPhoto":"sendDocument",{...routeFields(route),[kind]:fileId,...(caption?{caption}:{})});
-      if(String(result?.chat?.id)!==d.chat_id||!Number.isSafeInteger(result.message_id))throw new ProviderError({definite:false});
+      if(String(result?.chat?.id)!==d.chat_id||(!Number.isSafeInteger(result.message_id)||result.message_id<=0))throw new ProviderError({definite:false});
       return {ok:true,message_id:result.message_id};
     });
   }

@@ -1,8 +1,8 @@
 import { randomUUID, createHash } from "node:crypto";
-import { mkdir, stat, statfs, realpath, open, rm, opendir, lstat } from "node:fs/promises";
+import { mkdir, statfs, realpath, open, rm, opendir, lstat } from "node:fs/promises";
 import { constants, createReadStream, createWriteStream } from "node:fs";
 import { detectReplyAudio } from "../reply-audio.js";
-import { join, resolve, sep, dirname } from "node:path";
+import { join, resolve, relative, isAbsolute, sep, dirname } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { DomainError, randomToken, encode, decode } from "./store.js";
@@ -34,6 +34,8 @@ export class MediaService {
   }
   async init() {
     await mkdir(this.directory,{recursive:true,mode:0o700});
+    const root=await lstat(this.directory);
+    if(!root.isDirectory()||root.isSymbolicLink()||await realpath(this.directory)!==this.directory||(root.mode&0o077)!==0||(typeof process.getuid==="function"&&root.uid!==process.getuid()))throw new DomainError("storage","Managed media directory must be private and owned by Notifier.");
     // A restart never treats an incomplete file as a confirmed attachment.
     this.store.run("UPDATE media SET state='delete' WHERE state='writing'");
     this.store.run("UPDATE media SET state='failed' WHERE state='sending'");
@@ -82,7 +84,8 @@ export class MediaService {
       if(operationId)this.store.operation(connectionId,operationId,true);
     } catch(e) { source.destroy?.(); throw e; }
     const id=randomUUID(),path=join(this.directory,id);
-    this.store.run("INSERT INTO media(id,workspace_id,operation_id,connection_id,destination_id,path,filename,mime,state,direction) VALUES(?,?,?,?,?,?,?,?,'writing',?)",id,p.workspace_id,operationId,connectionId,destinationId,path,safeUploadName(filename),safeUploadMime(mime),direction);
+    try {this.store.run("INSERT INTO media(id,workspace_id,operation_id,connection_id,destination_id,path,filename,mime,state,direction) VALUES(?,?,?,?,?,?,?,?,'writing',?)",id,p.workspace_id,operationId,connectionId,destinationId,path,safeUploadName(filename),safeUploadMime(mime),direction);}
+    catch(e){source.destroy?.();throw e;}
     const hash=createHash("sha256");let size=0;
     this.writing.set(id,{size:0,expected});
     try {
@@ -139,7 +142,7 @@ export class MediaService {
     const declared=req.headers["content-length"];
     if(declared!==undefined&&(!/^\d+$/.test(declared)||Number(declared)!==record.size))throw new DomainError("size","Content-Length differs from declared upload size.");
     if(!this.store.consumeRecord("upload",grant))throw new DomainError("not_found","Upload grant already used.");
-    const row=await this.spool({connectionId:record.connectionId,direction:"out",destinationId:record.destination,filename:record.filename,mime:record.mime,source:req,expected:record.size,maxBytes:record.maxBytes});
+    const row=await this.spool({connectionId:record.connectionId,direction:"out",destinationId:record.destination,filename:record.filename,mime:record.mime,source:Readable.from(req.iterator({destroyOnReturn:false}),{objectMode:false}),expected:record.size,maxBytes:record.maxBytes});
     if(record.sha256&&row.sha256!==record.sha256){this.store.run("UPDATE media SET state='delete' WHERE id=?",row.id);await this.deleteRow(row.id);throw new DomainError("checksum","File SHA-256 does not match.");}
     this.store.run("INSERT INTO outbound_specs(media_id,kind,caption) VALUES(?,?,?)",row.id,record.kind||"document",record.caption??null);
     return {...this.publicRow(row),destination:record.destination,kind:record.kind||"document"};
@@ -203,10 +206,11 @@ export class MediaService {
         await this.deleteRow(row.id);
         throw new DomainError("integrity","Retained file integrity check failed. Upload the original file again.");
       }
+      signal?.throwIfAborted();
       const {bot,token,route}=telegram.providerRoute(connectionId,d.id);
       if(!this.store.one("SELECT 1 FROM media WHERE id=? AND state='sending'",row.id))throw new DomainError("not_found","File retention ended.");
       const result=await this.api.upload(bot.provider,token,route,{path:row.path,size:row.size,filename:row.filename,mime:row.mime,kind:spec.kind,caption:spec.caption||"",signal});
-      if(String(result?.chat?.id)!==String(route.chatId)||!Number.isSafeInteger(result.message_id))throw new ProviderError({definite:false});
+      if(String(result?.chat?.id)!==String(route.chatId)||(!Number.isSafeInteger(result.message_id)||result.message_id<=0))throw new ProviderError({definite:false});
       const receipt={ok:true,message_id:result.message_id,transfer_id:row.id};
       this.store.transaction(()=>{
         this.store.run("INSERT INTO file_delivery_receipts(media_id,workspace_id,connection_id,destination_id,result,expires_at) VALUES(?,?,?,?,?,?)",row.id,row.workspace_id,connectionId,d.id,encode(receipt),this.store.now()+principal.result_ttl*1000);
@@ -245,11 +249,20 @@ export class MediaService {
     if(typeof info.file_path!=="string"||!info.file_path)throw new DomainError("download","Telegram file location is unavailable.");
     if(bot.provider==="local") {
       if(!this.localFilesRoot)throw new DomainError("download","Local Bot API files directory is not configured.");
-      const root=await realpath(this.localFilesRoot),path=await realpath(info.file_path);
-      if(!path.startsWith(root+sep))throw new DomainError("download","Local Bot API file path is outside the configured media volume.");
-      const st=await stat(path);
-      if(!st.isFile()||(expected!==null&&expected!==st.size))throw new DomainError("download","Local Bot API file is invalid.");
-      return this.spool({connectionId,operationId,direction:"in",filename:attachment.file_name||"attachment",mime:attachment.mime_type||"application/octet-stream",source:createReadStream(path),expected:st.size,maxBytes:limit,signal});
+      let fd;
+      try {
+        const root=await realpath(this.localFilesRoot),path=info.file_path,rel=relative(root,path),segments=rel.split(sep);
+        if(root===sep||root!==resolve(this.localFilesRoot)||!isAbsolute(path)||resolve(path)!==path||isAbsolute(rel)||segments[0]===".."||segments.length<3||segments.some(x=>x==="tmp"||x==="temp")||await realpath(path)!==path)throw new DomainError("download","Local Bot API file path is outside its permitted per-bot media directory.");
+        fd=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW);
+        const st=await fd.stat();
+        if(!st.isFile()||(expected!==null&&expected!==st.size))throw new DomainError("download","Local Bot API file is invalid.");
+        // Provider volume is intentionally read-only: retain one managed copy,
+        // never remove or mutate Telegram's own files or databases.
+        return await this.spool({connectionId,operationId,direction:"in",filename:attachment.file_name||"attachment",mime:attachment.mime_type||"application/octet-stream",source:fd.createReadStream({autoClose:false,signal}),expected:st.size,maxBytes:limit,signal});
+      } catch(e) {
+        if(e instanceof DomainError)throw e;
+        throw new DomainError("download","Local Bot API file could not be read.");
+      } finally {await fd?.close();}
     }
     const parts=info.file_path.split("/");
     if(parts.some(p=>!p||p==="."||p===".."||p.includes("\\")))throw new DomainError("download","Invalid Telegram file path.");
