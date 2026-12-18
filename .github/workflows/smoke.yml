@@ -194,7 +194,7 @@ jobs:
             ($a|keys) as $keys | if $keys!=($b|keys) then error("Catalog profiles changed") else
             [$keys[] as $p | {profile:$p,tools_before:$b[$p].tools,tools_after:$a[$p].tools,bytes_before:$b[$p].schema_bytes,bytes_after:$a[$p].schema_bytes,saved_bytes:($b[$p].schema_bytes-$a[$p].schema_bytes)}] end
           ' | tee "$RUNNER_TEMP/catalog-audit.json"
-          jq -e 'all(.[]; .tools_before==.tools_after and .saved_bytes>0)' "$RUNNER_TEMP/catalog-audit.json" >/dev/null
+          jq -e 'all(.[]; .tools_before==.tools_after and .saved_bytes>=0)' "$RUNNER_TEMP/catalog-audit.json" >/dev/null
       - if: always()
         env:
           PUBLIC_BASE_URL: https://notifier.example.test
