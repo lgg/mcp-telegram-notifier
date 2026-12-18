@@ -26,7 +26,7 @@ NOTIFIER_IMAGE=notifier-v2-local:dev docker compose \
   -f docker-compose.v2.yml -f docker-compose.v2.build.yml up --build
 ```
 
-This command uses a local test tag; it is not the eventual immutable production reference. The candidate image's runtime copies only the new server and its shared helpers. The root manifest still contains incumbent dependencies until the final clean cutover.
+This command uses a local test tag; it is not the eventual immutable production reference. The candidate image's runtime copies only the new server and its shared helpers. The default package entrypoint and Dockerfile now select the 2.0 runtime; Redis and its exclusively reachable packages have been removed from the root lockfile. Registry and install validation have not yet been run.
 
 ## Connect and configure
 

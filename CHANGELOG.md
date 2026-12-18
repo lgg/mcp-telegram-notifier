@@ -1,5 +1,12 @@
 # Changelog
 
+## Server 2.0.0 — unreleased candidate
+
+- Fresh SQLite workspace/connection model, Telegram OIDC and per-connection MCP OAuth grants; no legacy Redis migration or shared password.
+- Named delivery bots and destinations, scoped guests, durable interactive requests, incremental reply pages and terminal presentation reconciliation.
+- Streamed media and native image/audio replies, scoped binary fallback, optional private ASR, and safe delivery receipts/retry semantics.
+- New source-build runtime and versioned fresh-install Compose files. Existing Coolify deployment pointers are not promoted. CI, final artifact publication and live acceptance are pending; see [engineering ledger](docs/server-v2-progress.md). Native versions are unchanged.
+
 ## Server 1.0.8
 
 - Add revisioned Redis-backed transfer retention settings, adjustable over authenticated MCP without a restart; ENV defaults remain available. Previously recorded deadlines are not retroactively shortened.

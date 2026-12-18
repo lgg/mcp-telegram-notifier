@@ -3,6 +3,6 @@ services:
   telegram-notifier-mcp:
     build:
       context: .
-      dockerfile: Dockerfile.v2
+      dockerfile: Dockerfile
     ports:
       - "127.0.0.1:${HOST_PORT:-8787}:8787"

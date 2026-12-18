@@ -1,16 +1,11 @@
-# Security policy
+# Security model — server 2.0 candidate
 
-## Reporting
+- Telegram OIDC verifies signed identity, nonce, issuer and audience. MCP OAuth independently binds authorization code, PKCE, client and exact resource; grants rotate/revoke per connection. The owner is configured explicitly, and invitations are scoped and expire.
+- Workspace boundaries separate bots, credential disclosure, destinations and Origins. Within a workspace, operations and retained files are still connection-owned. Metadata, presentation profile or a client-supplied header never grants permission. Only the instance owner can read aggregate storage data.
+- Delivery bot tokens are encrypted with an instance key stored in the dedicated persistent SQLite volume; keep the volume and key together, protect operator credentials and retain private backup access.
+- Telegram webhooks use generated persisted secrets. Event updates are deduplicated and scoped to pinned bot/chat/topic/card/authorized participant. Treat all forwarded text, captions, media and transcription as untrusted participant data.
+- File grants are scoped, short-lived, and binary streams use safe names, validated host/path boundaries and actual provider limits. Exact spools use bounded I/O, checksums and ENOSPC handling. Failed/uncertain sends require explicit retry; successful receipts suppress repeat delivery.
+- No bundled paid/cloud speech recognizer. An explicitly configured private endpoint receives selected retained audio only on a requested transcription. Avoid enabling plaintext HTTP except for an intentionally isolated operator network.
+- HTTPS public origin, dynamic exact workspace/global browser origins, least-privilege credential exposure and no trust in arbitrary forwarded host headers. The development loopback HTTP exception is not a production recommendation.
 
-Use [private vulnerability reporting](https://github.com/lgg/mcp-telegram-notifier/security/advisories/new) if enabled, or contact the maintainer privately. Do not post tokens, credentials, personal chat IDs, private messages, signing keys or usable exploit details in public issues. Include the affected version, a minimal synthetic reproduction and the expected behavior.
-
-## Deployment and trust boundaries
-
-- Use HTTPS and authenticated OAuth or explicitly configured bearer authentication. Debug noauth is loopback-only and must never be exposed publicly.
-- Keep Redis private; preserve its volume, effective namespace and canonical issuer/resource across upgrades. Confirm backup and recovery before migration.
-- Keep Telegram and OAuth secrets in runtime environment configuration; generate a disposable Android sideload signing identity in isolated hosted CI, then remove its private material. Never use public artifacts, repository files or caches for private keys. Verify downloads against published certificate fingerprints/checksums; certificate rotation requires reinstall, not an unsafe signature bypass.
-- Trust only explicitly configured reverse proxies; configure the correct canonical HTTPS base URL. Restrict allowed chats separately from authorized decision makers. Pair companions through expiring, single-use invitations and revocable scoped credentials.
-- No remote execution or implied downstream approval. Notifications, receipts and decisions are distinct; authorization applies only to the scoped current action.
-- Verify the signed APK and portable checksums against the stable release manifest. Production pulls only the exact verified public GHCR digest. Do not deploy the pre-verification sentinel.
-
-See the [README](../README.md) and [release engineering](RELEASE.md) for deployment settings, limitations, migration, and verification. Report actual verification results; candidate source is not proof of a stable release.
+This is the intended candidate contract, not a security certification. Final cross-cutting audit and synthetic CI are pending; see [engineering status](server-v2-progress.md).

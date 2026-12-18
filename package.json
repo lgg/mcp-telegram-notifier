@@ -1,19 +1,17 @@
 {
   "name": "telegram-notifier-mcp",
-  "version": "1.0.8",
-  "description": "Remote MCP server for sending Telegram text, documents and photos from ChatGPT with OAuth, Redis-backed state, and Telegram chat allowlisting.",
+  "version": "2.0.0",
+  "description": "Remote MCP server for Telegram notifications, durable interactive requests and streamed media with Telegram OIDC and per-workspace SQLite state.",
   "type": "module",
   "main": "main.js",
   "scripts": {
     "start": "node main.js",
     "dev": "NODE_ENV=development node --watch main.js",
     "check": "node scripts/check-syntax.mjs",
-    "smoke:server": "node scripts/smoke-test.mjs",
-    "smoke:oauth": "node scripts/oauth-smoke-test.mjs",
-    "smoke:telegram-helpers": "node scripts/telegram-helper-smoke-test.mjs",
-    "health": "node scripts/health-check.mjs",
-    "telegram:test": "node scripts/send-telegram-test.mjs",
-    "start:v2": "node scripts/start-v2.mjs"
+    "smoke:server": "node scripts/verify-v2-server.mjs",
+    "smoke:oauth": "node --test tests/v2-oidc.test.js tests/v2-cimd.test.js tests/v2-http.test.js",
+    "smoke:telegram-helpers": "node --test tests/v2-telegram.test.js tests/v2-media.test.js tests/v2-interactive.test.js",
+    "health": "node scripts/health-check.mjs"
   },
   "keywords": [
     "mcp",
@@ -21,9 +19,10 @@
     "chatgpt",
     "telegram",
     "oauth",
-    "redis",
     "coolify",
-    "docker"
+    "docker",
+    "sqlite",
+    "oidc"
   ],
   "author": "",
   "license": "MIT",
@@ -32,7 +31,6 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
-    "redis": "4.7.0",
     "zod": "4.6.7",
     "express": "5.3.0",
     "jose": "6.3.1",
