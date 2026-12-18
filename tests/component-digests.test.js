@@ -59,6 +59,11 @@ test("independent component inputs and workflow job digests",t=>{
   change("desktop/windows/README.md","docs",[]);
   change("scripts/release/validate-lockfile.mjs","server-only",["server"]);
   change("scripts/release/verify-legacy-tools.mjs","legacy-fixture",["server"]);
+  change("docker-compose.v2.yml","fresh-install fixture",["server"]);
+  change("docker-compose.v2.local.yml","local overlay fixture",["server"]);
+  change("scripts/verify-v2-server.mjs","new contract fixture",["server"]);
+  change("scripts/release/verify-v2-compose.mjs","compose contract fixture",["server"]);
+  change("scripts/release/render-v2-compose.mjs","immutable compose fixture",["server"]);
   change("scripts/release/prepare-sideload-signing.sh","android-only",["android"]);
   change("desktop/windows/app.cs","changed",["windows"]);
   change("protocol/v1.schema.json",'{"version":1}',["server","android","windows"]);

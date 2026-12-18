@@ -2,7 +2,7 @@ name: Final candidate
 
 on:
   push:
-    branches: ['release/v*']
+    branches: ['release/v*', 'release/server-v*']
     paths: [.github/prepare-lockfile-request.json, .github/final-candidate-request.json, .github/android-apk-request.json]
   workflow_dispatch:
     inputs:
@@ -103,15 +103,6 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-    services:
-      redis:
-        image: redis:7-alpine
-        ports: [6379:6379]
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 10s
-          --health-timeout 3s
-          --health-retries 5
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -124,62 +115,59 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm audit --omit=dev --audit-level=high
       - run: npm run check
-      - run: node --test $(find tests -maxdepth 1 -name '*.test.js' ! -name 'component-digests.test.js' ! -name 'publication-policy.test.js' ! -name 'component-reuse.test.js' ! -name 'legacy-proof.test.js' | sort)
-      - run: npm run smoke:telegram-helpers
-      - run: npm run smoke:server
-      - run: npm run smoke:oauth
-      - run: STATE_STORE=redis REDIS_URL=redis://127.0.0.1:6379/0 OAUTH_SMOKE_PORT=18789 npm run smoke:oauth
-      - run: REDIS_URL=redis://127.0.0.1:6379/0 node scripts/smoke-companions.mjs
-      - name: Validate cloud and optional local Compose contracts
+      - name: Run 2.0 server regression suite and retained shared primitives
+        run: node --test tests/v2-*.test.js tests/security.test.js tests/telegram-transport.test.js tests/large-stream.test.js tests/presentation-preferences.test.js tests/chatgpt-file.test.js tests/lockfile-policy.test.js
+      - name: Validate clean Cloud and optional Local Compose contracts
         env:
-          TELEGRAM_BOT_TOKEN: ci-placeholder
-          DEFAULT_CHAT_ID: '123'
-          OAUTH_LOGIN_PASSWORD: ci-placeholder-password
           PUBLIC_BASE_URL: https://notifier.example.test
+          TELEGRAM_OIDC_CLIENT_ID: ci-fixture-client
+          TELEGRAM_OIDC_CLIENT_SECRET: ci-fixture-secret
+          TELEGRAM_OIDC_OWNER_ID: '101'
+          NOTIFIER_IMAGE: ghcr.io/lgg/mcp-telegram-notifier:ci-compose-fixture
         run: |
           set -euo pipefail
           unset TELEGRAM_API_ID TELEGRAM_API_HASH
-          docker compose -f docker-compose.coolify.yml config --quiet
-          if docker compose -f docker-compose.coolify-local.yml config --quiet >/dev/null 2>&1; then echo "Local Compose accepted missing credentials" >&2; exit 1; fi
-          TELEGRAM_API_ID=12345 TELEGRAM_API_HASH=00000000000000000000000000000000 TELEGRAM_API_MODE=local TELEGRAM_API_BASE_URL=http://telegram-bot-api:8081 TELEGRAM_LOCAL_FILES_ROOT=/app/notifier-telegram-media DOCUMENT_UPLOAD_PRESET=provider docker compose -f docker-compose.coolify-local.yml config --format json > "$RUNNER_TEMP/local-compose.json"
-          node --input-type=module -e 'import {readFileSync} from "node:fs";const c=JSON.parse(readFileSync(process.argv[1]));const n=c.services["telegram-notifier-mcp"],l=c.services["telegram-bot-api"];if(!n||!l||l.ports?.length||n.environment.TELEGRAM_API_MODE!=="local"||n.environment.DOCUMENT_UPLOAD_PRESET!=="provider"||n.environment.TELEGRAM_API_ID||n.environment.TELEGRAM_API_HASH)throw Error("Local Compose contract invalid");' "$RUNNER_TEMP/local-compose.json"
-          rm -f "$RUNNER_TEMP/local-compose.json"
+          docker compose -f docker-compose.v2.yml config --format json > "$RUNNER_TEMP/cloud-compose.json"
+          node scripts/release/verify-v2-compose.mjs "$RUNNER_TEMP/cloud-compose.json" cloud "$NOTIFIER_IMAGE"
+          if docker compose -f docker-compose.v2.yml -f docker-compose.v2.local.yml config --quiet >/dev/null 2>&1; then echo "Local Compose accepted missing credentials" >&2; exit 1; fi
+          TELEGRAM_API_ID=12345 TELEGRAM_API_HASH=00000000000000000000000000000000 docker compose -f docker-compose.v2.yml -f docker-compose.v2.local.yml config --format json > "$RUNNER_TEMP/local-compose.json"
+          node scripts/release/verify-v2-compose.mjs "$RUNNER_TEMP/local-compose.json" local "$NOTIFIER_IMAGE"
       - name: Build once and test the exact local image
         env:
-          TELEGRAM_BOT_TOKEN: ci-placeholder
-          DEFAULT_CHAT_ID: '123'
-          OAUTH_LOGIN_PASSWORD: ci-placeholder-password
           PUBLIC_BASE_URL: https://notifier.example.test
-          STATE_PREFIX: 'fixture-compose:'
+          TELEGRAM_OIDC_CLIENT_ID: ci-fixture-client
+          TELEGRAM_OIDC_CLIENT_SECRET: ci-fixture-secret
+          TELEGRAM_OIDC_OWNER_ID: '101'
           INPUT_DIGEST: ${{ needs.plan.outputs.server_digest }}
         run: |
           set -euo pipefail
           [[ "$INPUT_DIGEST" =~ ^[a-f0-9]{64}$ ]]
-          image="ghcr.io/lgg/mcp-telegram-notifier:input-$INPUT_DIGEST"
-          docker build --label org.opencontainers.image.source=https://github.com/lgg/mcp-telegram-notifier --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$image" .
-          printf 'services:\n  telegram-notifier-mcp:\n    image: %s\n    pull_policy: never\n' "$image" > "$RUNNER_TEMP/compose-ci.yml"
-          docker compose -f docker-compose.coolify.yml -f "$RUNNER_TEMP/compose-ci.yml" config --quiet
-          docker compose -f docker-compose.coolify.yml -f "$RUNNER_TEMP/compose-ci.yml" up --no-build --wait --wait-timeout 90
-          docker compose -f docker-compose.coolify.yml -f "$RUNNER_TEMP/compose-ci.yml" exec -T telegram-notifier-mcp node --input-type=module -e 'const r = await fetch("http://127.0.0.1:8787/.well-known/oauth-authorization-server"); if (!r.ok || !(await r.json()).token_endpoint) throw new Error("OAuth discovery unavailable"); if(process.env.STATE_PREFIX !== "fixture-compose:") throw new Error("State namespace not forwarded");'
-      - name: Verify the legacy MCP contract on the same tested image
+          export NOTIFIER_IMAGE="ghcr.io/lgg/mcp-telegram-notifier:input-$INPUT_DIGEST"
+          docker build --label org.opencontainers.image.source=https://github.com/lgg/mcp-telegram-notifier --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" --tag "$NOTIFIER_IMAGE" .
+          docker compose -f docker-compose.v2.yml up --no-build --pull never --wait --wait-timeout 90
+          docker compose -f docker-compose.v2.yml exec -T telegram-notifier-mcp node --input-type=module -e 'const r=await fetch("http://127.0.0.1:8787/health");const body=await r.json();if(!r.ok||body.version!=="2.0.0"||body.state!=="sqlite")throw Error("Clean SQLite 2.0 health unavailable");if(process.env.REDIS_URL||process.env.OAUTH_LOGIN_PASSWORD||process.env.TELEGRAM_BOT_TOKEN)throw Error("Legacy runtime configuration present");'
+          docker compose -f docker-compose.v2.yml restart telegram-notifier-mcp
+          docker compose -f docker-compose.v2.yml up --no-build --pull never --wait --wait-timeout 90
+      - name: Verify the new MCP contract in the exact tested image
         env:
           INPUT_DIGEST: ${{ needs.plan.outputs.server_digest }}
         run: |
           set -euo pipefail
           [[ "$INPUT_DIGEST" =~ ^[a-f0-9]{64}$ ]]
           image="ghcr.io/lgg/mcp-telegram-notifier:input-$INPUT_DIGEST"
-          docker run --rm --network host --mount "type=bind,src=$PWD/scripts/release/verify-legacy-tools.mjs,dst=/app/scripts/verify-legacy-tools.mjs,readonly" --env REDIS_URL=redis://127.0.0.1:6379/0 "$image" node scripts/verify-legacy-tools.mjs
+          mkdir -p "$RUNNER_TEMP/tested-server"
+          docker run --rm --network none --mount "type=bind,src=$PWD/scripts/verify-v2-server.mjs,dst=/app/scripts/verify-v2-server.mjs,readonly" "$image" node scripts/verify-v2-server.mjs > "$RUNNER_TEMP/tested-server/v2-contract.json"
+          jq -e '.contract=="notifier-v2" and .version=="2.0.0" and .clean_start==true and .connection_isolation==true and .concurrent_sends==12 and .idempotent_replay==true' "$RUNNER_TEMP/tested-server/v2-contract.json"
       - if: always()
         env:
-          TELEGRAM_BOT_TOKEN: ci-placeholder
-          DEFAULT_CHAT_ID: '123'
-          OAUTH_LOGIN_PASSWORD: ci-placeholder-password
           PUBLIC_BASE_URL: https://notifier.example.test
-          STATE_PREFIX: 'fixture-compose:'
+          TELEGRAM_OIDC_CLIENT_ID: ci-fixture-client
+          TELEGRAM_OIDC_CLIENT_SECRET: ci-fixture-secret
+          TELEGRAM_OIDC_OWNER_ID: '101'
+          INPUT_DIGEST: ${{ needs.plan.outputs.server_digest }}
         run: |
-          if [[ -f "$RUNNER_TEMP/compose-ci.yml" ]]; then
-            docker compose -f docker-compose.coolify.yml -f "$RUNNER_TEMP/compose-ci.yml" down -v
-          fi
+          export NOTIFIER_IMAGE="ghcr.io/lgg/mcp-telegram-notifier:input-$INPUT_DIGEST"
+          docker compose -f docker-compose.v2.yml down -v
       # component-evidence-only
       - name: Retain the tested image before registry publication
         env:
@@ -192,7 +180,7 @@ jobs:
           image="ghcr.io/lgg/mcp-telegram-notifier:input-$INPUT_DIGEST"
           docker image inspect --format '{{.Id}}' "$image" > "$dir/image-id"
           docker save "$image" | gzip -1 > "$dir/image.tar.gz"
-          (cd "$dir" && sha256sum image.tar.gz image-id > SHA256SUMS)
+          (cd "$dir" && sha256sum image.tar.gz image-id v2-contract.json > SHA256SUMS)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: tested-server-${{ needs.plan.outputs.server_digest }}
@@ -255,20 +243,26 @@ jobs:
           path: ${{ runner.temp }}/server-proof/
           if-no-files-found: error
           retention-days: 90
-      - name: Record legacy contract proof from the successful server job (no retest)
+      - name: Record new contract proof and immutable fresh-install manifest (no retest)
         env:
           INPUT_DIGEST: ${{ needs.plan.outputs.server_digest }}
         run: |
           set -euo pipefail
           [[ "$INPUT_DIGEST" =~ ^[a-f0-9]{64}$ && "$SERVER_IMAGE" =~ ^ghcr\.io/lgg/mcp-telegram-notifier@sha256:[a-f0-9]{64}$ ]]
-          contract="$( (sha256sum < scripts/release/verify-legacy-tools.mjs; sha256sum < .github/workflows/verify-legacy-tools.yml) | sha256sum | cut -d' ' -f1)"
-          mkdir -p "$RUNNER_TEMP/legacy-proof"
-          jq -n --arg digest "$INPUT_DIGEST" --arg image "$SERVER_IMAGE" --arg contract "$contract" --arg run "$GITHUB_RUN_ID" --arg source "$(git rev-parse HEAD)" '{schema:1,verified:true,server_digest:$digest,image:$image,contract_digest:$contract,verified_run_id:$run,sealed_run_id:$run,verified_source_sha:$source,verification_mode:"final_candidate"}' > "$RUNNER_TEMP/legacy-proof/legacy-contract-proof.json"
-          echo "LEGACY_PROOF_NAME=legacy-contract-$INPUT_DIGEST-$contract" >> "$GITHUB_ENV"
+          contract="$(sha256sum < scripts/verify-v2-server.mjs | cut -d' ' -f1)"
+          evidence="$(sha256sum < "$RUNNER_TEMP/tested-server/v2-contract.json" | cut -d' ' -f1)"
+          mkdir -p "$RUNNER_TEMP/v2-proof"
+          cp "$RUNNER_TEMP/tested-server/v2-contract.json" "$RUNNER_TEMP/v2-proof/"
+          node scripts/release/render-v2-compose.mjs "$SERVER_IMAGE" "$RUNNER_TEMP/v2-proof/docker-compose.v2.yml"
+          cp docker-compose.v2.local.yml "$RUNNER_TEMP/v2-proof/"
+          compose="$(sha256sum < "$RUNNER_TEMP/v2-proof/docker-compose.v2.yml" | cut -d' ' -f1)"
+          overlay="$(sha256sum < "$RUNNER_TEMP/v2-proof/docker-compose.v2.local.yml" | cut -d' ' -f1)"
+          jq -n --arg digest "$INPUT_DIGEST" --arg image "$SERVER_IMAGE" --arg contract "$contract" --arg evidence "$evidence" --arg compose "$compose" --arg overlay "$overlay" --arg run "$GITHUB_RUN_ID" --arg source "$(git rev-parse HEAD)" '{schema:2,verified:true,server_digest:$digest,image:$image,contract_digest:$contract,evidence_sha256:$evidence,compose_sha256:$compose,local_overlay_sha256:$overlay,verified_run_id:$run,sealed_run_id:$run,verified_source_sha:$source,verification_mode:"final_candidate"}' > "$RUNNER_TEMP/v2-proof/v2-contract-proof.json"
+          echo "V2_PROOF_NAME=v2-contract-$INPUT_DIGEST-$contract" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: ${{ env.LEGACY_PROOF_NAME }}
-          path: ${{ runner.temp }}/legacy-proof/
+          name: ${{ env.V2_PROOF_NAME }}
+          path: ${{ runner.temp }}/v2-proof/
           if-no-files-found: error
           retention-days: 90
 

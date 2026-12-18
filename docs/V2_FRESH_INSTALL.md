@@ -46,4 +46,4 @@ Private ASR is off by default. If enabled, provide a separately operated Whisper
 
 ## Verification and release
 
-The engineering fixtures and proposed isolated image proof `scripts/verify-v2-server.mjs` use synthetic identities, temporary SQLite, and an injected provider. They never require real credentials or contact Telegram. None has run yet. Final workflow wiring, registry publication, exact image provenance and the final full code audit remain pending. A real user/client deployment and live acceptance are separate [#43](https://github.com/lgg/mcp-telegram-notifier/issues/43).
+The engineering fixtures and proposed isolated image proof `scripts/verify-v2-server.mjs` use synthetic identities, temporary SQLite, and an injected provider. They never require real credentials or contact Telegram. None has run yet. Final workflow wiring and exact-image proof generation are prepared, but registry publication, verified provenance, publication-policy regression checks and the final full code audit remain pending. A real user/client deployment and live acceptance are separate [#43](https://github.com/lgg/mcp-telegram-notifier/issues/43).

@@ -16,3 +16,5 @@ docker-compose.v2.build.yml
 .env.v2.example
 scripts/start-v2.mjs
 scripts/verify-v2-server.mjs
+scripts/release/verify-v2-compose.mjs
+scripts/release/render-v2-compose.mjs

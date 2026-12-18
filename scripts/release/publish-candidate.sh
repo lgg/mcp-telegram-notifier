@@ -5,6 +5,7 @@ repo=lgg/mcp-telegram-notifier
 run="$1"
 sha="$2"
 tag="$3"
+if [[ "$tag" == server-v2.0.0 || "$tag" == v2.0.0 ]]; then echo "Server 2.0.0 requires the verified Docker-only publication operation." >&2; exit 1; fi
 [[ "$run" =~ ^[0-9]+$ && "$sha" =~ ^[a-f0-9]{40}$ && "$tag" =~ ^((server|android|windows)-)?v[0-9]+\.[0-9]+\.[0-9]+$ ]]
 dir="$(mktemp -d)"
 trap 'rm -rf "$dir"' EXIT
