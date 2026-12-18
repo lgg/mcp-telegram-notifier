@@ -9,6 +9,17 @@ import { PROFILES, PROFILE_LABELS, suggestedProfile } from "./profiles.js";
 export const SCOPE="telegram.notify";
 const ACCESS_TTL=3600,REFRESH_TTL=30*24*3600,CODE_TTL=300;
 const escapeHtml=value=>String(value).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;").replaceAll("'","&#39;");
+// A form submission's CSP can constrain all HTTP redirects, including the
+// registered client's own subsequent redirects. Finish the same-origin POST
+// with a new, no-referrer document and navigate to the already validated URL.
+// The only script is a nonce-bound constant; the escaped link is also a fallback.
+function handoff(res,redirect) {
+  const nonce=randomToken(),href=escapeHtml(redirect.href);
+  res.setHeader("Referrer-Policy","no-referrer");
+  res.setHeader("Cache-Control","no-store");
+  res.setHeader("Content-Security-Policy","default-src 'none'; script-src 'nonce-"+nonce+"'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'");
+  res.status(200).type("html").send('<!doctype html><meta charset=utf-8><title>Returning to MCP client</title><h1>Returning to MCP client</h1><p>If you are not redirected, <a id="continue" rel="noreferrer" href="'+href+'">continue to your MCP client</a>.</p><script nonce="'+nonce+'">location.replace(document.getElementById("continue").href);</script>');
+}
 const consentCookie=state=>"notifier_consent_"+state;
 const cookieValue=(req,state)=>String(req.headers.cookie||"").split(";").map(x=>x.trim()).find(x=>x.startsWith(consentCookie(state)+"="))?.slice(consentCookie(state).length+1)||"";
 function validRedirect(raw) {
@@ -82,27 +93,35 @@ export class NotifierOAuth {
       // Native HTML form POSTs inherit the document referrer policy. The
       // global no-referrer policy serializes their Origin as null (Fetch spec).
       // Only this consent document sends an origin-only referrer, never the
-      // OIDC callback query. The 303 response retains global no-referrer.
+      // OIDC callback query. The separate handoff retains no-referrer.
       res.setHeader("Referrer-Policy","strict-origin");
       const target=new URL(context.redirectUri);
-      res.setHeader("Content-Security-Policy","default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' "+target.origin);
+      res.setHeader("Content-Security-Policy","default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
       const suggested=suggestedProfile(client),options=PROFILES.map(p=>'<option value="'+p+'"'+(p===suggested?" selected":"")+'>'+escapeHtml(PROFILE_LABELS[p])+'</option>').join("");
       const warning=isLoopback(target.hostname)?"<p>Local callback: verify the requesting application on your device.</p>":"";
       res.status(200).type("html").send("<!doctype html><meta charset=utf-8><title>Authorize MCP client</title><h1>Connect MCP client</h1><p>Client: "+escapeHtml(client.client_name||"Unnamed client")+"</p><p>Callback host: "+escapeHtml(target.host)+"</p>"+warning+"<p>This connection may use the delivery bots and destinations in your workspace.</p><form method=post action=/oauth/consent><input type=hidden name=state value="+state+"><p><label>Client media profile <select name=profile>"+options+"</select></label></p><button name=decision value=allow>Authorize</button> <button name=decision value=deny>Cancel</button></form>");
     } catch { console.warn("OAuth Telegram callback or identity validation failed");loginFailure(res); }
   }
   async consent(req,res) {
+    let stage="origin";
     try {
       if(req.headers.origin!==this.baseUrl.origin||req.headers["sec-fetch-site"]==="cross-site")throw new DomainError("invalid","Invalid consent origin.");
+      stage="form";
       const {state,decision,profile="universal"}=req.body||{};
       if(typeof state!=="string"||!/^[A-Za-z0-9_-]{43}$/.test(state)||!["allow","deny"].includes(decision)||!PROFILES.includes(profile))throw new DomainError("invalid","Invalid consent.");
+      stage="state_unavailable";
       const pending=this.store.record("consent",state);
-      if(!pending||!timingSafeEqual(Buffer.from(pending.browserDigest),Buffer.from(digest(cookieValue(req,state)))))throw new DomainError("invalid","Invalid consent browser.");
+      if(!pending)throw new DomainError("invalid","Consent expired or already used.");
+      stage="browser";
+      if(!timingSafeEqual(Buffer.from(pending.browserDigest),Buffer.from(digest(cookieValue(req,state)))))throw new DomainError("invalid","Invalid consent browser.");
+      stage="state_consumption";
       const record=this.store.consumeRecord("consent",state);
       if(!record)throw new DomainError("invalid","Consent already used.");
       res.setHeader("Set-Cookie",consentCookie(state)+"=; Path=/oauth/consent; HttpOnly; SameSite=Strict; Max-Age=0"+(this.baseUrl.protocol==="https:"?"; Secure":""));
+      stage="registered_redirect";
       const context=record.context,client=await this.clientsStore.getClient(context.clientId);
       if(!client||!redirectMatches(client.redirect_uris,context.redirectUri))throw new DomainError("invalid","Client metadata changed.");
+      stage="grant";
       const redirect=new URL(context.redirectUri);
       if(decision==="deny")redirect.searchParams.set("error","access_denied");
       else {
@@ -114,8 +133,10 @@ export class NotifierOAuth {
         redirect.searchParams.set("code",code);
       }
       if(context.state!==null)redirect.searchParams.set("state",context.state);
-      res.redirect(303,redirect.href);
-    }catch{console.warn("OAuth consent validation failed");loginFailure(res);}
+      stage="handoff";
+      handoff(res,redirect);
+      console.info("OAuth consent handoff issued: "+decision);
+    }catch{console.warn("OAuth consent validation failed: "+stage);loginFailure(res);}
   }
   checkedGrant(kind,client,token) {
     const record=this.store.record(kind,token);
