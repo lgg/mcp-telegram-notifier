@@ -51,9 +51,22 @@ try{
   // Actual HTTP SDK authorization lookup, with a synthetic CIMD document.
   const cimdId="https://chatgpt.com/oauth/synthetic-proof/client.json",cimdRedirect="https://chatgpt.com/connector/oauth/synthetic-proof";
   oauth.cimd.fetch=async()=>({ttl:60,value:{client_id:cimdId,client_name:"ChatGPT",redirect_uris:[cimdRedirect],token_endpoint_auth_method:"private_key_jwt",token_endpoint_auth_methods_supported:["none","private_key_jwt"]}});
-  oauth.oidc.begin=async(res,context)=>{assert.equal(context.clientId,cimdId);res.redirect(302,"https://oauth.telegram.org/auth");};
+  let consentContext;
+  oauth.oidc.begin=async(res,context)=>{assert.equal(context.clientId,cimdId);consentContext=context;res.redirect(302,"https://oauth.telegram.org/auth");};
   const start=await fetch(origin+"/authorize?"+new URLSearchParams({response_type:"code",client_id:cimdId,redirect_uri:cimdRedirect,scope:TOKEN,code_challenge:"a".repeat(43),code_challenge_method:"S256",resource:oauth.resource}),{redirect:"manual"});
   assert.equal(start.status,302);assert.equal(start.headers.get("location"),"https://oauth.telegram.org/auth");
+  oauth.oidc.callbackIdentity=async()=>({identity:{sub:"fixture-owner",telegramId:"101"},context:consentContext});
+  const consentPage=await fetch(origin+"/oauth/telegram/callback");
+  assert.equal(consentPage.status,200);
+  assert.equal(consentPage.headers.get("referrer-policy"),"strict-origin");
+  const consentState=/name=state value=([A-Za-z0-9_-]+)/.exec(await consentPage.text())?.[1];assert.ok(consentState);
+  const consentCookie=consentPage.headers.getSetCookie().find(x=>x.startsWith("notifier_consent_")).split(";")[0];
+  const submitConsent=headers=>fetch(origin+"/oauth/consent",{method:"POST",headers,body:new URLSearchParams({state:consentState,decision:"deny",profile:"chatgpt"}),redirect:"manual"});
+  for(const headers of [{origin:"null",cookie:consentCookie},{origin:"https://chatgpt.com",cookie:consentCookie},{origin:baseUrl},{cookie:consentCookie},{origin:baseUrl,cookie:consentCookie,"sec-fetch-site":"cross-site"}])assert.equal((await submitConsent(headers)).status,403);
+  const consentResponse=await submitConsent({origin:baseUrl,cookie:consentCookie,"sec-fetch-site":"same-origin"});
+  assert.equal(consentResponse.status,303);assert.equal(consentResponse.headers.get("referrer-policy"),"no-referrer");
+  assert.equal(new URL(consentResponse.headers.get("location")).searchParams.get("error"),"access_denied");
+  assert.equal((await submitConsent({origin:baseUrl,cookie:consentCookie})).status,403);
   const owner=store.identity({sub:"fixture-owner",telegramId:"101"}).workspace;
   const first=store.createConnection(owner.id,"fixture-client-a","chatgpt");
   const second=store.createConnection(owner.id,"fixture-client-b");
@@ -146,7 +159,7 @@ try{
   const throttled=await call(ca,"send_message",{text:"Synthetic 429"},true);
   assert.equal(throttled.content.length,1);assert.equal(throttled.structuredContent,undefined);
   assert.deepEqual(JSON.parse(throttled.content[0].text),{ok:false,error:"Too many requests",provider_code:429,delivery_confirmed:false,retry_after:7});
-  console.log(JSON.stringify({server_info:SERVER_INFO,metadata_bytes:metadataBytes,compact_error_contract:true,cimd_public_interop:true,contract:"notifier-v2",version:health.version,provider_fixture_calls:calls.length,tools_chatgpt:catalog.tools.length,tools_universal:universal.tools.length,profile_catalogs:catalogs,synthetic_native_audio:true,clean_start:true,connection_isolation:true,concurrent_sends:12,idempotent_replay:true}));
+  console.log(JSON.stringify({server_info:SERVER_INFO,metadata_bytes:metadataBytes,compact_error_contract:true,cimd_public_interop:true,consent_origin_interop:true,contract:"notifier-v2",version:health.version,provider_fixture_calls:calls.length,tools_chatgpt:catalog.tools.length,tools_universal:universal.tools.length,profile_catalogs:catalogs,synthetic_native_audio:true,clean_start:true,connection_isolation:true,concurrent_sends:12,idempotent_replay:true}));
 }finally{
   await Promise.allSettled(clients.map(c=>c.close()));
   if(listener){listener.closeAllConnections();await new Promise(resolve=>listener.close(resolve));}

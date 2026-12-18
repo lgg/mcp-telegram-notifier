@@ -19,6 +19,7 @@ test("clean server initializes before any delivery bot, OAuth discovery and work
   const url="http://127.0.0.1:"+listener.address().port;
   const ready=await fetch(url+"/ready");
   assert.equal(ready.status,200);assert.equal((await ready.json()).ok,true);
+  assert.equal(ready.headers.get("referrer-policy"),"no-referrer");
   const discovery=await (await fetch(url+"/.well-known/oauth-authorization-server")).json();
   assert.equal(discovery.client_id_metadata_document_supported,true);
   assert.equal(new URL(discovery.token_endpoint).origin,configs.baseUrl);
@@ -108,10 +109,18 @@ test("CIMD public auth negotiation works through authorize and token HTTP routes
   services.oauth.oidc.callbackIdentity=async()=>({identity:{sub:"owner",telegramId:"101"},context});
   const consent=await fetch(base+"/oauth/telegram/callback");
   assert.equal(consent.status,200);
+  assert.equal(consent.headers.get("referrer-policy"),"strict-origin");
+  assert.equal(consent.headers.get("cache-control"),"no-store");
   const state=/name=state value=([A-Za-z0-9_-]+)/.exec(await consent.text())?.[1];assert.ok(state);
   const cookie=consent.headers.getSetCookie().find(x=>x.startsWith("notifier_consent_")).split(";")[0];
-  const finish=await fetch(base+"/oauth/consent",{method:"POST",headers:{origin:configs.baseUrl,cookie},body:new URLSearchParams({state,decision:"allow",profile:"chatgpt"}),redirect:"manual"});
-  assert.equal(finish.status,303);const target=new URL(finish.headers.get("location"));assert.equal(target.origin+target.pathname,redirect);assert.equal(target.searchParams.get("state"),"fixture-state");
+  const submit=(headers)=>fetch(base+"/oauth/consent",{method:"POST",headers,body:new URLSearchParams({state,decision:"allow",profile:"chatgpt"}),redirect:"manual"});
+  for(const headers of [{origin:"null",cookie},{origin:"https://chatgpt.com",cookie},{origin:"https://attacker.example.test",cookie},{origin:configs.baseUrl,cookie,"sec-fetch-site":"cross-site"},{origin:configs.baseUrl},{cookie}]){
+    const denied=await submit(headers);assert.equal(denied.status,403);assert.equal(denied.headers.get("referrer-policy"),"no-referrer");
+  }
+  const finish=await submit({origin:configs.baseUrl,cookie,"sec-fetch-site":"same-origin"});
+  assert.equal(finish.status,303);assert.equal(finish.headers.get("referrer-policy"),"no-referrer");
+  assert.equal((await submit({origin:configs.baseUrl,cookie})).status,403);
+  const target=new URL(finish.headers.get("location"));assert.equal(target.origin+target.pathname,redirect);assert.equal(target.searchParams.get("state"),"fixture-state");
   const code=target.searchParams.get("code");assert.ok(code);
   const exchange=v=>fetch(base+"/token",{method:"POST",body:new URLSearchParams({grant_type:"authorization_code",code,client_id:id,redirect_uri:redirect,code_verifier:v,resource:services.oauth.resource})});
   assert.equal((await exchange("w".repeat(64))).status,400);
