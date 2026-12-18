@@ -118,9 +118,15 @@ test("CIMD public auth negotiation works through authorize and token HTTP routes
     const denied=await submit(headers);assert.equal(denied.status,403);assert.equal(denied.headers.get("referrer-policy"),"no-referrer");
   }
   const finish=await submit({origin:configs.baseUrl,cookie,"sec-fetch-site":"same-origin"});
-  assert.equal(finish.status,303);assert.equal(finish.headers.get("referrer-policy"),"no-referrer");
+  assert.equal(finish.status,200);assert.equal(finish.headers.get("referrer-policy"),"no-referrer");
+  assert.equal(finish.headers.get("cache-control"),"no-store");assert.equal(finish.headers.get("location"),null);
+  const page=await finish.text(),nonce=/<script nonce="([A-Za-z0-9_-]+)">/.exec(page)?.[1];
+  assert.ok(nonce);assert.ok(finish.headers.get("content-security-policy").includes("'nonce-"+nonce+"'"));
+  assert.match(finish.headers.get("content-security-policy"),/form-action 'none'/);
+  assert.match(consent.headers.get("content-security-policy"),/form-action 'self'$/);
   assert.equal((await submit({origin:configs.baseUrl,cookie})).status,403);
-  const target=new URL(finish.headers.get("location"));assert.equal(target.origin+target.pathname,redirect);assert.equal(target.searchParams.get("state"),"fixture-state");
+  const href=/id="continue" rel="noreferrer" href="([^"]+)"/.exec(page)?.[1];assert.ok(href);
+  const target=new URL(href.replaceAll("&amp;","&"));assert.equal(target.origin+target.pathname,redirect);assert.equal(target.searchParams.get("state"),"fixture-state");
   const code=target.searchParams.get("code");assert.ok(code);
   const exchange=v=>fetch(base+"/token",{method:"POST",body:new URLSearchParams({grant_type:"authorization_code",code,client_id:id,redirect_uri:redirect,code_verifier:v,resource:services.oauth.resource})});
   assert.equal((await exchange("w".repeat(64))).status,400);

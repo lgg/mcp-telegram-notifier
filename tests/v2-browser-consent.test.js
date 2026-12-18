@@ -21,26 +21,38 @@ async function close(server){
   server.closeAllConnections();await new Promise(resolve=>server.close(resolve));
 }
 const elementKey="element-6066-11e4-a52e-4f735466cecf";
-test("native browser consent retains Notifier Origin for all profiles and unknown clients",{timeout:120000},async t=>{
+test("native browser consent hands off to direct and multi-hop OAuth clients without CSP redirect blocking",{timeout:120000},async t=>{
   const directory=await mkdtemp(join(tmpdir(),"notifier-browser-"));
   const store=new Store({path:join(directory,"state.sqlite"),ownerSubject:"fixture-owner"});
-  let app,context,session,driver,driverUrl,received,posted,baseUrl;
+  let app,context,session,driver,driverUrl,received,landed,posted,baseUrl,landingOrigin,multiHop;
   const notifier=createServer((req,res)=>{
     if(req.url==="/oauth/consent"&&req.method==="POST")posted={origin:req.headers.origin,site:req.headers["sec-fetch-site"],referer:req.headers.referer};
     app(req,res);
   });
   const provider=createServer((req,res)=>{
     if(req.url==="/login"){res.writeHead(302,{Location:baseUrl+"/oauth/telegram/callback?code=synthetic-upstream-code"});return res.end();}
-    if(req.url.startsWith("/callback/"))received={url:req.url,referer:req.headers.referer};
+    if(req.url.startsWith("/callback/")){
+      received={url:req.url,referer:req.headers.referer,method:req.method};
+      if(multiHop){
+        // The registered client owns this redirect. Its next origin was never
+        // permitted by the Notifier form-action policy (Gemini-like handoff).
+        res.writeHead(302,{Location:landingOrigin+"/landing"+new URL(req.url,"http://localhost").search});return res.end();
+      }
+    }
     res.writeHead(200,{"Content-Type":"text/plain"});res.end("fixture completed");
+  });
+  const landing=createServer((req,res)=>{
+    landed={url:req.url,referer:req.headers.referer};
+    res.writeHead(200,{"Content-Type":"text/plain"});res.end("fixture multi-hop completed");
   });
   t.after(async()=>{
     if(session)await fetch(driverUrl+"/session/"+session,{method:"DELETE",signal:AbortSignal.timeout(5000)}).catch(()=>{});
     if(driver&&driver.exitCode===null){driver.kill();await Promise.race([once(driver,"exit"),delay(2000)]);}
-    await close(notifier);await close(provider);store.close();await rm(directory,{force:true,recursive:true});
+    await close(notifier);await close(provider);await close(landing);store.close();await rm(directory,{force:true,recursive:true});
   });
   baseUrl="http://127.0.0.1:"+await listen(notifier);
   const external="http://localhost:"+await listen(provider);
+  landingOrigin="http://127.0.0.1:"+await listen(landing);
   const services=await makeApp({baseUrl,ownerSubject:"fixture-owner",clientId:"fixture-oidc",clientSecret:"fixture-secret",directory},{store});
   app=services.app;
   services.oauth.oidc.begin=async(res,ctx)=>{context=ctx;res.redirect(302,external+"/login");};
@@ -65,12 +77,13 @@ test("native browser consent retains Notifier Origin for all profiles and unknow
   session=created.sessionId;assert.ok(session);
   const cmd=(path,body)=>wd("/session/"+session+path,body);
   await cmd("/timeouts",{pageLoad:15000,script:10000,implicit:2000});
-  const profiles=[["ChatGPT","chatgpt"],["Claude Code","claude-code"],["Gemini CLI","gemini-cli"],["Hermes Agent","hermes"],["OpenCode","opencode"],["Orca","universal"],["DeepSeek","universal"],["FastMCP Gateway","universal"],["Own Custom Agent","universal"],["Custom Agent Deny","universal"]];
+  const profiles=[["ChatGPT","chatgpt"],["Claude Code","claude-code"],["Gemini CLI","gemini-cli"],["Google","universal"],["Hermes Agent","hermes"],["OpenCode","opencode"],["Orca","universal"],["DeepSeek","universal"],["FastMCP Gateway","universal"],["Own Custom Agent","universal"],["Custom Agent Deny","universal"]];
   const verifier="v".repeat(64),challenge=createHash("sha256").update(verifier).digest("base64url");
   const documents=new Map();services.oauth.cimd.fetch=async id=>({ttl:60,value:documents.get(String(id))});
   for(const [index,[name,profile]] of profiles.entries()){
-    posted=received=undefined;
-    const useCimd=index===0||index===8,clientId=useCimd?"https://client.example.test/metadata/"+index+".json":"fixture-client-"+index,redirect=external+"/callback/"+index;
+    posted=received=landed=undefined;
+    multiHop=["Google","Own Custom Agent","Custom Agent Deny"].includes(name);
+    const useCimd=name==="ChatGPT"||name==="Own Custom Agent",clientId=useCimd?"https://client.example.test/metadata/"+index+".json":"fixture-client-"+index,redirect=external+"/callback/"+index;
     const metadata={client_id:clientId,client_name:name,redirect_uris:[redirect],token_endpoint_auth_method:"none"};
     if(useCimd)documents.set(clientId,{...metadata,token_endpoint_auth_method:"private_key_jwt",token_endpoint_auth_methods_supported:["none","private_key_jwt"]});
     else await services.oauth.clientsStore.registerClient(metadata);
@@ -84,14 +97,19 @@ test("native browser consent retains Notifier Origin for all profiles and unknow
     // WebDriver may acknowledge the click before Chromium starts navigation.
     // Wait for the actual client callback, not an intermediate URL snapshot.
     let result;
+    const final=multiHop?landingOrigin+"/landing":redirect;
     for(let i=0;i<100;i++){
       result=new URL(await cmd("/url"));
-      if(result.origin+result.pathname===redirect&&received?.url)break;
+      if(result.origin+result.pathname===final&&received?.url&&(!multiHop||landed?.url))break;
       await delay(100);
     }
-    assert.equal(result.origin+result.pathname,redirect,JSON.stringify({name,posted,received:Boolean(received),page:await cmd("/execute/sync",{script:"return document.body?.innerText?.slice(0,200)",args:[]})}));
+    assert.equal(result.origin+result.pathname,final,JSON.stringify({name,posted,received:Boolean(received),landed:Boolean(landed),page:await cmd("/execute/sync",{script:"return document.body?.innerText?.slice(0,200)",args:[]})}));
+    // The exact initially registered destination was reached before its own
+    // additional hops. Provider received a GET and no Notifier referrer.
+    assert.equal(new URL(received.url,external).origin+new URL(received.url,external).pathname,redirect);
+    if(multiHop)assert.ok(landed?.url,name);
     assert.deepEqual(posted,{origin:baseUrl,site:"same-origin",referer:baseUrl+"/"},name);
-    assert.ok(received?.url);assert.equal(received.referer,undefined,"No callback referrer leak");
+    assert.ok(received?.url);assert.equal(received.method,"GET");assert.equal(received.referer,undefined,"No callback referrer leak");
     assert.equal(result.searchParams.get("state"),state);
     if(cancel){assert.equal(result.searchParams.get("error"),"access_denied");assert.equal(result.searchParams.get("code"),null);continue;}
     const code=result.searchParams.get("code");assert.ok(code,name);
