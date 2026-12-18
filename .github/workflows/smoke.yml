@@ -172,9 +172,9 @@ jobs:
           image="ghcr.io/lgg/mcp-telegram-notifier:input-$INPUT_DIGEST"
           mkdir -p "$RUNNER_TEMP/tested-server"
           docker run --rm --network none --mount "type=bind,src=$PWD/scripts/verify-v2-server.mjs,dst=/app/scripts/verify-v2-server.mjs,readonly" "$image" node scripts/verify-v2-server.mjs > "$RUNNER_TEMP/tested-server/v2-contract.json"
-          jq -e --arg version "$(node -p 'require("./package.json").version')" '.contract=="notifier-v2" and .version==$version and .cimd_public_interop==true and .consent_origin_interop==true and .clean_start==true and .connection_isolation==true and .concurrent_sends==12 and .idempotent_replay==true and .compact_error_contract==true and .metadata_bytes<600' "$RUNNER_TEMP/tested-server/v2-contract.json"
+          jq -e --arg version "$(node -p 'require("./package.json").version')" '.contract=="notifier-v2" and .version==$version and .cimd_public_interop==true and .consent_origin_interop==true and .consent_handoff_interop==true and .clean_start==true and .connection_isolation==true and .concurrent_sends==12 and .idempotent_replay==true and .compact_error_contract==true and .metadata_bytes<600' "$RUNNER_TEMP/tested-server/v2-contract.json"
           # Synthetic public metadata only; publish measured catalog sizes in CI logs.
-          jq -c '{server_info,metadata_bytes,profile_catalogs,compact_error_contract,consent_origin_interop,provider_fixture_calls,concurrent_sends}' "$RUNNER_TEMP/tested-server/v2-contract.json"
+          jq -c '{server_info,metadata_bytes,profile_catalogs,compact_error_contract,consent_origin_interop,consent_handoff_interop,provider_fixture_calls,concurrent_sends}' "$RUNNER_TEMP/tested-server/v2-contract.json"
       - name: Compare exact previous and current catalog measurements (no rebuild)
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/server-v')
         env:
