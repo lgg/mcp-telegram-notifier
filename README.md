@@ -16,7 +16,7 @@ A self-hosted, open-source MCP server for ChatGPT and compatible MCP clients.
 
 </div>
 
-> **Server 2.0.0 candidate:** branding and compact transport metadata have been updated since the previous green candidate. Final verification of the changed source SHA is pending; old deployment pointers are not promoted.
+> **Server 2.0.0 verified:** [final GitHub-hosted CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50287375254) passed. Use the [sealed immutable image](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50287375254/artifacts/17223260332) for a fresh installation; Docker-only stable tag promotion is the next gate, and live acceptance is separate.
 
 ## Features
 
@@ -30,7 +30,7 @@ Actual client interpretation and interoperability are tracked separately in [the
 
 ## Quick start
 
-For a **new** server deployment after verification, follow the [fresh-install guide](docs/V2_FRESH_INSTALL.md). It documents Telegram OIDC registration, the exact HTTPS origin, the verified initial-owner selector, the new persistent data volume and the immutable image reference. Do not reuse the previous deployment's data or credentials as a migration. The old watched Coolify Compose file is preserved pending an independently authorized deployment decision.
+For a **new** server deployment after verification, follow the [fresh-install guide](docs/V2_FRESH_INSTALL.md). It documents Telegram OIDC registration, the exact HTTPS origin, the verified initial-owner selector, the new persistent data volume and the immutable image reference. Do not reuse the previous deployment's data or credentials as a migration. The old 1.x deployment pointers are preserved. For a fresh Coolify deployment with both providers available, select `docker-compose.v2.coolify.yml`; bot registration defaults to Cloud and Local is explicitly selectable.
 
 For source development, copy `.env.example` to an untracked `.env`, supply genuine Telegram OIDC configuration and use `docker compose -f docker-compose.yml -f docker-compose.local.yml up --build` or `npm start` after installing the locked dependencies and exporting the required environment variables. Any live provider call requires explicitly configured credentials; synthetic tests do not.
 

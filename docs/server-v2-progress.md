@@ -1,6 +1,15 @@
 # Server 2.0 implementation ledger — verified candidate
 
-## Previous verified gate status (2026-12-18; superseded by metadata follow-up pending CI)
+## Latest verified gate status (2026-12-18)
+
+- **Final changed-source CI PASS** — [run 50287375254](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50287375254), actor `lgg`, exact source `14cb6e79590a322eafbe8b0dbe521c1ec41d8040`, tree `cc64e675dfb34b350f6b4d3843affa4f60eb7ea5`.
+- 82 server and 12 release-policy tests passed, zero npm audit vulnerabilities; same sealed image built and pushed once on GitHub-hosted CI. Native jobs intentionally skipped.
+- [Sealed artifact](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50287375254/artifacts/17223260332): `ghcr.io/lgg/mcp-telegram-notifier@sha256:3e4dcf957c70428decfdf6f5c132d60dca35801a13c4f1c457dbb3aa910efc4b`. Server input digest `3f6d1731dc964539c5829a2ea9f19cbec469c52bc994a6fffc3d91b5fa38a262`; contract digest `3536321601c405c0260df059bcbb252ecdf84d20ee4a19ba7f6de9d0e1488312`.
+- Actual SDK catalog size decreased 5.7–6.0% by role/profile, with no tool removal; 370-byte initialize metadata. Single-block machine-readable error receipts verified. Serialized bytes are not model tokenizer usage.
+- The owner authorized fresh deployment with both API modes; the previous Coolify application was stopped and removed with its volumes, configurations, networks and backups retained. The single-file Coolify Compose wrapper is deployment-only, checked for rendered equivalence at publication without rebuilding/retesting the server.
+- Stable tag promotion and live acceptance are separate next gates. No GitHub Release.
+
+## Previous verified gate status (historical, 2026-12-18)
 
 - **Final static engineering audit complete** — [all 48 tool declarations](SERVER_V2_AUDIT.md).
 - **Final candidate CI PASS** — [run 50226271015](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50226271015), actor `lgg`, exact source `bac8f48b9e5ab399b3fef6ff4065193ea164b45c`, tree `6c6f128acff1e5bf1d1188299ceb48cdf44bab5e`.
@@ -115,4 +124,4 @@ Additional client research via GitHub Connector: [Client profiles](CLIENT_PROFIL
 
 ### Requested branding and efficiency follow-up
 
-The owner selected **Notifier MCP (with Telegram)**. Standard MCP `serverInfo` title/description/version and minimal instructions now come from a shared runtime metadata module; OAuth resource branding, health and startup use the same display name. The host-owned ChatGPT manifest is not a wire contract. The 48 declared tool descriptions were narrowed without removing fields/tools (4805 → 3299 characters). Duplicate error text/structured content was consolidated into one JSON text block preserving domain/provider codes and retry_after. Exact SDK fixture checks the real handshake and single-block errors; CI will compare new per-profile catalog byte counts against the prior sealed successful artifact, not run the old source again. This changes application inputs, so a new final candidate on a different SHA is necessary. No GitHub Release requested.
+The owner selected **Notifier MCP (with Telegram)**. Standard MCP `serverInfo` title/description/version and minimal instructions now come from a shared runtime metadata module; OAuth resource branding, health and startup use the same display name. The host-owned ChatGPT manifest is not a wire contract. The 48 declared tool descriptions were narrowed without removing fields/tools (4805 → 3299 characters). Duplicate error text/structured content was consolidated into one JSON text block preserving domain/provider codes and retry_after. Exact SDK fixture checks the real handshake and single-block errors; CI compared new per-profile catalog byte counts against the prior sealed successful artifact without running the old source again. This changes application inputs, so a new final candidate on a different SHA is necessary. No GitHub Release requested.

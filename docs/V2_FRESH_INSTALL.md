@@ -1,6 +1,6 @@
 # Notifier MCP 2.0 — verified fresh-install candidate
 
-**Clean installation only:** previous 2.0.0 candidate passed final CI, but the owner-requested runtime branding follow-up requires a new exact-source build. Wait for its newly verified immutable digest; never use the previous candidate for the updated deployment.
+**Clean installation only:** final CI verified the updated server 2.0.0 image `ghcr.io/lgg/mcp-telegram-notifier@sha256:3e4dcf957c70428decfdf6f5c132d60dca35801a13c4f1c457dbb3aa910efc4b`. Use its immutable digest; the stable Docker-only promotion and live acceptance are separate gates.
 
 ## Configuration
 
@@ -17,7 +17,7 @@ Copy `.env.v2.example` to an untracked private environment file. Do not commit c
 
 Use the immutable digest from the latest successful final candidate and Docker-only publication, not a previous build.
 
-For a new Coolify Compose application, select `docker-compose.v2.yml`, configure the new service's HTTPS domain, route internal port 8787, and use the exact verified image digest. The versioned candidate Compose file does not change the existing production deployment pointer. No live deployment is authorized by this branch.
+For a new Coolify Compose application, select `docker-compose.v2.yml`, configure the new service's HTTPS domain, route internal port 8787, and use the exact verified image digest. For both Cloud and Local in one Coolify application use `docker-compose.v2.coolify.yml` instead; it is the same configuration as the two-file overlay. Do not select either historical 1.x pointer. Only the Notifier service receives an HTTPS domain; the Local Bot API remains private.
 
 Optional Local Bot API: combine the Cloud-default file with `docker-compose.v2.local.yml`; supply actual Telegram API ID and hash (not BotFather tokens). Local files are on a distinct volume, exposed read-only to Notifier so it can copy validated file paths into its own retention spool. The sidecar has no published host port and its provider files/state are separately managed; Notifier does not promise to purge the sidecar's storage or attribute it per user. No Cloud-to-Local silent migration or fallback occurs; explicitly select Local for a new bot registration. Remove an existing webhook in its owning service before switching. Local-to-Cloud re-login must observe Telegram's logout restrictions.
 
@@ -48,4 +48,4 @@ Private ASR is off by default. If enabled, provide a separately operated Whisper
 
 ## Verification and release
 
-The engineering fixtures and isolated image proof `scripts/verify-v2-server.mjs` use synthetic identities, temporary SQLite, and an injected provider. They never require real credentials or contact Telegram. [Final CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50226271015) passed 82 server regressions and 12 release-policy regressions, syntax/lockfile/Compose checks, npm audit (0 vulnerabilities), exact image build and MCP contract proof, image upload and verification seal. The previous verified run predates the branding follow-up; stable tag promotion and live acceptance remain pending. A real user/client deployment and live acceptance are separate [#43](https://github.com/lgg/mcp-telegram-notifier/issues/43).
+The engineering fixtures and isolated image proof `scripts/verify-v2-server.mjs` use synthetic identities, temporary SQLite, and an injected provider. They never require real credentials or contact Telegram. [Final CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50287375254) passed 82 server regressions and 12 release-policy regressions, syntax/lockfile/Compose checks, npm audit (0 vulnerabilities), exact image build and MCP contract proof, image upload and verification seal. This run includes the branding and efficiency follow-up. Stable tag promotion and live acceptance remain separate. A real user/client deployment and live acceptance are separate [#43](https://github.com/lgg/mcp-telegram-notifier/issues/43).

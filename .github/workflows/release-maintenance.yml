@@ -65,6 +65,21 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: '22.16.0'
+      - name: Validate single-file Coolify Compose equivalence (no build)
+        env:
+          NOTIFIER_IMAGE: ghcr.io/lgg/mcp-telegram-notifier@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          PUBLIC_BASE_URL: https://notifier.example.test
+          TELEGRAM_OIDC_CLIENT_ID: ci-fixture
+          TELEGRAM_OIDC_CLIENT_SECRET: ci-fixture
+          TELEGRAM_OIDC_OWNER_ID: '12345'
+          TELEGRAM_API_ID: '12345'
+          TELEGRAM_API_HASH: ci-fixture
+        run: |
+          set -euo pipefail
+          docker compose -p notifier-v2-verify -f docker-compose.v2.yml -f docker-compose.v2.local.yml config --format json | jq -S . > "$RUNNER_TEMP/notifier-pair.json"
+          docker compose -p notifier-v2-verify -f docker-compose.v2.coolify.yml config --format json | jq -S . > "$RUNNER_TEMP/notifier-single.json"
+          cmp "$RUNNER_TEMP/notifier-pair.json" "$RUNNER_TEMP/notifier-single.json"
+          jq -e '(.services | all(.build == null)) and (.services["telegram-bot-api"].ports == null) and (.services["telegram-notifier-mcp"].environment.NOTIFIER_LOCAL_BOT_API == "true")' "$RUNNER_TEMP/notifier-single.json"
       - name: Validate owner request and promote exact verified GHCR image
         env:
           GH_TOKEN: ${{ github.token }}
