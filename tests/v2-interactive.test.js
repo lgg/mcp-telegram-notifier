@@ -24,7 +24,7 @@ function fixture(t) {
     calls.push({method,payload});
     if(method==="sendMessage")return {message_id:++nextMessageId,chat:{id:Number(payload.chat_id)}};
     if(method==="editMessageText"||method==="editMessageReplyMarkup")return {message_id:payload.message_id,chat:{id:Number(payload.chat_id)}};
-    if(method==="getChatMember")return {status:"administrator"};
+    if(method==="getChatMember")return {status:"administrator",user:{id:payload.user_id},can_post_messages:true};
     return true;
   }};
   const dispatcher=new InteractiveService({store,api,media});
@@ -237,4 +237,50 @@ test("connection revocation promptly aborts retained-media reception and wakes i
   await ingest;
   assert.equal(f.store.one("SELECT state FROM operations WHERE id=?",a.id).state,"cancelled");
   assert.equal(f.store.one("SELECT count(*) AS n FROM parts WHERE operation_id=?",a.id).n,0);
+});
+
+test("failed old acknowledgement cleanup is durable and never restores stale controls",async t=>{
+  const f=fixture(t),req=await f.dispatcher.create(f.c1,{type:"collect",prompt:"Parts"});
+  const card=f.store.operation(f.c1,req.id).card_id;
+  await f.hook({message:message(700,"first")});
+  const first=f.store.operation(f.c1,req.id).ack_id;
+  const call=f.dispatcher.api.call;
+  let unavailable=true;
+  f.dispatcher.api.call=async(provider,token,method,payload)=>{
+    if(unavailable&&method==="editMessageReplyMarkup"&&String(payload.message_id)===first)throw new ProviderError({definite:false});
+    return call(provider,token,method,payload);
+  };
+  await f.hook({message:message(701,"second")});
+  const latest=f.store.operation(f.c1,req.id).ack_id;
+  assert.notEqual(latest,first);
+  assert.ok(f.store.one("SELECT 1 FROM stale_acknowledgements WHERE operation_id=? AND message_id=?",req.id,first));
+  await f.hook({callback_query:callback(req.id,first,"finish")});
+  assert.equal(f.store.operation(f.c1,req.id).state,"active");
+  unavailable=false;
+  await f.dispatcher.maintenance();
+  assert.equal(f.store.one("SELECT 1 FROM stale_acknowledgements WHERE operation_id=?",req.id),null);
+  assert.ok(f.calls.some(x=>x.method==="editMessageReplyMarkup"&&String(x.payload.message_id)===first&&x.payload.reply_markup.inline_keyboard.length===0));
+  await f.hook({callback_query:callback(req.id,latest,"finish")});
+  assert.equal(f.store.operation(f.c1,req.id).state,"finished");
+  assert.ok(f.calls.some(x=>x.method==="editMessageReplyMarkup"&&String(x.payload.message_id)===latest&&x.payload.reply_markup.inline_keyboard.length===0));
+  assert.ok(f.calls.some(x=>x.method==="editMessageText"&&String(x.payload.message_id)===card&&x.payload.reply_markup.inline_keyboard.length===0));
+});
+
+test("verified restored private and group membership restores only corresponding destinations",async t=>{
+  const f=fixture(t);
+  f.store.observe(f.bot,{chatId:"-10055",topicId:"11",kind:"supergroup",actorId:"101",available:true});
+  const group=f.store.createDestination(f.c1,f.b.id,{name:"Forum",chatId:"-10055",topicId:"11"});
+  await f.dispatcher.loseDestination(f.bot,"101");
+  await f.dispatcher.loseDestination(f.bot,"-10055");
+  await f.hook({message:message(900,"/start")});
+  assert.equal(f.store.destination(f.c1,f.destination).available,1);
+  assert.throws(()=>f.store.destination(f.c1,group),/unavailable/);
+  const event={chat:{id:-10055,type:"supergroup"},from:{id:101},new_chat_member:{status:"member",user:{id:555}}};
+  const call=f.dispatcher.api.call;
+  f.dispatcher.api.call=async(provider,token,method,payload)=>method==="getChatMember"?{status:"member",user:{id:payload.user_id}}:call(provider,token,method,payload);
+  await f.hook({my_chat_member:event});
+  assert.throws(()=>f.store.destination(f.c1,group),/unavailable/);
+  f.dispatcher.api.call=call;
+  await f.hook({my_chat_member:event});
+  assert.equal(f.store.destination(f.c1,group).available,1);
 });

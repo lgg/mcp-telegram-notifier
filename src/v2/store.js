@@ -21,6 +21,10 @@ const missing = () => new DomainError("not_found", "Not found or not permitted."
 const active = () => new DomainError("inactive", "Connection or workspace is inactive.");
 const schema = readFileSync(fileURLToPath(new URL("./schema.sql", import.meta.url)), "utf8");
 const id = () => randomUUID();
+const telegramIds=value=>{
+  if(!Array.isArray(value)||value.some(x=>typeof x!=="string"||!/^[1-9]\d*$/.test(x)||!Number.isSafeInteger(Number(x))))throw new DomainError("invalid","Verified Telegram numeric IDs are required.");
+  return [...new Set(value)];
+};
 
 export class Store {
   constructor({ path, ownerSubject, ownerId, clock = Date.now, key } = {}) {
@@ -321,9 +325,12 @@ export class Store {
     const hint=opts.styleHint?.trim()||null;
     if(hint&&[...hint].length>1024) throw new DomainError("invalid","Style hint exceeds 1024 characters.");
     const participants=opts.participants||"authorized";
+    if(typeof opts.name!=="string"||!opts.name.trim())throw new DomainError("invalid","Destination name is required.");
+    if(!["send","interactive"].includes(mode)||!["free","request"].includes(capture)||!["all","authorized"].includes(participants))throw new DomainError("invalid","Invalid destination setting.");
+    const responders=telegramIds(opts.responders||[]),contributors=telegramIds(opts.contributors||[]);
     const destinationId=id();
     return this.transaction(()=>{
-      this.run("INSERT INTO destinations(id,workspace_id,bot_id,name,chat_id,topic_id,kind,mode,capture,participants,responders,contributor_ids,style_hint) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",destinationId,workspaceId,botId,opts.name,observation.chat_id,observation.topic_id,kind,mode,capture,participants,encode(opts.responders||[]),encode(opts.contributors||[]),hint);
+      this.run("INSERT INTO destinations(id,workspace_id,bot_id,name,chat_id,topic_id,kind,mode,capture,participants,responders,contributor_ids,style_hint) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",destinationId,workspaceId,botId,opts.name.trim(),observation.chat_id,observation.topic_id,kind,mode,capture,participants,encode(responders),encode(contributors),hint);
       if(kind==="private") this.run("UPDATE workspaces SET default_destination=COALESCE(default_destination,?) WHERE id=?",destinationId,workspaceId);
       return destinationId;
     });
@@ -331,7 +338,7 @@ export class Store {
   personalDestination(bot,chatId,topicId="") {
     if(String(chatId)!==String(bot.telegram_id)) throw missing();
     const existing=this.one("SELECT id FROM destinations WHERE bot_id=? AND chat_id=? AND topic_id=?",bot.id,String(chatId),String(topicId));
-    if(existing) return existing.id;
+    if(existing){this.run("UPDATE destinations SET available=1 WHERE id=?",existing.id);return existing.id;}
     return this.insertDestination(bot.workspace_id,bot.id,{kind:"private",chat_id:String(chatId),topic_id:String(topicId)},{name:"Personal "+bot.name+(topicId?" / "+topicId:"")});
   }
   listDestinations(connectionId) {
@@ -357,7 +364,7 @@ export class Store {
       if(!allowed.includes(key))throw new DomainError("invalid","Unsupported destination setting.");
       if(key==="name"){if(typeof value!=="string"||!value.trim())throw new DomainError("invalid","Destination name is required.");values[key]=value.trim();}
       else if(key==="style_hint"){const hint=value?.trim()||null;if(hint&&[...hint].length>1024)throw new DomainError("invalid","Style hint exceeds 1024 characters.");values[key]=hint;}
-      else if(["responders","contributor_ids"].includes(key)){if(!Array.isArray(value)||value.some(x=>typeof x!=="string"||!/^\d+$/.test(x)))throw new DomainError("invalid","Verified Telegram numeric IDs are required.");values[key]=encode([...new Set(value)]);}
+      else if(["responders","contributor_ids"].includes(key)){values[key]=encode(telegramIds(value));}
       else{if(key==="mode"&&!["send","interactive"].includes(value)||key==="capture"&&!["free","request"].includes(value)||key==="participants"&&!["all","authorized"].includes(value))throw new DomainError("invalid","Invalid destination setting.");values[key]=value;}
     }
     if(row.kind==="channel"&&values.mode==="interactive")throw new DomainError("send_only","Channels are send-only.");

@@ -1,4 +1,4 @@
-import { openAsBlob } from "node:fs";
+import { constants, openAsBlob } from "node:fs";
 import { open } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { detectReplyAudio } from "../reply-audio.js";
@@ -26,12 +26,22 @@ async function boundedJson(response,limit=65536){
 
 // Descriptors are read from the retained file, not trusted Telegram MIME.
 // This is container recognition, not audio decoding or a transcription claim.
-async function storedAudio(row) {
-  const fd=await open(row.path,"r");
+async function storedAudio(row,signal) {
+  const fd=await open(row.path,constants.O_RDONLY|constants.O_NOFOLLOW);
   try{
+    const info=await fd.stat();
+    if(!info.isFile()||info.size!==row.size)throw new DomainError("integrity","Retained file integrity check failed.");
+    const hash=createHash("sha256");
+    for await(const chunk of fd.createReadStream({start:0,autoClose:false,signal}))hash.update(chunk);
+    if(hash.digest("hex")!==row.sha256)throw new DomainError("integrity","Retained file integrity check failed.");
     const prefix=Buffer.alloc(Math.min(row.size,65536));
-    const {bytesRead}=await fd.read(prefix,0,prefix.length,0);
-    const bytes=prefix.subarray(0,bytesRead);
+    let offset=0;
+    while(offset<prefix.length){
+      const {bytesRead}=await fd.read(prefix,offset,prefix.length-offset,offset);
+      if(!bytesRead)break;
+      offset+=bytesRead;
+    }
+    const bytes=prefix.subarray(0,offset);
     if(bytes.length>=12&&bytes.toString("ascii",0,4)==="RIFF"&&bytes.toString("ascii",8,12)==="WAVE"){
       if(bytes.readUInt32LE(4)+8!==row.size)return null;
       let pos=12,fmt=false,data=false,headers=0;
@@ -57,11 +67,11 @@ export function createPrivateAsr({config,store,media,fetcher=fetch}) {
   const inflight=new Map();
   const configKey=createHash("sha256").update(JSON.stringify([config.endpoint,config.model,config.language])).digest("hex");
   async function recognize(connectionId,row,signal) {
-    const mime=await storedAudio(row);
-    if(!mime)throw new DomainError("format","Recognizable retained audio required.");
-    media.row(connectionId,row.id);
-    if(signal.aborted)throw new DomainError("cancelled","Recognition cancelled.");
     try {
+      const mime=await storedAudio(row,signal);
+      if(!mime)throw new DomainError("format","Recognizable retained audio required.");
+      media.row(connectionId,row.id);
+      if(signal.aborted)throw new DomainError("cancelled","Recognition cancelled.");
       // Node's file-backed Blob lets fetch stream the multipart body. No full-size memory copy.
       const blob=await openAsBlob(row.path,{type:mime});
       const ext={"audio/ogg":"ogg","audio/wav":"wav","audio/mpeg":"mp3","audio/mp4":"m4a","audio/flac":"flac"}[mime];
@@ -80,6 +90,7 @@ export function createPrivateAsr({config,store,media,fetcher=fetch}) {
       store.run("INSERT INTO audio_transcripts(media_id,config_key,data) VALUES(?,?,?) ON CONFLICT(media_id) DO UPDATE SET config_key=excluded.config_key,data=excluded.data",row.id,configKey,encode(value));
       return value;
     } catch(e) {
+      if(signal.aborted)throw new DomainError("cancelled","Recognition cancelled.");
       if(e instanceof DomainError)throw e;
       throw new DomainError("recognition_failed","Private recognizer failed, timed out or rejected the audio. Original audio remains available.");
     }

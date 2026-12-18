@@ -80,6 +80,10 @@ CREATE INDEX IF NOT EXISTS operation_inbox ON operations(connection_id,acknowled
 CREATE TABLE IF NOT EXISTS presentation_queue (
  operation_id TEXT PRIMARY KEY REFERENCES operations(id) ON DELETE CASCADE
 ) STRICT;
+CREATE TABLE IF NOT EXISTS stale_acknowledgements (
+ operation_id TEXT NOT NULL REFERENCES operations(id) ON DELETE CASCADE,
+ message_id TEXT NOT NULL, PRIMARY KEY(operation_id,message_id)
+) STRICT;
 CREATE TABLE IF NOT EXISTS guest_chats (
  bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
  chat_id TEXT NOT NULL, PRIMARY KEY(bot_id,chat_id)

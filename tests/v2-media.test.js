@@ -433,3 +433,15 @@ test("28 MB Local reply is streamed to authorized HTTP readers, retained until e
   assert.equal((await stat(path)).size,size); // read-only provider data is separate
   await assert.rejects(stat(row.path),e=>e.code==="ENOENT");
 });
+
+test("private recognition never uploads retained bytes after checksum corruption",async t=>{
+  const f=await fixture(t),bytes=oggFixture(),row=await retain(f,bytes);
+  const corrupted=Buffer.from(bytes);corrupted[corrupted.length-1]^=1;
+  await writeFile(row.path,corrupted);
+  const config=asrConfig({REPLY_ASR_ENABLED:"true",REPLY_ASR_URL:"https://private.example.test/v1/audio/transcriptions"});
+  let calls=0;
+  const adapter=createPrivateAsr({config,store:f.store,media:f.media,fetcher:async()=>{calls++;return new Response(JSON.stringify({text:"must not be reached"}));}});
+  await assert.rejects(adapter.transcribe(f.c1,row.id),/integrity/);
+  assert.equal(calls,0);
+  assert.equal(f.store.one("SELECT 1 FROM audio_transcripts WHERE media_id=?",row.id),null);
+});

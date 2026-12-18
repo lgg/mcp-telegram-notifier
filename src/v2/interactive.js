@@ -13,6 +13,11 @@ function confirmEdit(result,chatId,messageId) {
   if(String(result?.chat?.id)!==String(chatId)||String(result?.message_id)!==String(messageId))throw new ProviderError({definite:false});
 }
 function unchanged(e) {return e instanceof ProviderError&&e.definite&&/message is not modified/i.test(e.message);}
+// A removed message has no remaining keyboard to clear.
+function absent(e) {return e instanceof ProviderError&&e.definite&&/message to edit not found/i.test(e.message);}
+const administrator=value=>["creator","administrator"].includes(value?.status);
+const validMember=value=>["creator","administrator","member"].includes(value?.status)||(value?.status==="restricted"&&value.is_member===true);
+const canUseChat=(value,kind)=>kind==="channel"?value?.status==="creator"||(value?.status==="administrator"&&value.can_post_messages===true):validMember(value);
 const button=(text,id,action)=>({text,callback_data:"n2:"+id+":"+action});
 function markup(op,language) {
   if(op.state!=="active")return {inline_keyboard:[]};
@@ -64,7 +69,7 @@ export class InteractiveService {
     this.store=store;this.api=api;this.media=media;
     this.events=new EventEmitter();this.events.setMaxListeners(0);
     this.waiters=new Map();this.inflight=new Map();this.presenting=new Map();
-    this.pendingParts=new Map();this.finishing=new Set();
+    this.pendingParts=new Map();this.finishing=new Set();this.staleCleaning=new Set();
     store.onTerminal=id=>this.signal(id);
   }
   workspace(op) {
@@ -147,6 +152,23 @@ export class InteractiveService {
       this.store.run("UPDATE guest_cards SET closed=1 WHERE operation_id=? AND chat_id=?",id,card.chat_id);
     }
   }
+  async reconcileStaleAcks(id) {
+    if(this.staleCleaning.has(id))return;
+    this.staleCleaning.add(id);
+    try {
+      const op=this.store.one("SELECT * FROM operations WHERE id=?",id);
+      if(!op)return;
+      const bot=this.bot(op);
+      if(!bot)return;
+      const route=decode(op.route);
+      for(const row of this.store.all("SELECT message_id FROM stale_acknowledgements WHERE operation_id=?",id)){
+        try {
+          confirmEdit(await this.api.call(bot.provider,this.token(bot),"editMessageReplyMarkup",{chat_id:route.chatId,message_id:Number(row.message_id),reply_markup:{inline_keyboard:[]}}),route.chatId,row.message_id);
+        } catch(e) {if(!unchanged(e)&&!absent(e))continue;}
+        this.store.run("DELETE FROM stale_acknowledgements WHERE operation_id=? AND message_id=?",id,row.message_id);
+      }
+    } finally {this.staleCleaning.delete(id);}
+  }
   async reconcile(id,language=null) {
     if(this.presenting.has(id)) {this.presenting.get(id).dirty=true;return;}
     const task={dirty:true};this.presenting.set(id,task);
@@ -161,6 +183,7 @@ export class InteractiveService {
         if(!op.card_id){if(op.state!=="active")this.store.run("DELETE FROM presentation_queue WHERE operation_id=?",id);break;}
         language=language||op.language;
         const route=decode(op.route),token=this.token(bot),text=renderCard(op,this.workspace(op),bot.provider,Boolean(this.waiters.get(id)),language),reply_markup=markup(op,language);
+        await this.reconcileStaleAcks(id);
         let applied=true;
         try {
           confirmEdit(await this.api.call(bot.provider,token,"editMessageText",{chat_id:route.chatId,message_id:Number(op.card_id),text,reply_markup}),route.chatId,op.card_id);
@@ -271,8 +294,7 @@ export class InteractiveService {
     }
     if(isBind&&command[1]==="start"&&m.chat.type==="private"&&sender===r.chatId){await this.startGuest(bot,sender);return;}
     if(isBind&&command[1]==="bind"&&m.chat.type!=="private"&&sender===String(bot.telegram_id)) {
-      const actor=await this.api.call(bot.provider,this.token(bot),"getChatMember",{chat_id:m.chat.id,user_id:m.from.id});
-      if(["administrator","creator"].includes(actor?.status))this.store.observe(bot,{chatId:r.chatId,topicId:r.topicId,kind:m.chat.type,label:m.chat.title||null,actorId:sender,available:true});
+      await this.restoreMembership(bot,m.chat,r.topicId);
       return;
     }
     const choices=this.candidates(bot,m);
@@ -332,9 +354,15 @@ export class InteractiveService {
     try {
       const result=await this.api.call(bot.provider,this.token(bot),"sendMessage",{...routeFields(decode(op.route)),text:locale(language).recorded,reply_markup:markup(latest,language)});
       if(String(result?.chat?.id)!==r.chatId||(!Number.isSafeInteger(result.message_id)||result.message_id<=0))return;
-      const old=this.store.one("SELECT ack_id,state FROM operations WHERE id=?",op.id);
-      this.store.run("UPDATE operations SET ack_id=? WHERE id=?",String(result.message_id),op.id);
-      if(old.ack_id)await this.api.call(bot.provider,this.token(bot),"editMessageReplyMarkup",{chat_id:r.chatId,message_id:Number(old.ack_id),reply_markup:{inline_keyboard:[]}});
+      const old=this.store.transaction(()=>{
+        const row=this.store.one("SELECT ack_id,state FROM operations WHERE id=?",op.id);
+        if(!row)return null;
+        if(row.ack_id&&row.ack_id!==String(result.message_id))this.store.run("INSERT OR IGNORE INTO stale_acknowledgements(operation_id,message_id) VALUES(?,?)",op.id,row.ack_id);
+        this.store.run("UPDATE operations SET ack_id=? WHERE id=?",String(result.message_id),op.id);
+        return row;
+      });
+      if(!old)return;
+      await this.reconcileStaleAcks(op.id);
       if(old.state!=="active"){
         this.store.run("INSERT OR IGNORE INTO presentation_queue(operation_id) VALUES(?)",op.id);
         await this.reconcile(op.id,language);
@@ -351,15 +379,33 @@ export class InteractiveService {
     });
     for(const row of ids){this.signal(row.id);await this.reconcile(row.id);}
   }
-  async membership(bot,event) {
-    const available=["administrator","member","creator"].includes(event.new_chat_member?.status)||(event.new_chat_member?.status==="restricted"&&event.new_chat_member.is_member===true);
-    if(!event.chat?.id)return;
-    const chatId=String(event.chat.id);
-    const canPost=event.chat.type!=="channel"||event.new_chat_member.status==="creator"||event.new_chat_member.can_post_messages===true;
-    if(!available||!canPost)await this.loseDestination(bot,chatId);
-    else if(String(event.from?.id)===String(bot.telegram_id)) {
-      this.store.observe(bot,{chatId,kind:event.chat.type,label:event.chat.title||null,actorId:String(event.from.id),available:true});
+  async restoreMembership(bot,chat,topicId="",verifiedBotMember=null,verifiedOwner=null) {
+    const chatId=String(chat.id),token=this.token(bot);
+    if(chat.type==="private") {
+      if(chatId===String(bot.telegram_id)&&bot.state==="active"){
+        this.store.observe(bot,{chatId,topicId,kind:"private",actorId:chatId,available:true});
+        this.store.personalDestination(bot,chatId,topicId);
+      }
+      return;
+    }
+    const actor=verifiedOwner||await this.api.call(bot.provider,token,"getChatMember",{chat_id:chat.id,user_id:Number(bot.telegram_id)});
+    if(String(actor?.user?.id)!==String(bot.telegram_id)||!administrator(actor))return;
+    const member=verifiedBotMember||await this.api.call(bot.provider,token,"getChatMember",{chat_id:chat.id,user_id:Number(bot.provider_id)});
+    if(String(member?.user?.id)!==String(bot.provider_id)||!canUseChat(member,chat.type))return;
+    this.store.transaction(()=>{
+      this.store.observe(bot,{chatId,topicId,kind:chat.type,label:chat.title||null,actorId:String(bot.telegram_id),available:true});
+      // Existing observed topics retain their exact binding when chat-wide access returns.
+      this.store.run("UPDATE observations SET available=1 WHERE bot_id=? AND chat_id=? AND actor_id=?",bot.id,chatId,String(bot.telegram_id));
       this.store.run("UPDATE destinations SET available=1 WHERE bot_id=? AND chat_id=?",bot.id,chatId);
+    });
+  }
+  async membership(bot,event) {
+    if(!event.chat?.id||!event.new_chat_member)return;
+    const chatId=String(event.chat.id),member=event.new_chat_member;
+    if(!canUseChat(member,event.chat.type))return this.loseDestination(bot,chatId);
+    if(String(member.user?.id)!==String(bot.provider_id))return;
+    if(String(event.from?.id)===String(bot.telegram_id)||this.store.one("SELECT 1 FROM destinations WHERE bot_id=? AND chat_id=?",bot.id,chatId)){
+      await this.restoreMembership(bot,event.chat,"",member);
     }
   }
   async webhook(botId,secret,update) {
@@ -371,7 +417,11 @@ export class InteractiveService {
     if(this.inflight.has(id))return this.inflight.get(id);
     const pending=(async()=>{
       if(update.my_chat_member)await this.membership(bot,update.my_chat_member);
-      else if(update.chat_member&&String(update.chat_member.new_chat_member?.user?.id)===String(bot.telegram_id)&&!["creator","administrator"].includes(update.chat_member.new_chat_member?.status)&&update.chat_member.chat?.type!=="private")await this.loseDestination(bot,String(update.chat_member.chat.id));
+      else if(update.chat_member?.chat?.id&&String(update.chat_member.new_chat_member?.user?.id)===String(bot.telegram_id)&&update.chat_member.chat.type!=="private"){
+        const event=update.chat_member,chatId=String(event.chat.id);
+        if(!administrator(event.new_chat_member))await this.loseDestination(bot,chatId);
+        else if(this.store.one("SELECT 1 FROM destinations WHERE bot_id=? AND chat_id=?",bot.id,chatId))await this.restoreMembership(bot,event.chat,"",null,event.new_chat_member);
+      }
       else if(update.callback_query)await this.callback(bot,update.callback_query);
       else if(update.message)await this.incoming(bot,update.message);
       this.store.run("INSERT OR IGNORE INTO telegram_updates(bot_id,update_id,expires_at) VALUES(?,?,?)",botId,updateId,this.store.now()+86400*1000);
@@ -389,6 +439,7 @@ export class InteractiveService {
     for(const row of this.store.all("SELECT operation_id AS id FROM presentation_queue LIMIT 100")){
       this.signal(row.id);await this.reconcile(row.id);
     }
+    for(const row of this.store.all("SELECT DISTINCT operation_id AS id FROM stale_acknowledgements LIMIT 100"))await this.reconcileStaleAcks(row.id);
     // A grant can expire or be revoked independently of its operation.
     for(const row of this.store.all(`SELECT DISTINCT gc.operation_id AS id FROM guest_cards gc JOIN operations o ON o.id=gc.operation_id
       JOIN workspaces w ON w.id=o.workspace_id JOIN connections c ON c.id=o.connection_id LEFT JOIN destinations d ON d.id=o.destination_id
