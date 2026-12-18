@@ -118,6 +118,10 @@ CREATE TABLE IF NOT EXISTS media (
  expires_at INTEGER, direction TEXT NOT NULL CHECK(direction IN ('in','out'))
 ) STRICT;
 CREATE INDEX IF NOT EXISTS media_expiry ON media(state,expires_at);
+CREATE TABLE IF NOT EXISTS audio_transcripts (
+ media_id TEXT PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+ config_key TEXT NOT NULL, data TEXT NOT NULL
+) STRICT;
 CREATE TABLE IF NOT EXISTS deliveries (
  id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, connection_id TEXT NOT NULL,
  destination_id TEXT NOT NULL, bot_id TEXT NOT NULL, chat_id TEXT NOT NULL, topic_id TEXT NOT NULL,

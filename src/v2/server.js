@@ -10,6 +10,7 @@ import { BotApi, TelegramService } from "./telegram.js";
 import { MediaService } from "./media.js";
 import { InteractiveService } from "./interactive.js";
 import { createMcpV2 } from "./mcp.js";
+import { asrConfig, createPrivateAsr } from "./asr.js";
 
 export function configFromEnv(env=process.env) {
   const baseUrl=canonicalOrigin(env.PUBLIC_BASE_URL||"");
@@ -19,7 +20,7 @@ export function configFromEnv(env=process.env) {
   const localEnabled=env.NOTIFIER_LOCAL_BOT_API==="true";
   const port=Number(env.PORT||8787);
   if(!Number.isSafeInteger(port)||port<1||port>65535)throw new Error("Invalid HTTP port.");
-  return {baseUrl,ownerSubject,clientId,clientSecret,directory,port,host:env.HOST||"0.0.0.0",localBase:localEnabled?(env.NOTIFIER_LOCAL_BOT_API_ENDPOINT||"http://telegram-bot-api:8081"):null,localFilesRoot:localEnabled?(env.NOTIFIER_LOCAL_FILES_ROOT||"/app/notifier-telegram-media"):null};
+  return {baseUrl,ownerSubject,clientId,clientSecret,directory,port,host:env.HOST||"0.0.0.0",localBase:localEnabled?(env.NOTIFIER_LOCAL_BOT_API_ENDPOINT||"http://telegram-bot-api:8081"):null,asr:asrConfig(env),localFilesRoot:localEnabled?(env.NOTIFIER_LOCAL_FILES_ROOT||"/app/notifier-telegram-media"):null};
 }
 export async function makeApp(config,overrides={}) {
   const store=overrides.store||new Store({path:join(config.directory,"state.sqlite"),ownerSubject:config.ownerSubject});
@@ -27,6 +28,7 @@ export async function makeApp(config,overrides={}) {
   const telegram=new TelegramService({store,api,baseUrl:config.baseUrl});
   const media=overrides.media||new MediaService({store,api,directory:join(config.directory,"media"),localFilesRoot:config.localFilesRoot});
   await media.init();
+  const asr=createPrivateAsr({config:config.asr,store,media});
   const interactive=new InteractiveService({store,api,media});
   // Existing interactive controls must display the new process's actual wait state.
   store.run("INSERT OR IGNORE INTO presentation_queue(operation_id) SELECT id FROM operations WHERE state='active' AND card_id IS NOT NULL");
@@ -110,7 +112,7 @@ export async function makeApp(config,overrides={}) {
     }
     if(!store.originAllowed(req.headers.origin,auth.extra.workspaceId,builtins))return res.status(403).json({error:"origin_not_allowed"});
     const disconnect=new AbortController();
-    const server=createMcpV2({store,telegram,interactive,media,connectionId:auth.extra.connectionId,baseUrl:config.baseUrl,disconnectSignal:disconnect.signal});
+    const server=createMcpV2({store,telegram,interactive,media,asr,connectionId:auth.extra.connectionId,baseUrl:config.baseUrl,disconnectSignal:disconnect.signal});
     const transport=new StreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:false});
     res.once("close",()=>{disconnect.abort();void transport.close();void server.close();});
     try{await server.connect(transport);await transport.handleRequest(req,res,req.body);}

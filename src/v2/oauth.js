@@ -4,6 +4,7 @@ import { TelegramOidc, enrolled, loginFailure } from "./oidc.js";
 import { isLoopback } from "../security.js";
 import { ClientMetadata } from "./cimd.js";
 import { timingSafeEqual } from "node:crypto";
+import { PROFILES, PROFILE_LABELS, suggestedProfile } from "./profiles.js";
 
 export const SCOPE="telegram.notify";
 const ACCESS_TTL=3600,REFRESH_TTL=30*24*3600,CODE_TTL=300;
@@ -79,15 +80,16 @@ export class NotifierOAuth {
       res.setHeader("Set-Cookie",consentCookie(state)+"="+browser+"; Path=/oauth/consent; HttpOnly; SameSite=Strict; Max-Age="+ttl+(this.baseUrl.protocol==="https:"?"; Secure":""));
       const target=new URL(context.redirectUri);
       res.setHeader("Content-Security-Policy","default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' "+target.origin);
+      const suggested=suggestedProfile(client),options=PROFILES.map(p=>'<option value="'+p+'"'+(p===suggested?" selected":"")+'>'+escapeHtml(PROFILE_LABELS[p])+'</option>').join("");
       const warning=isLoopback(target.hostname)?"<p>Local callback: verify the requesting application on your device.</p>":"";
-      res.status(200).type("html").send("<!doctype html><meta charset=utf-8><title>Authorize MCP client</title><h1>Connect MCP client</h1><p>Client: "+escapeHtml(client.client_name||"Unnamed client")+"</p><p>Callback host: "+escapeHtml(target.host)+"</p>"+warning+"<p>This connection may use the delivery bots and destinations in your workspace.</p><form method=post action=/oauth/consent><input type=hidden name=state value="+state+"><button name=decision value=allow>Authorize</button> <button name=decision value=deny>Cancel</button></form>");
+      res.status(200).type("html").send("<!doctype html><meta charset=utf-8><title>Authorize MCP client</title><h1>Connect MCP client</h1><p>Client: "+escapeHtml(client.client_name||"Unnamed client")+"</p><p>Callback host: "+escapeHtml(target.host)+"</p>"+warning+"<p>This connection may use the delivery bots and destinations in your workspace.</p><form method=post action=/oauth/consent><input type=hidden name=state value="+state+"><p><label>Client media profile <select name=profile>"+options+"</select></label></p><button name=decision value=allow>Authorize</button> <button name=decision value=deny>Cancel</button></form>");
     } catch { loginFailure(res); }
   }
   async consent(req,res) {
     try {
       if(req.headers.origin!==this.baseUrl.origin||req.headers["sec-fetch-site"]==="cross-site")throw new DomainError("invalid","Invalid consent origin.");
-      const {state,decision}=req.body||{};
-      if(typeof state!=="string"||!/^[A-Za-z0-9_-]{43}$/.test(state)||!["allow","deny"].includes(decision))throw new DomainError("invalid","Invalid consent.");
+      const {state,decision,profile="universal"}=req.body||{};
+      if(typeof state!=="string"||!/^[A-Za-z0-9_-]{43}$/.test(state)||!["allow","deny"].includes(decision)||!PROFILES.includes(profile))throw new DomainError("invalid","Invalid consent.");
       const pending=this.store.record("consent",state);
       if(!pending||!timingSafeEqual(Buffer.from(pending.browserDigest),Buffer.from(digest(cookieValue(req,state)))))throw new DomainError("invalid","Invalid consent browser.");
       const record=this.store.consumeRecord("consent",state);
@@ -100,7 +102,7 @@ export class NotifierOAuth {
       else {
         const code=randomToken();
         this.store.transaction(()=>{
-          const connectionId=this.store.createConnection(record.workspaceId,client.client_id);
+          const connectionId=this.store.createConnection(record.workspaceId,client.client_id,profile);
           this.store.putRecord("code",code,{connectionId,clientId:client.client_id,redirectUri:context.redirectUri,challenge:context.challenge,scope:SCOPE,resource:this.resource},CODE_TTL);
         });
         redirect.searchParams.set("code",code);

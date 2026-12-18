@@ -57,7 +57,7 @@ test("nonce/authorized party verified; numeric ID not inferred from arbitrary su
 });
 test("separate authorizations produce distinct connections; refresh/revocation scoped",async t=>{
   const f=fixture(t),client=await f.provider.clientsStore.registerClient({client_id:"sample-client",redirect_uris:["https://client.example.test/callback"],token_endpoint_auth_method:"none"});
-  const authorize=async()=>{
+  const authorize=async(profile)=>{
     const begin=response();
     await f.provider.authorize(client,{redirectUri:client.redirect_uris[0],codeChallenge:"A".repeat(43),state:"client-state",scopes:["telegram.notify"],resource:new URL(baseUrl+"/mcp")},begin);
     const u=new URL(begin.location);f.setNonce(u.searchParams.get("nonce"));
@@ -67,7 +67,7 @@ test("separate authorizations produce distinct connections; refresh/revocation s
     const cookie=callback.headers["Set-Cookie"].split(";")[0];
     const consent=response();
     const state=cookie.match(/^notifier_consent_(.*?)=/)[1];
-    await f.provider.consent({body:{state,decision:"allow"},headers:{cookie,origin:baseUrl}},consent);
+    await f.provider.consent({body:{state,decision:"allow",...(profile?{profile}:{})},headers:{cookie,origin:baseUrl}},consent);
     const redirect=new URL(consent.location);
     assert.equal(redirect.searchParams.get("state"),"client-state");
     const code=redirect.searchParams.get("code");
@@ -77,14 +77,26 @@ test("separate authorizations produce distinct connections; refresh/revocation s
     await assert.rejects(f.provider.exchangeAuthorizationCode(client,code,undefined,client.redirect_uris[0]),/Invalid grant/);
     return tokens;
   };
-  const a=await authorize(),b=await authorize();
+  const a=await authorize("chatgpt"),b=await authorize();
   const ap=await f.provider.verifyAccessToken(a.access_token),bp=await f.provider.verifyAccessToken(b.access_token);
   assert.notEqual(ap.extra.connectionId,bp.extra.connectionId);
   assert.equal(ap.extra.workspaceId,bp.extra.workspaceId);
+  assert.equal(f.store.principal(ap.extra.connectionId).profile,"chatgpt");
+  assert.equal(f.store.principal(bp.extra.connectionId).profile,"universal");
   const refreshed=await f.provider.exchangeRefreshToken(client,a.refresh_token);
   const rp=await f.provider.verifyAccessToken(refreshed.access_token);
   assert.equal(rp.extra.connectionId,ap.extra.connectionId);
   await f.provider.revokeToken(client,{token:refreshed.refresh_token});
   await assert.rejects(f.provider.verifyAccessToken(refreshed.access_token),/Invalid access token/);
   assert.equal((await f.provider.verifyAccessToken(b.access_token)).extra.connectionId,bp.extra.connectionId);
+});
+
+test("profile metadata is only an exact-name presentation suggestion; gateway/ambiguous names stay universal",async()=>{
+  const {suggestedProfile,nativeMediaPreferred}=await import("../src/v2/profiles.js");
+  assert.equal(suggestedProfile({client_name:"ChatGPT"}),"chatgpt");
+  assert.equal(suggestedProfile({client_name:"OpenCode"}),"opencode");
+  assert.equal(suggestedProfile({client_name:"ChatGPT via gateway"}),"universal");
+  assert.equal(suggestedProfile({client_name:"FastMCP Gateway"}),"universal");
+  assert.equal(nativeMediaPreferred("universal"),false);
+  assert.equal(nativeMediaPreferred("hermes"),true);
 });

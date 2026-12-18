@@ -1,6 +1,7 @@
 import { randomUUID, createHash } from "node:crypto";
 import { mkdir, stat, statfs, realpath, open, rm } from "node:fs/promises";
 import { createReadStream, createWriteStream } from "node:fs";
+import { detectReplyAudio } from "../reply-audio.js";
 import { join, resolve, sep } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -10,12 +11,20 @@ import { safeUploadName, safeUploadMime } from "../telegram-transport.js";
 import { capabilities, ProviderError } from "./telegram.js";
 
 const CLOUD="https://api.telegram.org";
+export const NATIVE_INLINE_BYTES=1024*1024; // response budget only; larger files remain fully retrievable
 const CHUNK_BYTES=192*1024; // 256 KiB base64 result; bounded MCP fallback, not a file limit.
 function lengthHeader(response) {
   const value=response.headers.get("content-length");
   if(value===null)return null;
   if(!/^\d+$/.test(value)||!Number.isSafeInteger(Number(value)))throw new DomainError("size","Invalid content length.");
   return Number(value);
+}
+function detectImage(bytes) {
+  if(bytes.length>=33&&bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))&&bytes.toString("ascii",12,16)==="IHDR"&&bytes.readUInt32BE(8)===13)return "image/png";
+  if(bytes.length>=4&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255&&bytes.at(-2)===255&&bytes.at(-1)===217)return "image/jpeg";
+  if(bytes.length>=14&&["GIF87a","GIF89a"].includes(bytes.toString("ascii",0,6))&&bytes.at(-1)===59)return "image/gif";
+  if(bytes.length>=20&&bytes.toString("ascii",0,4)==="RIFF"&&bytes.toString("ascii",8,12)==="WEBP"&&bytes.readUInt32LE(4)+8===bytes.length)return "image/webp";
+  return null;
 }
 function availableBytes(s) {return Number(s.bavail)*Number(s.bsize);}
 export class MediaService {
@@ -184,6 +193,30 @@ export class MediaService {
       const {bytesRead}=await fd.read(buffer,0,buffer.length,offset);
       return {...this.publicRow(row),offset,next_offset:offset+bytesRead,eof:offset+bytesRead===row.size,data_base64:buffer.subarray(0,bytesRead).toString("base64")};
     } finally {await fd.close();}
+  }
+  async nativeReply(connectionId,id,baseUrl,{inline=false,maxBytes=NATIVE_INLINE_BYTES}={}) {
+    const row=this.row(connectionId,id);
+    if(row.direction!=="in")throw new DomainError("invalid","Select incoming reply media.");
+    if(!Number.isSafeInteger(maxBytes)||maxBytes<1||maxBytes>NATIVE_INLINE_BYTES)throw new DomainError("invalid","Invalid native response budget.");
+    const reference=reason=>({metadata:{...this.grant(connectionId,id,baseUrl),transport:"download",reason,untrusted:true,inline_budget_bytes:maxBytes,chunk_fallback:true},block:null});
+    if(!inline)return reference("reference_requested");
+    if(row.size>maxBytes)return reference("inline_response_budget");
+    const fd=await open(row.path,"r");
+    let bytes;
+    try {
+      bytes=Buffer.alloc(row.size);
+      let offset=0;
+      while(offset<bytes.length){
+        const {bytesRead}=await fd.read(bytes,offset,bytes.length-offset,offset);
+        if(!bytesRead)break;
+        offset+=bytesRead;
+      }
+      if(offset!==row.size||createHash("sha256").update(bytes).digest("hex")!==row.sha256)throw new DomainError("integrity","Retained file integrity check failed.");
+    } finally {await fd.close();}
+    this.row(connectionId,id); // recheck authority after waiting for filesystem
+    const audio=detectReplyAudio(bytes),image=detectImage(bytes),mime=audio||image;
+    if(!mime)return reference("unsupported_or_unrecognized_native_format");
+    return {metadata:{...this.publicRow(row),mime,transport:"native",untrusted:true,inline_budget_bytes:maxBytes},block:{type:audio?"audio":"image",mimeType:mime,data:bytes.toString("base64")}};
   }
   grant(connectionId,id,baseUrl) {
     const row=this.row(connectionId,id),grant=randomToken();

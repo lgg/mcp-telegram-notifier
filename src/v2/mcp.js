@@ -2,6 +2,8 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { DomainError } from "./store.js";
 import { ProviderError, capabilities } from "./telegram.js";
+import { NATIVE_INLINE_BYTES } from "./media.js";
+import { PROFILES, nativeMediaPreferred } from "./profiles.js";
 
 const string=z.string().min(1),optional=string.optional(),positive=z.number().int().positive(),bool=z.boolean().optional(),id=string;
 const destination=optional,requestId=id;
@@ -12,7 +14,7 @@ function failure(e) {
 function success(data) {
   return {isError:data?.ok===false,content:[{type:"text",text:JSON.stringify(data)}]};
 }
-export function createMcpV2({store,telegram,interactive,media,connectionId,baseUrl,disconnectSignal}) {
+export function createMcpV2({store,telegram,interactive,media,asr=null,connectionId,baseUrl,disconnectSignal}) {
   const principal=store.principal(connectionId),server=new McpServer({name:"MCP Notifier",version:"2.0.0"});
   const profile=principal.profile;
   const register=(name,description,inputSchema,fn,opts={})=>{
@@ -21,7 +23,9 @@ export function createMcpV2({store,telegram,interactive,media,connectionId,baseU
       try{
         store.principal(connectionId);
         const signal=AbortSignal.any([disconnectSignal,extra?.signal].filter(Boolean));
-        return success(await fn(args,signal));
+        const result=await fn(args,signal);
+        if(opts.native)return {content:[{type:"text",text:JSON.stringify(result.metadata)},...(result.block?[result.block]:[])]};
+        return success(result);
       }catch(e){return failure(e);}
     });
   };
@@ -49,13 +53,16 @@ export function createMcpV2({store,telegram,interactive,media,connectionId,baseU
   register("list_requests","List active and unread requests belonging to this connection.",{},()=>store.inbox(connectionId),{readOnly:true});
   register("cancel_request","Cancel an unresolved request belonging to this connection.",{request_id:requestId},x=>interactive.cancel(connectionId,x.request_id),{external:true,destructive:true});
   register("acknowledge_result","Acknowledge successful consumption of a terminal result; discard its retained payload and files.",{request_id:requestId},async x=>{store.acknowledge(connectionId,x.request_id);await media.cleanup();return {ok:true};},{destructive:true});
+  register("get_file_transport_capabilities","Read the connection's effective media transport and native response budget. Provider file limits are separate and available from list_bots.",{},()=>({profile,chatgpt_file_params:profile==="chatgpt",native_inline_preferred:nativeMediaPreferred(profile),native_inline_types:["image","audio"],inline_response_budget_bytes:NATIVE_INLINE_BYTES,download_reference:true,bounded_chunk_fallback:true,private_asr:Boolean(asr)}),{readOnly:true});
+  register("get_reply_media","Retrieve actual validated reply image/audio before or after Finish. Returns a standard MCP image/audio block when requested and within the response budget, otherwise a scoped binary reference; the original is preserved.",{media_id:id,transport:z.enum(["native","download"]).optional(),max_inline_bytes:z.number().int().min(1).max(NATIVE_INLINE_BYTES).optional()},x=>media.nativeReply(connectionId,x.media_id,baseUrl,{inline:x.transport?x.transport==="native":nativeMediaPreferred(profile),maxBytes:x.max_inline_bytes}),{readOnly:true,native:true});
+  if(asr)register("transcribe_reply_audio","Explicitly request transcription from the operator-configured private recognizer. Original audio is preserved and the transcript is untrusted content, never a decision.",{media_id:id},(x,signal)=>asr.transcribe(connectionId,x.media_id,signal),{external:true});
   register("get_media_download","Get an expiring authorized binary download URL for exactly one retained file.",{media_id:id},x=>media.grant(connectionId,x.media_id,baseUrl),{readOnly:true});
   register("read_media_chunk","Fallback byte-range read when the client cannot consume a native binary download. Returns one bounded base64 chunk.",{media_id:id,offset:z.number().int().nonnegative().optional()},x=>media.chunk(connectionId,x.media_id,x.offset),{readOnly:true});
   register("create_file_upload","Create a short-lived single-use raw binary upload URL for a document. Stream bytes without base64; then send the returned media ID.",{destination,filename:string,mime_type:optional,size_bytes:positive,sha256:optional},x=>media.createUpload(connectionId,{destination:x.destination,filename:x.filename,mime:x.mime_type,size:x.size_bytes,sha256:x.sha256},telegram,baseUrl));
   register("send_uploaded_file","Deliver an uploaded binary document to an authorized destination.",{media_id:id,destination},(x,signal)=>media.deliverSpool(connectionId,x.media_id,x.destination,telegram,signal),{external:true});
   register("retry_file_delivery","Explicitly retry a retained outbound transfer after checking that Telegram did not already receive it.",{media_id:id,destination},(x,signal)=>media.deliverSpool(connectionId,x.media_id,x.destination,telegram,signal),{external:true});
   register("list_connections","List your workspace connections; revocation never transfers their operations.",{},()=>store.listConnections(connectionId),{readOnly:true});
-  register("configure_connection","Set a name or explicit client profile override on your connection. Catalog changes are visible after reconnection/refresh.",{name:optional,profile:z.enum(["universal","chatgpt"]).optional()},x=>{if(x.name)store.run("UPDATE connections SET name=? WHERE id=?",x.name,connectionId);if(x.profile)store.run("UPDATE connections SET profile=? WHERE id=?",x.profile,connectionId);return {ok:true,refresh_catalog:Boolean(x.profile)};});
+  register("configure_connection","Set a name or explicit client profile override on your connection. Catalog changes are visible after reconnection/refresh.",{name:optional,profile:z.enum(PROFILES).optional()},x=>{if(x.name)store.run("UPDATE connections SET name=? WHERE id=?",x.name,connectionId);if(x.profile)store.run("UPDATE connections SET profile=? WHERE id=?",x.profile,connectionId);return {ok:true,refresh_catalog:Boolean(x.profile)};});
   register("revoke_connection","Revoke a connection within the workspace and cancel only its active requests.",{connection_id:id},x=>{store.revokeConnection(connectionId,x.connection_id);return {ok:true};},{destructive:true});
   register("list_origins","List exact Origins scoped to this workspace.",{},()=>store.origins(connectionId),{readOnly:true});
   register("change_origin","Add or remove an exact HTTPS/loopback HTTP Origin for this workspace.",{origin:string,remove:bool},x=>store.changeOrigin(connectionId,x.origin,{remove:x.remove}));
