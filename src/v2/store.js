@@ -75,7 +75,7 @@ export class Store {
   identity(identity, inviteToken) {
     const subject = subjectOf(identity);
     const telegramId = identity?.telegramId == null ? null : String(identity.telegramId);
-    if (!subject || (telegramId !== null && !/^\d+$/.test(telegramId))) throw new DomainError("identity", "Verified Telegram identity required.");
+    if (!subject || (telegramId !== null && (!/^[1-9]\d*$/.test(telegramId)||!Number.isSafeInteger(Number(telegramId))))) throw new DomainError("identity", "Verified Telegram identity required.");
     return this.transaction(() => {
       const existing = this.one("SELECT * FROM workspaces WHERE subject=?", subject);
       const pendingInvite = inviteToken ? this.one("SELECT * FROM invites WHERE digest=? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at>?", digest(inviteToken), this.now()) : null;

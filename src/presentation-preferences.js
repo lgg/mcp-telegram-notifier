@@ -20,8 +20,8 @@ export function normalizePresentation(input={}){
   }
   return result;
 }
-export function defaultPresentation(env=process.env){
-  return normalizePresentation({timezone:env.TELEGRAM_TIMEZONE||"UTC",date_format:env.TELEGRAM_DATE_FORMAT||"YYYY-MM-DD",time_format:env.TELEGRAM_TIME_FORMAT||"24h"});
+export function defaultPresentation(overrides={}){
+  return normalizePresentation({timezone:"UTC",date_format:"YYYY-MM-DD",time_format:"24h",...overrides});
 }
 export function formatDeadline(epoch,overrides={},defaults=defaultPresentation()){
   const p={...defaults,...normalizePresentation(overrides)};

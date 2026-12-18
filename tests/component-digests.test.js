@@ -58,7 +58,7 @@ test("independent component inputs and workflow job digests",t=>{
   change("android/README.md","docs",[]);
   change("desktop/windows/README.md","docs",[]);
   change("scripts/release/validate-lockfile.mjs","server-only",["server"]);
-  change("scripts/release/verify-legacy-tools.mjs","legacy-fixture",["server"]);
+  change("scripts/release/verify-legacy-tools.mjs","historical legacy-fixture",[]);
   change("docker-compose.v2.yml","fresh-install fixture",["server"]);
   change("docker-compose.v2.local.yml","local overlay fixture",["server"]);
   change("scripts/verify-v2-server.mjs","new contract fixture",["server"]);

@@ -7,3 +7,5 @@ Use `list_destinations`, `discover_destinations`, `register_destination` and `co
 A guest must accept their scoped invitation via Telegram OIDC, then open the delivery bot. The private guest card is not a workspace destination. Grant expiry or revocation blocks further contribution/controls.
 
 Interactive choices and approval are bound to an exact active request, bot, destination, observed message and authorized sender. Text, forwarded material, files, voice, timeout or disconnect alone are not approval. Read pending parts before Finish; acknowledge a terminal result only after successful consumption.
+
+When an accepted media part is still being streamed, Finish waits for the earlier accepted parts in the same request; unrelated requests and ordinary sends are not blocked. Invalid or interrupted media is reported with the part, not mistaken for a human decision. An ambiguous free message is never assigned to multiple requests; reply to the intended card and resend. Loss of route authority disables the affected destination and cancels its active requests.

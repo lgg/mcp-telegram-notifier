@@ -55,6 +55,34 @@ test("clean server initializes before any delivery bot, OAuth discovery and work
   const issued=await accepted.json();
   assert.equal((await services.oauth.verifyAccessToken(issued.access_token)).extra.connectionId,connectionId);
   assert.equal((await exchange(verifier)).status,400);
-  const noOrigin=await fetch(url+"/.well-known/oauth-authorization-server");
+  const bot=store.reserveBot(c1,{providerId:"555",username:"sample_bot",name:"Sample",provider:"cloud",token:"555:fixture"});
+  store.run("UPDATE bots SET state='active' WHERE id=?",bot.id);
+  store.observe(store.bot(c1,bot.id),{chatId:"101",kind:"private",actorId:"101",available:true});
+  const destination=store.createDestination(c1,bot.id,{name:"Personal",chatId:"101"});
+  const bytes=Buffer.from("exact binary"),sha256=createHash("sha256").update(bytes).digest("hex");
+  const create=(hash=sha256)=>services.media.createUpload(c1,{destination,filename:"fixture.bin",size:bytes.length,sha256:hash},services.telegram,configs.baseUrl);
+  const grant=create();
+  const put=(g,body,headers={})=>fetch(url+"/upload",{method:"PUT",headers:{authorization:g.authorization,...headers},body});
+  assert.equal((await put(grant,bytes,{origin})).status,403);
+  const wrongSize=await put(grant,Buffer.from("short"));
+  assert.equal(wrongSize.status,400);
+  const attempts=await Promise.all([put(grant,bytes),put(grant,bytes)]);
+  assert.deepEqual(attempts.map(r=>r.status).sort(),[200,404]);
+  const retained=await attempts.find(r=>r.status===200).json();
+  assert.equal(retained.sha256,sha256);
+  const download=services.media.grant(c1,retained.id,configs.baseUrl);
+  const path=new URL(download.download_url).pathname;
+  assert.equal((await fetch(url+path,{headers:{origin}})).status,403);
+  for(let i=0;i<2;i++){
+    const response=await fetch(url+path);
+    assert.equal(response.status,200);assert.deepEqual(Buffer.from(await response.arrayBuffer()),bytes);
+  }
+  const bad=create("0".repeat(64));
+  assert.equal((await put(bad,bytes)).status,400);
+  assert.equal(store.one("SELECT count(*) AS n FROM media").n,1);
+  store.revokeConnection(c1,c1);
+  assert.equal((await fetch(url+path)).status,404);
+  const noOrigin=await fetch(url+"/.well-known/oauth-authorization-server",{headers:{"x-forwarded-host":"attacker.example.test","x-forwarded-proto":"http"}});
+  assert.equal(new URL((await noOrigin.clone().json()).token_endpoint).origin,configs.baseUrl);
   assert.notEqual(noOrigin.headers.get("access-control-allow-origin"),"*");
 });

@@ -1,9 +1,8 @@
 {
-  "apps": "./.app.json",
   "author": {
     "name": "App developer"
   },
-  "description": "Send AI results, progress, files and questions to Telegram or paired devices, and collect replies and explicit human decisions.",
+  "description": "Send AI results, progress, files and questions to Telegram, and collect replies and explicit human decisions.",
   "interface": {
     "capabilities": [
       "Send Telegram messages and summaries",
@@ -11,9 +10,7 @@
       "Progress and result notifications",
       "Request explicit human decisions and clarification",
       "Collect text, photos, documents and voice replies",
-      "Retrieve incremental reply parts and attachments",
-      "Route notifications to paired Android and Windows devices",
-      "Manage devices, groups and presence profiles"
+      "Retrieve incremental reply parts and attachments"
     ],
     "category": "Productivity",
     "defaultPrompt": [
@@ -23,9 +20,9 @@
     ],
     "developerName": "App developer",
     "displayName": "Notifier MCP",
-    "longDescription": "Notifier MCP connects ChatGPT and compatible MCP clients to your self-hosted notification and interactive response service. Send messages, formatted summaries, photos and documents to authorized Telegram chats; send progress updates, notifications and interactive requests to configured Telegram, Android or Windows channels. Ask for explicit approval, rejection, clarification, a choice or a text response. Collect Telegram text, photos, documents and voice/audio before Finish; retrieve authorized reply parts and attachment bytes as they arrive. Manage paired devices, routing groups, presence profiles and reception settings. A configured server, authorization and supported channels are required. Client support for native media varies; bounded file retrieval is available. Voice recognition depends on the client or an explicitly enabled private recognizer. An ended chat does not automatically resume, and a notification, timeout or receipt is not approval.",
+    "longDescription": "Notifier MCP connects ChatGPT and compatible MCP clients to a self-hosted Telegram notification and interactive response service. Use authenticated workspaces and named delivery bots and destinations. Send formatted text, photos and documents; ask for explicit approval, rejection, clarification or a choice. Collect Telegram text, forwarded material, files and voice replies before Finish and retrieve authorized incremental parts. Standard image/audio results are bounded with a complete binary fallback. Voice recognition depends on the client or an explicitly enabled private recognizer. An ended chat does not automatically resume and a notification, timeout or receipt is not approval.",
     "shortDescription": "AI updates, files and replies"
   },
   "name": "notifier-mcp",
-  "version": "1.1.0"
+  "version": "2.0.0"
 }

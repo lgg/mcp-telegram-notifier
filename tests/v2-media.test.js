@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, symlink, rm, stat, writeFile } from "node:fs/promises";
+import { createWriteStream } from "node:fs";
+import { pipeline } from "node:stream/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -332,4 +334,100 @@ test("native attachments stream 27.03 MiB and exact 50 MB through real HTTP mult
   f.media.fetch=async()=>new Response(Readable.toWeb(Readable.from(blocks(100),{objectMode:false})));
   await assert.rejects(f.media.nativeOutbound(f.c1,{...args,signal:controller.signal},telegram));
   assert.equal(sends,3);assert.equal(f.store.one("SELECT count(*) AS n FROM media").n,0);
+});
+
+test("Cloud download enforces provider limits and exact lengths without a second fetch",async t=>{
+  const f=await fixture(t);
+  const bot=f.store.reserveBot(f.c1,{providerId:"555",username:"sample_bot",name:"Sample",provider:"cloud",token:"555:fixture"});
+  f.store.run("UPDATE bots SET state='active' WHERE id=?",bot.id);
+  f.store.observe(f.store.bot(f.c1,bot.id),{chatId:"101",kind:"private",actorId:"101",available:true});
+  const destination=f.store.createDestination(f.c1,bot.id,{name:"Personal",chatId:"101"});
+  const op=f.store.createOperation(f.c1,{destination,type:"collect",prompt:"Download"});
+  let apiCalls=0,downloads=0,info={file_path:"documents/fixture.bin",file_size:3};
+  f.media.api={call:async()=>{apiCalls++;return info;}};
+  f.media.fetch=async()=>{downloads++;return new Response("abc",{headers:{"content-length":"3"}});};
+  const get=(size)=>f.media.inbound({connectionId:f.c1,operationId:op.id,bot:f.store.bot(f.c1,bot.id),attachment:{file_id:"fixture",file_size:size}});
+  await assert.rejects(get(20_000_001),/20000000/);assert.equal(apiCalls,0);
+  const row=await get(3);assert.equal(downloads,1);
+  assert.equal((await f.media.chunk(f.c1,row.id)).data_base64,"YWJj");assert.equal(downloads,1);
+  info={file_path:"../outside",file_size:3};await assert.rejects(get(3),/Invalid Telegram file path/);
+  assert.equal(downloads,1);
+  info={file_path:"documents/fixture.bin",file_size:4};await assert.rejects(get(4),/size changed/);
+  for(const [status,headers] of [[206,{"content-length":"3"}],[200,{"content-encoding":"gzip"}]]){
+    info.file_size=3;f.media.fetch=async()=>new Response("abc",{status,headers});
+    await assert.rejects(get(3),/download failed|Encoded/);
+  }
+  f.media.fetch=async()=>{throw Error("https://api.telegram.org/file/bot555:fixture/private");};
+  await assert.rejects(get(3),e=>!e.message.includes("555:fixture"));
+  assert.equal(f.store.one("SELECT count(*) AS n FROM media").n,1);
+});
+
+test("persistent uncertain delivery recovers retained bytes and a fresh failure TTL without replay",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"media-restart-"));let now=Date.now(),store;
+  const reopen=()=>new Store({path:join(dir,"state.sqlite"),ownerSubject:"owner",clock:()=>now});
+  store=reopen();t.after(async()=>{store.close();await rm(dir,{recursive:true,force:true});});
+  const owner=store.identity({sub:"owner",telegramId:"101"}).workspace,c=store.createConnection(owner.id,"client");
+  store.settings(c,{failure_ttl:3});
+  const start=async()=>{const m=new MediaService({store,api:{},directory:join(dir,"media")});await m.init();return m;};
+  let media=await start();
+  const row=await media.spool({connectionId:c,direction:"out",filename:"fixture",source:Readable.from([Buffer.from("abc")]),expected:3});
+  store.run("UPDATE media SET state='sending' WHERE id=?",row.id);
+  now+=2000;store.close();store=reopen();media=await start();
+  const recovered=media.row(c,row.id);
+  assert.equal(recovered.state,"failed");assert.equal(recovered.expires_at,now+3000);
+  assert.equal(Buffer.from((await media.chunk(c,row.id)).data_base64,"base64").toString(),"abc");
+  now+=3001;await media.cleanup();
+  assert.equal(store.one("SELECT 1 FROM media WHERE id=?",row.id),null);
+  await assert.rejects(stat(row.path),e=>e.code==="ENOENT");
+});
+
+test("private recognition cancellation is per caller; malformed results are not cached",async t=>{
+  const f=await fixture(t),row=await retain(f,oggFixture());
+  const config=asrConfig({REPLY_ASR_ENABLED:"true",REPLY_ASR_URL:"https://private.example.test/v1/audio/transcriptions"});
+  let calls=0,release,entered;
+  const wait=new Promise(resolve=>entered=resolve);
+  const adapter=createPrivateAsr({config,store:f.store,media:f.media,fetcher:async(_url,params)=>{
+    calls++;entered();await new Promise(resolve=>release=resolve);
+    assert.equal(params.signal.aborted,false);
+    return new Response(JSON.stringify({text:"retained"}));
+  }});
+  const controller=new AbortController();
+  const first=adapter.transcribe(f.c1,row.id,controller.signal),second=adapter.transcribe(f.c1,row.id);
+  await wait;controller.abort();await assert.rejects(first,/cancelled/);
+  release();assert.equal((await second).text,"retained");assert.equal(calls,1);
+  const bad=await retain(f,oggFixture());
+  const invalid=createPrivateAsr({config,store:f.store,media:f.media,fetcher:async()=>new Response(JSON.stringify({text:42}))});
+  await assert.rejects(invalid.transcribe(f.c1,bad.id),/recognizer failed/);
+  assert.equal(f.store.one("SELECT 1 FROM audio_transcripts WHERE media_id=?",bad.id),null);
+});
+
+test("28 MB Local reply is streamed to authorized HTTP readers, retained until explicit acknowledgement",{timeout:120000},async t=>{
+  const f=await fixture(t),root=join(f.media.directory,"local-provider"),path=join(root,"555","documents","file.bin"),size=28_000_000;
+  await mkdir(join(root,"555","documents"),{recursive:true});
+  const block=Buffer.alloc(64*1024,27),hash=createHash("sha256");
+  async function* bytes(){for(let left=size;left>0;){const n=Math.min(left,block.length),chunk=block.subarray(0,n);hash.update(chunk);yield chunk;left-=n;}}
+  await pipeline(Readable.from(bytes(),{objectMode:false}),createWriteStream(path));
+  const expected=hash.digest("hex");
+  const bot=f.store.reserveBot(f.c1,{providerId:"555",username:"sample_bot",name:"Sample",provider:"local",token:"555:fixture"});
+  f.store.run("UPDATE bots SET state='active' WHERE id=?",bot.id);
+  f.store.observe(f.store.bot(f.c1,bot.id),{chatId:"101",kind:"private",actorId:"101",available:true});
+  const destination=f.store.createDestination(f.c1,bot.id,{name:"Personal",chatId:"101"}),op=f.store.createOperation(f.c1,{destination,type:"collect",prompt:"Download"});
+  f.media.localFilesRoot=root;let calls=0;
+  f.media.api={call:async()=>{calls++;return {file_path:path,file_size:size};}};
+  const row=await f.media.inbound({connectionId:f.c1,operationId:op.id,bot:f.store.bot(f.c1,bot.id),attachment:{file_id:"fixture",file_name:"fixture.bin"}});
+  const server=createServer(async(req,res)=>{try{await f.media.streamGrant(req.url.split("/").at(-1),res);}catch{if(!res.headersSent)res.writeHead(404).end();else res.destroy();}});
+  await new Promise(resolve=>server.listen(0,"127.0.0.1",resolve));t.after(()=>{server.closeAllConnections();server.close();});
+  const grant=f.media.grant(f.c1,row.id,"http://127.0.0.1:"+server.address().port);
+  assert.doesNotMatch(grant.download_url,/555:fixture/);
+  for(let i=0;i<2;i++){
+    const response=await fetch(grant.download_url),digest=createHash("sha256");let received=0;
+    assert.equal(response.status,200);assert.equal(Number(response.headers.get("content-length")),size);
+    for await(const chunk of response.body){digest.update(chunk);received+=chunk.length;}
+    assert.equal(received,size);assert.equal(digest.digest("hex"),expected);
+  }
+  assert.equal(calls,1);assert.equal((await stat(row.path)).size,size);
+  f.store.transition(f.c1,op.id,"finished");f.store.acknowledge(f.c1,op.id);await f.media.cleanup();
+  assert.equal((await fetch(grant.download_url)).status,404);
+  assert.equal((await stat(path)).size,size); // read-only provider data is separate
+  await assert.rejects(stat(row.path),e=>e.code==="ENOENT");
 });

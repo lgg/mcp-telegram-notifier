@@ -9,3 +9,5 @@ Independent accounts require a single-use invitation whose default acceptance wi
 Client metadata can suggest a media profile on consent; the user can choose another. Gateway or unknown identities default to universal. OAuth client metadata, profile and transport do not grant any additional permission.
 
 See [engineering status](server-v2-progress.md): actual provider claim mapping, all client OAuth flows, synthetic CI and live acceptance are not yet verified.
+
+Exact built-in browser Origins are the configured service Origin, `https://chatgpt.com` and `https://chat.openai.com`. Additional Origins are authorized explicitly at workspace or owner scope; server/CLI requests without Origin are supported. OAuth callback/redirect URIs are distinct from request Origins.
