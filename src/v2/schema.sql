@@ -118,6 +118,16 @@ CREATE TABLE IF NOT EXISTS media (
  expires_at INTEGER, direction TEXT NOT NULL CHECK(direction IN ('in','out'))
 ) STRICT;
 CREATE INDEX IF NOT EXISTS media_expiry ON media(state,expires_at);
+CREATE TABLE IF NOT EXISTS outbound_specs (
+ media_id TEXT PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
+ kind TEXT NOT NULL CHECK(kind IN ('document','photo')), caption TEXT
+) STRICT;
+CREATE TABLE IF NOT EXISTS file_delivery_receipts (
+ media_id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+ connection_id TEXT NOT NULL REFERENCES connections(id), destination_id TEXT NOT NULL,
+ result TEXT NOT NULL, expires_at INTEGER NOT NULL
+) STRICT;
+CREATE INDEX IF NOT EXISTS file_receipt_expiry ON file_delivery_receipts(expires_at);
 CREATE TABLE IF NOT EXISTS audio_transcripts (
  media_id TEXT PRIMARY KEY REFERENCES media(id) ON DELETE CASCADE,
  config_key TEXT NOT NULL, data TEXT NOT NULL

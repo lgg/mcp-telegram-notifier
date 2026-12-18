@@ -5,7 +5,7 @@ import { detectReplyAudio } from "../reply-audio.js";
 import { join, resolve, sep } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { DomainError, randomToken } from "./store.js";
+import { DomainError, randomToken, encode, decode } from "./store.js";
 import { nativeFileUrl } from "../chatgpt-file.js";
 import { safeUploadName, safeUploadMime } from "../telegram-transport.js";
 import { capabilities, ProviderError } from "./telegram.js";
@@ -90,13 +90,14 @@ export class MediaService {
     return row;
   }
   publicRow(row) {return {id:row.id,filename:row.filename,mime:row.mime,size:row.size,sha256:row.sha256};}
-  createUpload(connectionId,{destination,filename,mime,size,sha256},telegram,baseUrl) {
+  createUpload(connectionId,{destination,filename,mime,size,sha256,kind="document",caption},telegram,baseUrl) {
     const {d,bot}=telegram.providerRoute(connectionId,destination);
-    const maxBytes=capabilities(bot.provider).document_upload_bytes;
-    if(!Number.isSafeInteger(size)||size<=0||size>maxBytes)throw new DomainError("size","File size "+size+" exceeds provider document limit "+maxBytes+" bytes.");
+    if(!["document","photo"].includes(kind))throw new DomainError("invalid","Invalid media kind.");
+    const maxBytes=capabilities(bot.provider)[kind+"_upload_bytes"];
+    if(!Number.isSafeInteger(size)||size<=0||size>maxBytes)throw new DomainError("size","File size "+size+" exceeds provider "+kind+" limit "+maxBytes+" bytes.");
     if(sha256!==undefined&&!/^[a-f0-9]{64}$/.test(sha256))throw new DomainError("invalid","Expected SHA-256 must be lowercase hex.");
     const grant=randomToken();
-    this.store.putRecord("upload",grant,{connectionId,destination:d.id,filename:safeUploadName(filename),mime:safeUploadMime(mime),size,maxBytes,sha256},300);
+    this.store.putRecord("upload",grant,{connectionId,destination:d.id,filename:safeUploadName(filename),mime:safeUploadMime(mime),size,maxBytes,sha256,kind,caption},300);
     return {upload_url:new URL("/upload",baseUrl).href,authorization:"Upload "+grant,method:"PUT",expires_in:300,expected_bytes:size};
   }
   async receiveUpload(grant,req,telegram) {
@@ -109,13 +110,16 @@ export class MediaService {
     if(!this.store.consumeRecord("upload",grant))throw new DomainError("not_found","Upload grant already used.");
     const row=await this.spool({connectionId:record.connectionId,direction:"out",destinationId:record.destination,filename:record.filename,mime:record.mime,source:req,expected:record.size,maxBytes:record.maxBytes});
     if(record.sha256&&row.sha256!==record.sha256){this.store.run("UPDATE media SET state='delete' WHERE id=?",row.id);await this.deleteRow(row.id);throw new DomainError("checksum","File SHA-256 does not match.");}
-    return {...this.publicRow(row),destination:record.destination};
+    this.store.run("INSERT INTO outbound_specs(media_id,kind,caption) VALUES(?,?,?)",row.id,record.kind||"document",record.caption??null);
+    return {...this.publicRow(row),destination:record.destination,kind:record.kind||"document"};
   }
-  async nativeOutbound(connectionId,{file,filename,destination,signal},telegram) {
+  async nativeOutbound(connectionId,{file,filename,destination,signal,kind="document",caption,idempotencyKey},telegram) {
     const {d,bot,token,route}=telegram.providerRoute(connectionId,destination);
     if(typeof file?.file_id!=="string"||!file.file_id)throw new DomainError("invalid","Native attachment reference required.");
     const url=nativeFileUrl(file.download_url);
-    const limit=Math.min(50_000_000,capabilities(bot.provider).document_upload_bytes);
+    if(!["document","photo"].includes(kind))throw new DomainError("invalid","Invalid media kind.");
+    return telegram.effect(connectionId,idempotencyKey,{destination:d.id,fileId:file.file_id,filename:filename||file.file_name,kind,caption},async()=>{
+    const limit=Math.min(50_000_000,capabilities(bot.provider)[kind+"_upload_bytes"]);
     const combined=AbortSignal.any([signal,AbortSignal.timeout(30*60*1000)].filter(Boolean));
     let response,row;
     try {
@@ -130,29 +134,57 @@ export class MediaService {
     } finally {
       if(response?.body&&!response.body.locked)await response.body.cancel().catch(()=>{});
     }
+    this.store.run("INSERT INTO outbound_specs(media_id,kind,caption) VALUES(?,?,?)",row.id,kind,caption??null);
     return this.deliverSpool(connectionId,row.id,d.id,telegram,combined);
+    });
   }
-  async deliverSpool(connectionId,id,destination,telegram,signal) {
+  async deliverSpool(connectionId,id,destination,telegram,signal,{retry=false}={}) {
+    const principal=this.store.principal(connectionId);
+    const previous=this.store.one("SELECT destination_id,result FROM file_delivery_receipts WHERE media_id=? AND workspace_id=? AND connection_id=? AND expires_at>?",id,principal.workspace_id,connectionId,this.store.now());
+    if(previous){
+      if(destination&&this.store.destination(connectionId,destination).id!==previous.destination_id)throw new DomainError("conflict","Outbound file is pinned to its original Destination.");
+      return {...decode(previous.result),replayed:true};
+    }
     const row=this.row(connectionId,id);
     if(destination&&row.destination_id&&this.store.destination(connectionId,destination).id!==row.destination_id)throw new DomainError("conflict","Outbound file is pinned to its original Destination.");
-    const {bot,token,route}=telegram.providerRoute(connectionId,row.destination_id||destination);
+    const {d,bot,token,route}=telegram.providerRoute(connectionId,row.destination_id||destination);
     if(row.direction!=="out")throw new DomainError("invalid","Only outbound media can be submitted for delivery.");
+    if(row.state==="failed"&&!retry)throw new DomainError("retry_required","Delivery was not confirmed. Inspect Telegram before using retry_file_delivery.");
+    const spec=this.store.one("SELECT kind,caption FROM outbound_specs WHERE media_id=?",id)||{kind:"document",caption:null};
     // Serially claim one spool; do not allow concurrent retries or silently
     // retry an unknown side effect. A failed transfer remains available.
     if(this.store.run("UPDATE media SET state='sending' WHERE id=? AND state IN ('retained','failed')",row.id).changes!==1)throw new DomainError("busy","Transfer is already active.");
     this.writing.set(row.id,{size:row.size,expected:row.size});
     try {
-      const result=await this.api.upload(bot.provider,token,route,{path:row.path,size:row.size,filename:row.filename,mime:row.mime,signal});
+      const result=await this.api.upload(bot.provider,token,route,{path:row.path,size:row.size,filename:row.filename,mime:row.mime,kind:spec.kind,caption:spec.caption||"",signal});
       if(String(result?.chat?.id)!==String(route.chatId)||!Number.isSafeInteger(result.message_id))throw new ProviderError({definite:false});
-      this.store.run("UPDATE media SET state='delete' WHERE id=?",row.id);
+      const receipt={ok:true,message_id:result.message_id,transfer_id:row.id};
+      this.store.transaction(()=>{
+        this.store.run("INSERT INTO file_delivery_receipts(media_id,workspace_id,connection_id,destination_id,result,expires_at) VALUES(?,?,?,?,?,?)",row.id,row.workspace_id,connectionId,d.id,encode(receipt),this.store.now()+principal.result_ttl*1000);
+        this.store.run("UPDATE media SET state='delete' WHERE id=?",row.id);
+      });
       await this.deleteRow(row.id);
-      return {ok:true,message_id:result.message_id};
+      return receipt;
     } catch(e) {
       const p=this.store.one("SELECT failure_ttl FROM workspaces WHERE id=?",row.workspace_id);
       // The caller must explicitly inspect Telegram and retry a retained spool.
       this.store.run("UPDATE media SET state='failed',expires_at=? WHERE id=?",this.store.now()+p.failure_ttl*1000,row.id);
       return {ok:false,transfer_id:row.id,delivery_confirmed:false,error:e instanceof ProviderError?e.message:"Delivery was not confirmed.",...(e instanceof ProviderError&&e.retryAfter?{retry_after:e.retryAfter}:{})};
     } finally {this.writing.delete(row.id);}
+  }
+  async deliverBatch(connectionId,ids,destination,telegram,signal,{continueOnError=false}={}) {
+    const receipts=[];
+    for(const [index,id] of ids.entries()){
+      try{
+        const result=await this.deliverSpool(connectionId,id,destination,telegram,signal);
+        receipts.push({index,...result});
+        if(!result.ok&&!continueOnError)break;
+      }catch(e){
+        receipts.push({index,ok:false,error:e instanceof DomainError?e.message:"Delivery was not confirmed."});
+        if(!continueOnError)break;
+      }
+    }
+    return {ok:receipts.length===ids.length&&receipts.every(r=>r.ok),receipts};
   }
   async inbound({connectionId,operationId,bot,attachment,signal}) {
     const token=this.store.unseal(bot.credential,bot.id),limit=capabilities(bot.provider).download_bytes;

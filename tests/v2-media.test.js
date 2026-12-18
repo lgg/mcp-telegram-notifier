@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -8,6 +8,7 @@ import { createHash } from "node:crypto";
 import { Store } from "../src/v2/store.js";
 import { MediaService, NATIVE_INLINE_BYTES } from "../src/v2/media.js";
 import { asrConfig, createPrivateAsr } from "../src/v2/asr.js";
+import { BotApi, TelegramService, ProviderError } from "../src/v2/telegram.js";
 
 async function fixture(t,overrides={}) {
   const dir=await mkdtemp(join(tmpdir(),"media-fixture-"));
@@ -119,4 +120,59 @@ test("private ASR disabled by default; explicit streaming multipart is scoped, d
   f.store.run("UPDATE media SET state='delete' WHERE id=?",row.id);
   await f.media.cleanup();
   assert.equal(f.store.one("SELECT 1 FROM audio_transcripts WHERE media_id=?",row.id),null);
+});
+
+test("streamed photo upload uses real multipart photo field and exact Content-Length",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"photo-"));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const path=join(dir,"photo.jpg"),bytes=Buffer.from([255,216,255,1,2,255,217]);
+  await writeFile(path,bytes);
+  let calls=0;
+  const api=new BotApi({fetchImpl:async(url,params)=>{
+    calls++;
+    assert.match(url,/\/sendPhoto$/);
+    const chunks=[];
+    for await(const chunk of params.body)chunks.push(chunk);
+    const body=Buffer.concat(chunks);
+    assert.equal(body.length,Number(params.headers["content-length"]));
+    assert.match(body.toString("latin1"),/name="photo"; filename="photo.jpg"/);
+    assert.ok(body.includes(bytes));
+    return new Response(JSON.stringify({ok:true,result:{message_id:1,chat:{id:101}}}));
+  }});
+  await api.upload("cloud","555:fixture",{chatId:"101",topicId:""},{path,size:bytes.length,filename:"photo.jpg",mime:"image/jpeg",kind:"photo",caption:"Caption"});
+  assert.equal(calls,1);
+});
+
+test("streamed binary delivery remembers confirmed receipts and requires explicit retry of unknown result",async t=>{
+  const f=await fixture(t);
+  const bot=f.store.reserveBot(f.c1,{providerId:"555",username:"sample_bot",name:"Sample",provider:"cloud",token:"555:fixture"});
+  f.store.run("UPDATE bots SET state='active' WHERE id=?",bot.id);
+  f.store.observe(f.store.bot(f.c1,bot.id),{chatId:"101",kind:"private",actorId:"101",available:true});
+  const destination=f.store.createDestination(f.c1,bot.id,{name:"Personal",chatId:"101"});
+  let sends=0,fail=true;
+  const api={upload:async(_provider,_token,route,spec)=>{
+    sends++;
+    assert.equal(spec.kind,"photo");assert.equal(spec.caption,"Photo");
+    if(fail)throw new ProviderError({definite:false});
+    return {message_id:42,chat:{id:Number(route.chatId)}};
+  }};
+  f.media.api=api;
+  const telegram=new TelegramService({store:f.store,api,baseUrl:"https://notifier.example.test"});
+  const bytes=Buffer.from("photo");
+  const upload=f.media.createUpload(f.c1,{destination,filename:"picture.jpg",size:bytes.length,mime:"image/jpeg",kind:"photo",caption:"Photo"},telegram,"https://notifier.example.test");
+  const req=Readable.from([bytes]);req.headers={"content-length":String(bytes.length)};
+  const file=await f.media.receiveUpload(upload.authorization.slice(7),req,telegram);
+  const result=await f.media.deliverSpool(f.c1,file.id,destination,telegram);
+  assert.equal(result.ok,false);assert.equal(result.transfer_id,file.id);
+  await assert.rejects(f.media.deliverSpool(f.c1,file.id,destination,telegram),/Inspect Telegram/);
+  assert.equal(sends,1);
+  fail=false;
+  const confirmed=await f.media.deliverSpool(f.c1,file.id,destination,telegram,undefined,{retry:true});
+  assert.equal(confirmed.ok,true);assert.equal(confirmed.message_id,42);
+  assert.equal(f.store.one("SELECT 1 FROM media WHERE id=?",file.id),null);
+  const replay=await f.media.deliverSpool(f.c1,file.id,destination,telegram);
+  assert.deepEqual(replay,{...confirmed,replayed:true});
+  assert.equal(sends,2);
+  await assert.rejects(f.media.deliverSpool(f.c2,file.id,destination,telegram),/not permitted/);
+  assert.equal(sends,2);
 });

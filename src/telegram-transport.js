@@ -28,14 +28,15 @@ export function safeUploadMime(value) {
   if (!/^[A-Za-z0-9!#$&^_.+-]{1,60}\/[A-Za-z0-9!#$&^_.+-]{1,60}$/.test(mime)) throw new Error("Invalid upload MIME type.");
   return mime;
 }
-export function documentMultipart({ fields, filename, mimeType, size, source, boundary = randomBytes(24).toString("hex") }) {
+export function documentMultipart({ fields, filename, mimeType, size, source, kind = "document", boundary = randomBytes(24).toString("hex") }) {
   if (!Number.isSafeInteger(size) || size < 1 || !/^[A-Za-z0-9]{16,80}$/.test(boundary)) throw new Error("Invalid multipart size or boundary.");
+  if (!["document","photo"].includes(kind)) throw new Error("Invalid multipart file kind.");
   const parts = [];
   for (const [name, value] of Object.entries(fields)) {
     if (!/^[a-z_]+$/.test(name)) throw new Error("Invalid multipart field.");
     parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${String(value)}\r\n`));
   }
-  parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="document"; filename="${safeUploadName(filename)}"\r\nContent-Type: ${safeUploadMime(mimeType)}\r\n\r\n`));
+  parts.push(Buffer.from(`--${boundary}\r\nContent-Disposition: form-data; name="${kind}"; filename="${safeUploadName(filename)}"\r\nContent-Type: ${safeUploadMime(mimeType)}\r\n\r\n`));
   const ending = Buffer.from(`\r\n--${boundary}--\r\n`);
   const contentLength = parts.reduce((sum, p) => sum + p.length, ending.length + size);
   async function* chunks() {

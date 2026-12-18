@@ -54,13 +54,14 @@ export class BotApi {
     }
     return data.result;
   }
-  async upload(provider,token,route,{path,size,filename,mime,caption="",signal}) {
-    const limit=capabilities(provider).document_upload_bytes;
-    if(!Number.isSafeInteger(size)||size<=0||size>limit)throw new DomainError("size","File size "+size+" exceeds provider document limit "+limit+" bytes.");
+  async upload(provider,token,route,{path,size,filename,mime,caption="",kind="document",signal}) {
+    if(!["document","photo"].includes(kind))throw new DomainError("invalid","Invalid media kind.");
+    const limit=capabilities(provider)[kind+"_upload_bytes"];
+    if(!Number.isSafeInteger(size)||size<=0||size>limit)throw new DomainError("size","File size "+size+" exceeds provider "+kind+" limit "+limit+" bytes.");
     const source=createReadStream(path);
     try {
-      const multipart=documentMultipart({fields:{...routeFields(route),...(caption?{caption}:{})},filename:safeUploadName(filename),mimeType:safeUploadMime(mime),size,source});
-      return await this.call(provider,token,"sendDocument",{}, {body:multipart.body,headers:{"content-type":multipart.contentType,"content-length":String(multipart.contentLength)},signal,timeoutMs:30*60*1000});
+      const multipart=documentMultipart({fields:{...routeFields(route),...(caption?{caption}:{})},filename:safeUploadName(filename),mimeType:safeUploadMime(mime),size,source,kind});
+      return await this.call(provider,token,kind==="photo"?"sendPhoto":"sendDocument",{}, {body:multipart.body,headers:{"content-type":multipart.contentType,"content-length":String(multipart.contentLength)},signal,timeoutMs:30*60*1000});
     } finally {source.destroy();}
   }
 }
