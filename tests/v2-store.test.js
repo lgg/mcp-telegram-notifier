@@ -176,3 +176,19 @@ test("request-specific guest controls expire with revocation, never imply worksp
   assert.equal(f.store.guestAllowed(f.owner.id,"404",op.id,route.bot),false);
   assert.throws(()=>f.store.identity({sub:"guest-subject",telegramId:"404"}),/invitation/i);
 });
+
+test("initial owner may be a verified numeric Telegram ID; persisted owner cannot be replaced",t=>{
+  const dir=mkdtempSync(join(tmpdir(),"notifier-owner-")),path=join(dir,"state.sqlite");
+  let store=new Store({path,ownerId:"101"});
+  t.after(()=>{store?.close();rmSync(dir,{recursive:true,force:true});});
+  assert.throws(()=>store.identity({sub:"101",telegramId:"999"}),/invitation/i);
+  assert.throws(()=>store.identity({sub:"101",telegramId:null}),/invitation/i);
+  const owner=store.identity({sub:"provider-subject",telegramId:"101"}).workspace;
+  assert.equal(owner.role,"owner");
+  assert.throws(()=>store.identity({sub:"different-subject",telegramId:"101"}),/inactive/i);
+  store.close();store=null;
+  assert.throws(()=>new Store({path,ownerId:"202"}),/differs/);
+  assert.throws(()=>new Store({path,ownerId:"101",ownerSubject:"provider-subject"}),/exactly one/);
+  store=new Store({path,ownerId:"101"});
+  assert.equal(store.identity({sub:"provider-subject",telegramId:"101"}).workspace.id,owner.id);
+});

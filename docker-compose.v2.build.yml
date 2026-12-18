@@ -1,0 +1,8 @@
+# Developer-only source build; set NOTIFIER_IMAGE to a local test tag.
+services:
+  telegram-notifier-mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile.v2
+    ports:
+      - "127.0.0.1:${HOST_PORT:-8787}:8787"

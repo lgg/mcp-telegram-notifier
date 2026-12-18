@@ -1,0 +1,46 @@
+# Optional Local Bot API overlay. Use -f docker-compose.v2.yml -f docker-compose.v2.local.yml.
+services:
+  telegram-notifier-mcp:
+    environment:
+      NOTIFIER_LOCAL_BOT_API: "true"
+      NOTIFIER_LOCAL_BOT_API_ENDPOINT: http://telegram-bot-api:8081
+      NOTIFIER_LOCAL_FILES_ROOT: /app/notifier-telegram-media
+    volumes:
+      - telegram-v2-media:/app/notifier-telegram-media:ro
+    depends_on:
+      telegram-bot-api:
+        condition: service_healthy
+  telegram-bot-api:
+    image: aiogram/telegram-bot-api:10.1
+    restart: unless-stopped
+    environment:
+      TELEGRAM_API_ID: ${TELEGRAM_API_ID:?Set TELEGRAM_API_ID for the optional local service}
+      TELEGRAM_API_HASH: ${TELEGRAM_API_HASH:?Set TELEGRAM_API_HASH for the optional local service}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        if ! id notifier-bot >/dev/null 2>&1; then
+          addgroup -S -g 1000 notifier-bot
+          adduser -S -D -H -u 1000 -G notifier-bot notifier-bot
+        fi
+        mkdir -p /var/lib/telegram-bot-api /app/notifier-telegram-media /tmp/telegram-bot-api
+        chown 1000:1000 /var/lib/telegram-bot-api /app/notifier-telegram-media /tmp/telegram-bot-api
+        chmod 700 /var/lib/telegram-bot-api /app/notifier-telegram-media /tmp/telegram-bot-api
+        exec /usr/local/bin/telegram-bot-api --local --dir=/var/lib/telegram-bot-api --files-dir=/app/notifier-telegram-media --temp-dir=/tmp/telegram-bot-api --http-port=8081 --username=notifier-bot --groupname=notifier-bot --verbosity=1
+    volumes:
+      - telegram-v2-bot-state:/var/lib/telegram-bot-api
+      - telegram-v2-media:/app/notifier-telegram-media
+    expose:
+      - "8081"
+    labels:
+      traefik.enable: "false"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -S -T 3 -O /dev/null http://127.0.0.1:8081/ 2>&1 | grep -q HTTP/"]
+      interval: 15s
+      timeout: 4s
+      retries: 5
+      start_period: 30s
+
+volumes:
+  telegram-v2-bot-state:
+  telegram-v2-media:

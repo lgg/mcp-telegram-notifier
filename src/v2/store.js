@@ -23,9 +23,10 @@ const schema = readFileSync(fileURLToPath(new URL("./schema.sql", import.meta.ur
 const id = () => randomUUID();
 
 export class Store {
-  constructor({ path, ownerSubject, clock = Date.now, key } = {}) {
-    if (!path || !ownerSubject) throw new Error("SQLite path and initial owner subject are required.");
-    this.clock = clock; this.ownerSubject = String(ownerSubject);
+  constructor({ path, ownerSubject, ownerId, clock = Date.now, key } = {}) {
+    if(!path||Boolean(ownerSubject)===Boolean(ownerId))throw new Error("SQLite path and exactly one verified owner selector (OIDC subject or Telegram user ID) are required.");
+    if(ownerId&&(!/^[1-9]\d*$/.test(String(ownerId))||!Number.isSafeInteger(Number(ownerId))))throw new Error("Invalid initial owner Telegram ID.");
+    this.clock = clock; this.ownerSubject = ownerSubject?String(ownerSubject):null;this.ownerId=ownerId?String(ownerId):null;
     if (path !== ":memory:") {
       mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
       const keyPath = join(dirname(path), "credential.key");
@@ -42,8 +43,8 @@ export class Store {
     if (path !== ":memory:") chmodSync(path, 0o600);
     this.db.exec("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA synchronous=FULL;");
     this.db.exec(schema);
-    const existing = this.one("SELECT subject FROM workspaces WHERE role='owner'");
-    if (existing && existing.subject !== this.ownerSubject) throw new Error("Configured owner differs from persistent owner.");
+    const existing = this.one("SELECT subject,telegram_id FROM workspaces WHERE role='owner'");
+    if(existing&&(this.ownerSubject?existing.subject!==this.ownerSubject:existing.telegram_id!==this.ownerId)){this.db.close();throw new Error("Configured owner differs from persistent owner.");}
     this.path = path;
   }
   close() { this.db.close(); }
@@ -83,7 +84,7 @@ export class Store {
         if (existing.telegram_id !== telegramId) throw new DomainError("identity", "Verified Telegram identity changed.");
         return { workspace: existing };
       }
-      const owner = subject === this.ownerSubject && !pendingInvite;
+      const owner = !pendingInvite&&(this.ownerSubject?subject===this.ownerSubject:telegramId===this.ownerId);
       if (owner && this.one("SELECT id FROM workspaces WHERE role='owner'")) throw active();
       const invite = !owner ? pendingInvite : null;
       if (!owner && !invite) throw new DomainError("invite_required", "A valid invitation is required.");

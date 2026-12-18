@@ -14,16 +14,16 @@ import { asrConfig, createPrivateAsr } from "./asr.js";
 
 export function configFromEnv(env=process.env) {
   const baseUrl=canonicalOrigin(env.PUBLIC_BASE_URL||"");
-  const ownerSubject=env.TELEGRAM_OIDC_OWNER_SUBJECT,clientId=env.TELEGRAM_OIDC_CLIENT_ID,clientSecret=env.TELEGRAM_OIDC_CLIENT_SECRET;
-  if(!ownerSubject||!clientId||!clientSecret)throw new Error("Telegram OIDC owner subject, client ID and client secret are required.");
+  const ownerSubject=env.TELEGRAM_OIDC_OWNER_SUBJECT,ownerId=env.TELEGRAM_OIDC_OWNER_ID,clientId=env.TELEGRAM_OIDC_CLIENT_ID,clientSecret=env.TELEGRAM_OIDC_CLIENT_SECRET;
+  if(Boolean(ownerSubject)===Boolean(ownerId)||!clientId||!clientSecret)throw new Error("Telegram OIDC client ID, secret and exactly one verified owner selector are required.");
   const directory=env.NOTIFIER_DATA_DIR||"/app/notifier-data";
   const localEnabled=env.NOTIFIER_LOCAL_BOT_API==="true";
   const port=Number(env.PORT||8787);
   if(!Number.isSafeInteger(port)||port<1||port>65535)throw new Error("Invalid HTTP port.");
-  return {baseUrl,ownerSubject,clientId,clientSecret,directory,port,host:env.HOST||"0.0.0.0",localBase:localEnabled?(env.NOTIFIER_LOCAL_BOT_API_ENDPOINT||"http://telegram-bot-api:8081"):null,asr:asrConfig(env),localFilesRoot:localEnabled?(env.NOTIFIER_LOCAL_FILES_ROOT||"/app/notifier-telegram-media"):null};
+  return {baseUrl,ownerSubject,ownerId,clientId,clientSecret,directory,port,host:env.HOST||"0.0.0.0",localBase:localEnabled?(env.NOTIFIER_LOCAL_BOT_API_ENDPOINT||"http://telegram-bot-api:8081"):null,asr:asrConfig(env),localFilesRoot:localEnabled?(env.NOTIFIER_LOCAL_FILES_ROOT||"/app/notifier-telegram-media"):null};
 }
 export async function makeApp(config,overrides={}) {
-  const store=overrides.store||new Store({path:join(config.directory,"state.sqlite"),ownerSubject:config.ownerSubject});
+  const store=overrides.store||new Store({path:join(config.directory,"state.sqlite"),ownerSubject:config.ownerSubject,ownerId:config.ownerId});
   const api=overrides.api||new BotApi({localBase:config.localBase});
   const telegram=new TelegramService({store,api,baseUrl:config.baseUrl});
   const media=overrides.media||new MediaService({store,api,directory:join(config.directory,"media"),localFilesRoot:config.localFilesRoot});

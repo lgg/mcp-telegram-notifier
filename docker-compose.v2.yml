@@ -1,0 +1,25 @@
+# Fresh installation only. Provide the verified immutable GHCR digest after
+# publication; never point an existing 1.x deployment at this file.
+services:
+  telegram-notifier-mcp:
+    image: ${NOTIFIER_IMAGE:?Set the verified immutable 2.0 image digest}
+    restart: unless-stopped
+    volumes:
+      - notifier-v2-data:/app/notifier-data
+    environment:
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?Set the public HTTPS origin}
+      TELEGRAM_OIDC_CLIENT_ID: ${TELEGRAM_OIDC_CLIENT_ID:?Set the Telegram OIDC client ID}
+      TELEGRAM_OIDC_CLIENT_SECRET: ${TELEGRAM_OIDC_CLIENT_SECRET:?Set the Telegram OIDC client secret}
+      TELEGRAM_OIDC_OWNER_SUBJECT: ${TELEGRAM_OIDC_OWNER_SUBJECT:-}
+      TELEGRAM_OIDC_OWNER_ID: ${TELEGRAM_OIDC_OWNER_ID:-}
+      NOTIFIER_DATA_DIR: /app/notifier-data
+      NOTIFIER_LOCAL_BOT_API: "false"
+      REPLY_ASR_ENABLED: ${REPLY_ASR_ENABLED:-false}
+      REPLY_ASR_URL: ${REPLY_ASR_URL:-}
+      REPLY_ASR_ALLOW_HTTP: ${REPLY_ASR_ALLOW_HTTP:-false}
+      REPLY_ASR_MODEL: ${REPLY_ASR_MODEL:-}
+      REPLY_ASR_LANGUAGE: ${REPLY_ASR_LANGUAGE:-auto}
+      REPLY_ASR_TIMEOUT_MS: ${REPLY_ASR_TIMEOUT_MS:-60000}
+      REPLY_ASR_BEARER_TOKEN: ${REPLY_ASR_BEARER_TOKEN:-}
+volumes:
+  notifier-v2-data:

@@ -10,3 +10,10 @@ docker-compose.coolify-local.yml
 docker-compose.local.yml
 src/**
 scripts/health-check.mjs
+Dockerfile.v2
+docker-compose.v2.yml
+docker-compose.v2.local.yml
+docker-compose.v2.build.yml
+.env.v2.example
+scripts/start-v2.mjs
+scripts/verify-v2-server.mjs
