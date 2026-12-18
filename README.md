@@ -16,7 +16,7 @@ A self-hosted, open-source MCP server for ChatGPT and compatible MCP clients.
 
 </div>
 
-> **Server 2.0.3 verified:** universal browser OAuth handoff fix. [Final CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50399836682) passed 85 server regressions, 15 release-policy tests, real Chromium direct and multi-hop consent, zero npm audit vulnerabilities, exact-image handoff proof, unchanged catalog bytes, registry push and [seal](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50399836682/artifacts/17270849923). Native jobs skipped. Use the [sealed immutable image](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50399836682/artifacts/17270849923); stable Docker-only promotion follows integration. Live Gemini acceptance is separate.
+> **Server 2.0.3 verified:** universal browser OAuth handoff fix. [Final CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50399836682) passed 85 server regressions, 15 release-policy tests, real Chromium direct and multi-hop consent, zero npm audit vulnerabilities, exact-image handoff proof, unchanged catalog bytes, registry push and [seal](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50399836682/artifacts/17270849923). Native jobs skipped. Use the [sealed immutable image](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50399836682/artifacts/17270849923); [Docker-only stable promotion](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50400575817) succeeded: `server-v2.0.3` points to the exact sealed digest; [fresh-install artifact](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50400575817/artifacts/17271798533). No rebuild or GitHub Release. Live Gemini acceptance is separate.
 
 ## Features
 
