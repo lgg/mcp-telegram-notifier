@@ -178,6 +178,9 @@ test("incremental pages neither drop nor duplicate reply revisions",async t=>{
 test("ambiguous forward never enters either connection, explicit reply recovers",async t=>{
   const f=fixture(t);
   const a=await f.dispatcher.create(f.c1,{type:"collect",prompt:"First"});
+  await assert.rejects(f.dispatcher.create(f.c2,{type:"collect",prompt:"Overlap"}),/overlapping/);
+  // Simulate inconsistent index metadata to verify the independent fail-closed routing guard.
+  f.store.run("UPDATE operations SET capture_key=NULL WHERE id=?",a.id);
   const b=await f.dispatcher.create(f.c2,{type:"collect",prompt:"Second"});
   await f.hook({message:message(500,"Ambiguous")});
   assert.equal(f.store.parts(f.c1,a.id).length,0);assert.equal(f.store.parts(f.c2,b.id).length,0);

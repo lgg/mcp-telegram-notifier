@@ -64,6 +64,7 @@ test("independent component inputs and workflow job digests",t=>{
   change("scripts/verify-v2-server.mjs","new contract fixture",["server"]);
   change("scripts/release/verify-v2-compose.mjs","compose contract fixture",["server"]);
   change("scripts/release/render-v2-compose.mjs","immutable compose fixture",["server"]);
+  change("scripts/release/verify-v2-proof.mjs","server proof validation fixture",["server"]);
   change("scripts/release/prepare-sideload-signing.sh","android-only",["android"]);
   change("desktop/windows/app.cs","changed",["windows"]);
   change("protocol/v1.schema.json",'{"version":1}',["server","android","windows"]);

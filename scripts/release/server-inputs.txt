@@ -18,3 +18,4 @@ scripts/start-v2.mjs
 scripts/verify-v2-server.mjs
 scripts/release/verify-v2-compose.mjs
 scripts/release/render-v2-compose.mjs
+scripts/release/verify-v2-proof.mjs
