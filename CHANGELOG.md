@@ -1,6 +1,6 @@
 # Changelog
 
-## Server 2.0.0 — verified candidate
+## Server 2.0.0 — candidate (branding follow-up)
 
 - Fresh SQLite workspace/connection model, Telegram OIDC and per-connection MCP OAuth grants; no legacy Redis migration or shared password.
 - Named delivery bots and destinations, scoped guests, durable interactive requests, incremental reply pages and terminal presentation reconciliation.
@@ -8,6 +8,7 @@
 - Server-only exact-image proof and Docker-only publication path (no native rebuild or GitHub Release); retired old runtime and replaced applicable regression fixtures.
 - Checked streamed transfer integrity, explicit Local reachability, actual message-edit identity, ordered collection completion and prompt wait cancellation.
 - New source-build runtime and versioned fresh-install Compose files. Existing Coolify deployment pointers are not promoted. [Final CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50226271015) passed, the exact candidate image was pushed and sealed; stable tag promotion and live acceptance are pending; see [engineering ledger](docs/server-v2-progress.md). Native versions are unchanged.
+- Standard display name Notifier MCP (with Telegram), concise MCP handshake metadata, leaner tool descriptions and single-block structured error text. Previous green candidate verified; changed-source CI pending.
 
 ## Server 1.0.8
 

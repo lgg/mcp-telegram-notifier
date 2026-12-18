@@ -1,8 +1,8 @@
 <div align="center">
 
-<img src="docs/assets/readme-mark.svg" width="88" alt="Notifier MCP">
+<img src="docs/assets/readme-mark.svg" width="88" alt="Notifier MCP (with Telegram)">
 
-# Notifier MCP
+# Notifier MCP (with Telegram)
 
 **Send task results to Telegram and request explicit human decisions.**
 
@@ -16,7 +16,7 @@ A self-hosted, open-source MCP server for ChatGPT and compatible MCP clients.
 
 </div>
 
-> **Server 2.0.0 verified candidate:** [Final CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50226271015) passed (82 server and 12 release-policy tests), and the exact tested Docker image was pushed to GHCR. Stable tag promotion/master integration and live acceptance are separate gates; the old production pointer has not been advanced. No GitHub Release.
+> **Server 2.0.0 candidate:** branding and compact transport metadata have been updated since the previous green candidate. Final verification of the changed source SHA is pending; old deployment pointers are not promoted.
 
 ## Features
 

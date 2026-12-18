@@ -1,6 +1,6 @@
 # Server 2.0 implementation ledger — verified candidate
 
-## Current gate status (2026-12-18)
+## Previous verified gate status (2026-12-18; superseded by metadata follow-up pending CI)
 
 - **Final static engineering audit complete** — [all 48 tool declarations](SERVER_V2_AUDIT.md).
 - **Final candidate CI PASS** — [run 50226271015](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50226271015), actor `lgg`, exact source `bac8f48b9e5ab399b3fef6ff4065193ea164b45c`, tree `6c6f128acff1e5bf1d1188299ceb48cdf44bab5e`.
@@ -112,3 +112,7 @@ Additional client research via GitHub Connector: [Client profiles](CLIENT_PROFIL
 
 - Local Bot API source audit identified that files are actually partitioned by exact token (colon or tilde encoding), not numeric bot ID. The path validator now enforces the real per-bot directory, including rejection of another bot's otherwise valid path, and accepts both official encodings. Cloud getFile metadata is checked against the download ceiling before fetching bytes. Rejected inbound files now show an actionable EN/RU warning with known actual size and genuine provider ceiling, do not claim the attachment arrived, and leave valid parts and current Finish controls intact. Regression fixtures added.
 - [Per-tool static audit](SERVER_V2_AUDIT.md) inventories all 48 declarations including role/config/profile conditional tools and documented call/stream/authorization invariants. The exact-image synthetic proof and final regression execution remain the automated evidence; static inspection is not PASS.
+
+### Requested branding and efficiency follow-up
+
+The owner selected **Notifier MCP (with Telegram)**. Standard MCP `serverInfo` title/description/version and minimal instructions now come from a shared runtime metadata module; OAuth resource branding, health and startup use the same display name. The host-owned ChatGPT manifest is not a wire contract. The 48 declared tool descriptions were narrowed without removing fields/tools (4805 → 3299 characters). Duplicate error text/structured content was consolidated into one JSON text block preserving domain/provider codes and retry_after. Exact SDK fixture checks the real handshake and single-block errors; CI will compare new per-profile catalog byte counts against the prior sealed successful artifact, not run the old source again. This changes application inputs, so a new final candidate on a different SHA is necessary. No GitHub Release requested.

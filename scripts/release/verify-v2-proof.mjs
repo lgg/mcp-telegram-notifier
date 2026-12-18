@@ -13,6 +13,7 @@ export function verifyV2Proof({sourceSha,sourceTree,runId,serverDigest,contract,
   if(proof.evidence_sha256!==hash(evidence)||proof.compose_sha256!==hash(compose)||proof.local_overlay_sha256!==hash(localOverlay))throw Error("Artifact checksum mismatch.");
   const observed=JSON.parse(evidence);
   if(observed.contract!=="notifier-v2"||observed.version!=="2.0.0"||observed.clean_start!==true||observed.connection_isolation!==true||observed.concurrent_sends!==12||observed.idempotent_replay!==true)throw Error("Missing required observed contract evidence.");
+  if(observed.server_info?.name!=="notifier-mcp"||observed.server_info?.title!=="Notifier MCP (with Telegram)"||observed.server_info?.version!=="2.0.0"||!Number.isSafeInteger(observed.metadata_bytes)||observed.metadata_bytes<=0||observed.metadata_bytes>=600||observed.compact_error_contract!==true)throw Error("Missing required observed compact metadata/error evidence.");
   const profiles=["chatgpt","universal","claude-code","gemini-cli","hermes","opencode"];
   if(observed.synthetic_native_audio!==true||!profiles.every(p=>Number.isSafeInteger(observed.profile_catalogs?.[p]?.tools)&&observed.profile_catalogs[p].tools>0&&Number.isSafeInteger(observed.profile_catalogs[p].schema_bytes)&&observed.profile_catalogs[p].schema_bytes>0&&sha64(observed.profile_catalogs[p].sha256)))throw Error("Missing required observed profile evidence.");
   if(compose!==renderCompose(template,server.image)||localOverlay!==overlay)throw Error("Fresh-install manifest differs from verified source.");

@@ -10,6 +10,7 @@ import { BotApi, TelegramService } from "./telegram.js";
 import { MediaService } from "./media.js";
 import { InteractiveService } from "./interactive.js";
 import { createMcpV2 } from "./mcp.js";
+import { SERVER_INFO } from "./metadata.js";
 import { asrConfig, createPrivateAsr } from "./asr.js";
 
 export function configFromEnv(env=process.env) {
@@ -75,14 +76,14 @@ export async function makeApp(config,overrides={}) {
   app.post(["/token","/revoke"],express.urlencoded({extended:false}),authRoute);
   // Advertise the metadata-document capability in addition to SDK DCR.
   app.get("/.well-known/oauth-authorization-server",(_req,res)=>res.json({issuer:new URL(config.baseUrl).href,authorization_endpoint:new URL("/authorize",config.baseUrl).href,token_endpoint:new URL("/token",config.baseUrl).href,registration_endpoint:new URL("/register",config.baseUrl).href,revocation_endpoint:new URL("/revoke",config.baseUrl).href,response_types_supported:["code"],grant_types_supported:["authorization_code","refresh_token"],code_challenge_methods_supported:["S256"],token_endpoint_auth_methods_supported:["none","client_secret_post"],scopes_supported:[SCOPE],client_id_metadata_document_supported:true}));
-  app.use(mcpAuthRouter({provider:oauth,issuerUrl:new URL(config.baseUrl),resourceServerUrl:new URL("/mcp",config.baseUrl),scopesSupported:[SCOPE],resourceName:"MCP Notifier",...sdkOptions}));
+  app.use(mcpAuthRouter({provider:oauth,issuerUrl:new URL(config.baseUrl),resourceServerUrl:new URL("/mcp",config.baseUrl),scopesSupported:[SCOPE],resourceName:SERVER_INFO.title,...sdkOptions}));
   app.post("/oauth/consent",express.urlencoded({extended:false}),(req,res)=>oauth.consent(req,res));
   app.get("/oauth/telegram/callback",(req,res)=>oauth.callback(req,res));
   app.get("/invite/:token",(req,res)=>oauth.beginInvite(req,res));
-  app.get("/",(_req,res)=>res.type("text").send("MCP Notifier 2.0.0. MCP endpoint: /mcp"));
-  app.get("/health",(_req,res)=>res.json({ok:true,service:"MCP Notifier",version:"2.0.0",state:"sqlite"}));
+  app.get("/",(_req,res)=>res.type("text").send(SERVER_INFO.title+" "+SERVER_INFO.version+". MCP endpoint: /mcp"));
+  app.get("/health",(_req,res)=>res.json({ok:true,service:SERVER_INFO.title,version:SERVER_INFO.version,state:"sqlite"}));
   app.get("/ready",(_req,res)=>{store.one("SELECT 1");res.json({ok:true});});
-  app.get("/.well-known/oauth-protected-resource",(_req,res)=>res.json({resource:oauth.resource,authorization_servers:[new URL(config.baseUrl).href],scopes_supported:[SCOPE],bearer_methods_supported:["header"]}));
+  app.get("/.well-known/oauth-protected-resource",(_req,res)=>res.json({resource:oauth.resource,resource_name:SERVER_INFO.title,authorization_servers:[new URL(config.baseUrl).href],scopes_supported:[SCOPE],bearer_methods_supported:["header"]}));
   app.post("/telegram/webhook/:bot",express.json(),async(req,res)=>{
     try {await interactive.webhook(req.params.bot,req.get("x-telegram-bot-api-secret-token"),req.body);res.json({ok:true});}
     catch(e){res.status(e instanceof DomainError&&e.code==="not_found"?403:500).json({ok:false});}

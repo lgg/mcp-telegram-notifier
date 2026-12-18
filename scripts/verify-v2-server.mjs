@@ -11,6 +11,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { makeApp } from "../src/v2/server.js";
 import { Store } from "../src/v2/store.js";
+import { SERVER_INFO, SERVER_INSTRUCTIONS } from "../src/v2/metadata.js";
+import { ProviderError } from "../src/v2/telegram.js";
 
 const directory=await mkdtemp(join(tmpdir(),"notifier-contract-v2-"));
 const baseUrl="https://notifier.example.test";
@@ -21,6 +23,7 @@ const clients=[];
 const api={
   async call(provider,_token,method,payload){
     calls.push({provider,method,payload});
+    if(method==="sendMessage"&&payload.text==="Synthetic 429")throw new ProviderError({status:429,code:429,retryAfter:7,definite:true,description:"Too many requests"});
     if(method==="sendMessage")return {message_id:++seq,chat:{id:Number(payload.chat_id)}};
     if(method==="editMessageText"||method==="editMessageReplyMarkup")return {message_id:payload.message_id,chat:{id:Number(payload.chat_id)}};
     throw new Error("Unexpected synthetic provider call");
@@ -33,11 +36,15 @@ try{
   await new Promise(resolve=>listener.listen(0,"127.0.0.1",resolve));
   const origin="http://127.0.0.1:"+listener.address().port;
   const health=await (await fetch(origin+"/health")).json(),ready=await(await fetch(origin+"/ready")).json();
-  assert.equal(health.version,"2.0.0");assert.equal(health.state,"sqlite");assert.equal(ready.ok,true);
+  assert.equal(health.version,"2.0.0");assert.equal(health.service,SERVER_INFO.title);assert.equal(health.state,"sqlite");assert.equal(ready.ok,true);
   assert.equal(calls.length,0);
   const metadata=await(await fetch(origin+"/.well-known/oauth-authorization-server")).json();
   assert.equal(metadata.client_id_metadata_document_supported,true);
   assert.equal(new URL(metadata.token_endpoint).origin,baseUrl);
+  for(const path of ["/.well-known/oauth-protected-resource","/.well-known/oauth-protected-resource/mcp"]){
+    const resource=await(await fetch(origin+path)).json();
+    assert.equal(resource.resource_name,SERVER_INFO.title);
+  }
   const unauthorized=await fetch(origin+"/mcp",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
   assert.equal(unauthorized.status,401);
 
@@ -64,12 +71,16 @@ try{
   assert.ok(!catalog.tools.some(x=>x.name==="transcribe_reply_audio"));
   // Synthetic SDK catalog measurements, not live model token counts.
   const catalogs={};
+  const metadataBytes=Buffer.byteLength(JSON.stringify({serverInfo:SERVER_INFO,instructions:SERVER_INSTRUCTIONS}));
+  assert.ok(metadataBytes<600,"Keep handshake branding and instructions compact.");
   const profileClients={chatgpt:ca,universal:cb};
   for(const profile of ["claude-code","gemini-cli","hermes","opencode"]){
     const c=store.createConnection(owner.id,"fixture-"+profile,profile);
     profileClients[profile]=await connect(c,"fixture-token-"+profile,"fixture-"+profile);
   }
   for(const [profile,client] of Object.entries(profileClients)){
+    assert.deepEqual(client.getServerVersion(),SERVER_INFO);
+    assert.equal(client.getInstructions(),SERVER_INSTRUCTIONS);
     const first=await client.listTools(),again=await client.listTools();
     const encoded=JSON.stringify(first.tools);
     assert.equal(JSON.stringify(again.tools),encoded);
@@ -105,7 +116,10 @@ try{
   }
   const a=fixtureBot(first,"101","555"),b=fixtureBot(third,"202","556");
   assert.equal((await call(ca,"get_bot_token",{bot_id:a.bot})).token,"555:fixture");
-  await call(cc,"get_bot_token",{bot_id:a.bot},true);
+  const denied=await call(cc,"get_bot_token",{bot_id:a.bot},true);
+  assert.equal(denied.content.length,1);assert.equal(denied.structuredContent,undefined);
+  const denial=JSON.parse(denied.content[0].text);assert.equal(denial.code,"not_found");
+  assert.doesNotMatch(denied.content[0].text,/555:fixture/);
   assert.equal((await call(cc,"list_bots")).length,1);
   const connections=[ca,cb,cc];
   const sends=await Promise.all(Array.from({length:12},(_,i)=>call(connections[i%3],"send_message",{text:"Synthetic "+i,idempotency_key:"fixture-send-"+i})));
@@ -123,7 +137,10 @@ try{
   await call(ca,"cancel_request",{request_id:request.id});
   assert.equal((await call(ca,"get_request",{request_id:request.id})).request.state,"cancelled");
   assert.equal(calls.filter(c=>c.method==="sendMessage").length,13);
-  console.log(JSON.stringify({contract:"notifier-v2",version:health.version,provider_fixture_calls:calls.length,tools_chatgpt:catalog.tools.length,tools_universal:universal.tools.length,profile_catalogs:catalogs,synthetic_native_audio:true,clean_start:true,connection_isolation:true,concurrent_sends:12,idempotent_replay:true}));
+  const throttled=await call(ca,"send_message",{text:"Synthetic 429"},true);
+  assert.equal(throttled.content.length,1);assert.equal(throttled.structuredContent,undefined);
+  assert.deepEqual(JSON.parse(throttled.content[0].text),{ok:false,error:"Too many requests",provider_code:429,delivery_confirmed:false,retry_after:7});
+  console.log(JSON.stringify({server_info:SERVER_INFO,metadata_bytes:metadataBytes,compact_error_contract:true,contract:"notifier-v2",version:health.version,provider_fixture_calls:calls.length,tools_chatgpt:catalog.tools.length,tools_universal:universal.tools.length,profile_catalogs:catalogs,synthetic_native_audio:true,clean_start:true,connection_isolation:true,concurrent_sends:12,idempotent_replay:true}));
 }finally{
   await Promise.allSettled(clients.map(c=>c.close()));
   if(listener){listener.closeAllConnections();await new Promise(resolve=>listener.close(resolve));}

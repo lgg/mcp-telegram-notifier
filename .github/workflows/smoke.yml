@@ -115,6 +115,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -169,7 +170,31 @@ jobs:
           image="ghcr.io/lgg/mcp-telegram-notifier:input-$INPUT_DIGEST"
           mkdir -p "$RUNNER_TEMP/tested-server"
           docker run --rm --network none --mount "type=bind,src=$PWD/scripts/verify-v2-server.mjs,dst=/app/scripts/verify-v2-server.mjs,readonly" "$image" node scripts/verify-v2-server.mjs > "$RUNNER_TEMP/tested-server/v2-contract.json"
-          jq -e '.contract=="notifier-v2" and .version=="2.0.0" and .clean_start==true and .connection_isolation==true and .concurrent_sends==12 and .idempotent_replay==true' "$RUNNER_TEMP/tested-server/v2-contract.json"
+          jq -e '.contract=="notifier-v2" and .version=="2.0.0" and .clean_start==true and .connection_isolation==true and .concurrent_sends==12 and .idempotent_replay==true and .compact_error_contract==true and .metadata_bytes<600' "$RUNNER_TEMP/tested-server/v2-contract.json"
+          # Synthetic public metadata only; publish measured catalog sizes in CI logs.
+          jq -c '{server_info,metadata_bytes,profile_catalogs,compact_error_contract,provider_fixture_calls,concurrent_sends}' "$RUNNER_TEMP/tested-server/v2-contract.json"
+      - name: Compare exact previous and current catalog measurements (no rebuild)
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/server-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          request=.github/final-candidate-request.json
+          baseline_run="$(jq -r '.auditBaselineRunId // empty' "$request")"
+          baseline_sha="$(jq -r '.auditBaselineSourceSha // empty' "$request")"
+          if [[ -z "$baseline_run" && -z "$baseline_sha" ]]; then exit 0; fi
+          [[ "$baseline_run" =~ ^[0-9]+$ && "$baseline_sha" =~ ^[a-f0-9]{40}$ && "$baseline_sha" != "$GITHUB_SHA" ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$baseline_run" | jq -e --arg sha "$baseline_sha" --arg owner "$GITHUB_REPOSITORY_OWNER" --arg repo "$GITHUB_REPOSITORY" '.status=="completed" and .conclusion=="success" and .head_sha==$sha and .actor.login==$owner and .head_repository.full_name==$repo and .path==".github/workflows/smoke.yml"' >/dev/null
+          baseline="$RUNNER_TEMP/audit-baseline"
+          gh run download "$baseline_run" --repo "$GITHUB_REPOSITORY" --name "verified-server-$baseline_sha" --dir "$baseline"
+          jq -e --arg sha "$baseline_sha" --arg run "$baseline_run" '.source_sha==$sha and .run_id==$run and .kind=="server-only"' "$baseline/server-candidate.json" >/dev/null
+          [[ "$(sha256sum < "$baseline/v2-contract.json" | cut -d' ' -f1)" == "$(jq -er .evidence_sha256 "$baseline/v2-contract-proof.json")" ]]
+          jq -n --slurpfile before "$baseline/v2-contract.json" --slurpfile after "$RUNNER_TEMP/tested-server/v2-contract.json" '
+            $before[0].profile_catalogs as $b | $after[0].profile_catalogs as $a |
+            ($a|keys) as $keys | if $keys!=($b|keys) then error("Catalog profiles changed") else
+            [$keys[] as $p | {profile:$p,tools_before:$b[$p].tools,tools_after:$a[$p].tools,bytes_before:$b[$p].schema_bytes,bytes_after:$a[$p].schema_bytes,saved_bytes:($b[$p].schema_bytes-$a[$p].schema_bytes)}] end
+          ' | tee "$RUNNER_TEMP/catalog-audit.json"
+          jq -e 'all(.[]; .tools_before==.tools_after and .saved_bytes>0)' "$RUNNER_TEMP/catalog-audit.json" >/dev/null
       - if: always()
         env:
           PUBLIC_BASE_URL: https://notifier.example.test

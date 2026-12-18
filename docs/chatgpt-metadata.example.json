@@ -1,26 +1,19 @@
 {
   "author": {
-    "name": "App developer"
+    "name": "Notifier MCP contributors"
   },
-  "description": "Send AI results, progress, files and questions to Telegram, and collect replies and explicit human decisions.",
+  "description": "Send AI results, progress and files to Telegram; collect replies and explicit human decisions.",
   "interface": {
     "capabilities": [
-      "Send Telegram messages and summaries",
-      "Send photos and documents to Telegram",
-      "Progress and result notifications",
-      "Request explicit human decisions and clarification",
-      "Collect text, photos, documents and voice replies",
-      "Retrieve incremental reply parts and attachments"
+      "Send Telegram updates and files",
+      "Request explicit human decisions",
+      "Collect text, media and voice replies"
     ],
     "category": "Productivity",
-    "defaultPrompt": [
-      "Send the result of this task to my Telegram.",
-      "Ask me in Telegram to approve or clarify the next step.",
-      "Collect my text, photo or voice replies in Telegram before I finish."
-    ],
-    "developerName": "App developer",
-    "displayName": "Notifier MCP",
-    "longDescription": "Notifier MCP connects ChatGPT and compatible MCP clients to a self-hosted Telegram notification and interactive response service. Use authenticated workspaces and named delivery bots and destinations. Send formatted text, photos and documents; ask for explicit approval, rejection, clarification or a choice. Collect Telegram text, forwarded material, files and voice replies before Finish and retrieve authorized incremental parts. Standard image/audio results are bounded with a complete binary fallback. Voice recognition depends on the client or an explicitly enabled private recognizer. An ended chat does not automatically resume and a notification, timeout or receipt is not approval.",
+    "defaultPrompt": null,
+    "developerName": "Notifier MCP contributors",
+    "displayName": "Notifier MCP (with Telegram)",
+    "longDescription": "Send updates and files, request explicit decisions, collect and retrieve Telegram replies.",
     "shortDescription": "AI updates, files and replies"
   },
   "name": "notifier-mcp",
