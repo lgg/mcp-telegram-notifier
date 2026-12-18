@@ -47,7 +47,7 @@ export class Store {
     if(existing&&(this.ownerSubject?existing.subject!==this.ownerSubject:existing.telegram_id!==this.ownerId)){this.db.close();throw new Error("Configured owner differs from persistent owner.");}
     this.path = path;
   }
-  close() { this.db.close(); }
+  close() { this.onTerminal=null;this.db.close(); }
   now() { return this.clock(); }
   one(sql, ...params) { return this.db.prepare(sql).get(...params) || null; }
   all(sql, ...params) { return this.db.prepare(sql).all(...params); }
@@ -129,7 +129,13 @@ export class Store {
   }
   terminalSql(where, params, state = "cancelled") {
     const now = this.now();
-    return this.run("UPDATE operations SET state=?,completed_at=?,retain_until=?+(SELECT result_ttl*1000 FROM workspaces WHERE id=operations.workspace_id),revision=revision+1 WHERE state='active' AND "+where, state, now, now, ...params);
+    const rows=this.all("UPDATE operations SET state=?,completed_at=?,retain_until=?+(SELECT result_ttl*1000 FROM workspaces WHERE id=operations.workspace_id),revision=revision+1 WHERE state='active' AND "+where+" RETURNING id", state, now, now, ...params);
+    // Transactions are synchronous; wake only after the committed state is visible.
+    if(this.onTerminal&&rows.length)queueMicrotask(()=>{
+      if(!this.onTerminal)return;
+      for(const row of rows)if(this.one("SELECT 1 FROM operations WHERE id=? AND state!='active'",row.id))this.onTerminal(row.id);
+    });
+    return {changes:rows.length};
   }
   revokeConnection(connectionId, target) {
     const p = this.principal(connectionId);
@@ -490,7 +496,7 @@ export class Store {
       this.run("DELETE FROM deliveries WHERE expires_at<=?",now);
       this.run("DELETE FROM file_delivery_receipts WHERE expires_at<=?",now);
       this.run("DELETE FROM parts WHERE operation_id IN (SELECT id FROM operations WHERE acknowledged_at IS NOT NULL OR retain_until<=?)",now);
-      this.run("UPDATE media SET state='delete' WHERE (expires_at<=? AND operation_id IS NULL) OR operation_id IN (SELECT id FROM operations WHERE acknowledged_at IS NOT NULL OR retain_until<=?)",now,now);
+      this.run("UPDATE media SET state='delete' WHERE (expires_at<=? AND operation_id IS NULL AND state IN ('retained','failed')) OR operation_id IN (SELECT id FROM operations WHERE acknowledged_at IS NOT NULL OR retain_until<=?)",now,now);
       this.run("UPDATE operations SET prompt=NULL,choices=NULL,decision=NULL WHERE acknowledged_at IS NOT NULL OR retain_until<=?",now);
       this.run("DELETE FROM guests WHERE operation_id IN (SELECT id FROM operations WHERE state!='active') OR expires_at<=? OR revoked_at IS NOT NULL",now);
       this.run("DELETE FROM operations WHERE state!='active' AND COALESCE(acknowledged_at,retain_until)+(SELECT failure_ttl*1000 FROM workspaces WHERE id=operations.workspace_id)<=? AND NOT EXISTS (SELECT 1 FROM media WHERE operation_id=operations.id)",now);

@@ -36,7 +36,7 @@ function renderCard(op,workspace,provider,waiting=false,language="en") {
       const limits=capabilities(provider);
       text+="\n"+(language==="ru"?"Лимит скачивания Telegram: ":"Telegram download limit: ")+(limits.download_bytes===null?(language==="ru"?"нет лимита провайдера":"no provider ceiling"):limits.download_bytes+" bytes");
     }
-  } else text+="\n\n"+op.state;
+  } else text+="\n\n"+(language==="ru"?({approved:"Подтверждён",rejected:"Отклонён",clarified:"Требуется уточнение",finished:"Завершён",cancelled:"Отменён",expired:"Истёк",failed:"Не удалось отправить"}[op.state]||op.state):op.state);
   if(text.length>4096)throw new DomainError("size","Interactive card exceeds Telegram message limit (4096 UTF-16 units).");
   return text;
 }
@@ -64,6 +64,8 @@ export class InteractiveService {
     this.store=store;this.api=api;this.media=media;
     this.events=new EventEmitter();this.events.setMaxListeners(0);
     this.waiters=new Map();this.inflight=new Map();this.presenting=new Map();
+    this.pendingParts=new Map();this.finishing=new Set();
+    store.onTerminal=id=>this.signal(id);
   }
   workspace(op) {
     return this.store.one("SELECT timezone,date_format,time_format FROM workspaces WHERE id=?",op.workspace_id);
@@ -91,7 +93,11 @@ export class InteractiveService {
       return this.view(this.store.operation(connectionId,op.id));
     } catch(e) {this.store.transition(connectionId,op.id,"failed");throw e;}
   }
-  signal(id) {this.events.emit(id);}
+  signal(id) {
+    const pending=this.pendingParts.get(id);
+    if(pending&&!this.store.one("SELECT 1 FROM operations WHERE id=? AND state='active'",id))pending.controller.abort();
+    this.events.emit(id);
+  }
   guestRoute(bot,op,m,control=false,replyId=null) {
     if(m.chat?.type!=="private"||String(m.chat.id)!==String(m.from?.id)||!m.from||m.from.is_bot)return false;
     const chat=String(m.chat.id);
@@ -212,6 +218,22 @@ export class InteractiveService {
     else if(action==="approve"&&op.type==="confirm")state="approved";
     else if(action==="reject"&&op.type==="confirm")state="rejected";
     else if(action==="finish"&&op.type==="collect") {
+      if(this.finishing.has(id))return respond("Finishing received material.");
+      const pending=this.pendingParts.get(id);
+      if(pending){
+        this.finishing.add(id);
+        try{
+          await respond("Finishing received material.");
+          await pending.tail;
+          const latest=this.store.one("SELECT * FROM operations WHERE id=?",id);
+          if(!latest||latest.state!=="active"||latest.expires_at<=this.store.now()||!this.store.one("SELECT 1 FROM destinations WHERE id=? AND available=1",latest.destination_id)||!((sameRoute(decode(latest.route),q.message)&&userAllowed(this.store,latest,q.from.id,true))||this.guestRoute(bot,latest,{...q.message,from:q.from},true)))return;
+          this.store.principal(latest.connection_id);
+          if(!this.store.one("SELECT 1 FROM parts WHERE operation_id=?",id))return;
+          this.store.transition(latest.connection_id,id,"finished",{sender_id:String(q.from.id)});
+          this.signal(id);await this.reconcile(id,q.from.language_code==="ru"?"ru":"en");
+        }finally{this.finishing.delete(id);}
+        return;
+      }
       if(!this.store.one("SELECT 1 FROM parts WHERE operation_id=?",id))return respond("Send at least one part first.");
       state="finished";
     }
@@ -261,13 +283,27 @@ export class InteractiveService {
       return;
     }
     if(choices.length!==1)return;
-    const op=choices[0],guest=!sameRoute(decode(op.route),m);
+    const op=choices[0];
+    if(this.finishing.has(op.id))return;
+    // Serialize accepted parts per operation, not per workspace or globally.
+    // Unrelated sends/requests remain parallel, while Finish waits for earlier
+    // accepted media instead of discarding it or reversing collection order.
+    let pending=this.pendingParts.get(op.id);
+    if(!pending){pending={tail:Promise.resolve(),controller:new AbortController()};this.pendingParts.set(op.id,pending);}
+    const previous=pending.tail;
+    const task=previous.catch(()=>{}).then(()=>this.collectPart(bot,m,op,pending.controller.signal));
+    const tail=task.catch(()=>{});pending.tail=tail;
+    try{await task;}finally{if(this.pendingParts.get(op.id)===pending&&pending.tail===tail)this.pendingParts.delete(op.id);}
+  }
+  async collectPart(bot,m,op,signal) {
+    if(signal.aborted||!this.candidates(bot,m).some(candidate=>candidate.id===op.id))return;
+    const r=eventRoute(m),guest=!sameRoute(decode(op.route),m);
     const providerKey="message:"+r.chatId+":"+m.message_id;
     if(this.store.one("SELECT id FROM parts WHERE operation_id=? AND provider_key=?",op.id,providerKey))return;
     const data=messagePart(m),attachment=partMedia(m);
     if(attachment) {
       try {
-        const media=await this.media.inbound({connectionId:op.connection_id,operationId:op.id,bot,attachment});
+        const media=await this.media.inbound({connectionId:op.connection_id,operationId:op.id,bot,attachment,signal});
         data.media=this.media.publicRow(media);
       } catch(e) {
         data.media_error=e instanceof DomainError?e.message:"Telegram file download failed.";
@@ -279,7 +315,7 @@ export class InteractiveService {
       return;
     }
     // Authority may change while a large attachment is streaming.
-    if(!this.candidates(bot,m).some(candidate=>candidate.id===op.id)){
+    if(signal.aborted||!this.candidates(bot,m).some(candidate=>candidate.id===op.id)){
       if(data.media?.id)this.store.run("UPDATE media SET state='delete' WHERE id=? AND operation_id=?",data.media.id,op.id);
       return;
     }

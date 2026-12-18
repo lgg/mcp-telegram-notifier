@@ -198,3 +198,43 @@ test("lost Telegram membership cancels only matching requests and wakes waiters"
   assert.throws(()=>f.store.destination(f.c1,f.destination),/unavailable/);
   assert.equal(f.store.one("SELECT count(*) AS n FROM observations WHERE available=1").n,0);
 });
+
+test("Finish drains earlier accepted parts in order; an unrelated request remains independent",async t=>{
+  const f=fixture(t);
+  const a=await f.dispatcher.create(f.c1,{type:"collect",prompt:"Collection"});
+  const b=await f.dispatcher.create(f.c2,{type:"confirm",prompt:"Other"});
+  const card=f.store.operation(f.c1,a.id).card_id;
+  let release,started;
+  const entered=new Promise(resolve=>started=resolve),gate=new Promise(resolve=>release=resolve);
+  f.dispatcher.media.inbound=async()=>{started();await gate;return {id:"bytes",size:5};};
+  const media=f.hook({message:message(501,undefined,{document:{file_id:"file",file_size:5}})});
+  await entered;
+  const text=f.hook({message:message(502,"Next")});
+  const finish=f.hook({callback_query:callback(a.id,card,"finish")});
+  const otherCard=f.store.operation(f.c2,b.id).card_id;
+  await f.hook({callback_query:callback(b.id,otherCard,"approve")});
+  assert.equal(f.store.operation(f.c2,b.id).state,"approved");
+  assert.equal(f.store.operation(f.c1,a.id).state,"active");
+  release();await Promise.all([media,text,finish]);
+  assert.equal(f.store.operation(f.c1,a.id).state,"finished");
+  assert.deepEqual(f.store.parts(f.c1,a.id).map(p=>p.data.message_id),[501,502]);
+  assert.equal(f.dispatcher.pendingParts.size,0);
+});
+
+test("connection revocation promptly aborts retained-media reception and wakes its wait",async t=>{
+  const f=fixture(t);
+  const a=await f.dispatcher.create(f.c1,{type:"collect",prompt:"Collect"});
+  let started;
+  const entered=new Promise(resolve=>started=resolve);
+  f.dispatcher.media.inbound=async({signal})=>new Promise((resolve,reject)=>{
+    started();signal.addEventListener("abort",()=>reject(Error("cancelled")),{once:true});
+  });
+  const ingest=f.hook({message:message(601,undefined,{document:{file_id:"file"}})});
+  await entered;
+  const wait=f.dispatcher.wait(f.c1,a.id,{timeoutMs:10000});
+  f.store.revokeConnection(f.c2,f.c1);
+  await assert.rejects(wait,/inactive/);
+  await ingest;
+  assert.equal(f.store.one("SELECT state FROM operations WHERE id=?",a.id).state,"cancelled");
+  assert.equal(f.store.one("SELECT count(*) AS n FROM parts WHERE operation_id=?",a.id).n,0);
+});

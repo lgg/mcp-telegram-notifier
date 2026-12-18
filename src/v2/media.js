@@ -38,7 +38,7 @@ export class MediaService {
     if(!root.isDirectory()||root.isSymbolicLink()||await realpath(this.directory)!==this.directory||(root.mode&0o077)!==0||(typeof process.getuid==="function"&&root.uid!==process.getuid()))throw new DomainError("storage","Managed media directory must be private and owned by Notifier.");
     // A restart never treats an incomplete file as a confirmed attachment.
     this.store.run("UPDATE media SET state='delete' WHERE state='writing'");
-    this.store.run("UPDATE media SET state='failed' WHERE state='sending'");
+    this.store.run("UPDATE media SET state='failed',expires_at=?+(SELECT failure_ttl*1000 FROM workspaces WHERE id=media.workspace_id) WHERE state='sending'",this.store.now());
     await this.cleanup();
     // The spool path is instance-private. At startup there are no live writers.
     // Only canonical generated file names missing from the index are eligible;

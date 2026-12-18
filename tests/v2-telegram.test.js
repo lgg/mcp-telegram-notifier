@@ -154,3 +154,26 @@ test("malformed Telegram envelopes and webhook evidence never confirm side effec
   f.api.fetch=async()=>new Response(JSON.stringify({ok:true,result:false}));
   await assert.rejects(f.api.call("cloud","555:fixture_token","setWebhook"));
 });
+
+test("group and channel binding verifies the exact Telegram administrator and bot identities",async t=>{
+  const f=fixture(t);const {bot}=f.setup(f.c1,"100","555");
+  let type="channel",botCanPost=false,actorId=100;
+  f.api.fetch=async(url,params)=>{
+    const method=new URL(url).pathname.split("/").at(-1),input=JSON.parse(params.body);
+    const result=method==="getChat"?{id:-10055,type,title:"Fixture"}:
+      {status:"administrator",user:{id:input.user_id===100?actorId:555},can_post_messages:botCanPost};
+    return new Response(JSON.stringify({ok:true,result}));
+  };
+  await assert.rejects(f.telegram.verifyTarget(f.c1,bot,{chatId:"-10055",name:"Channel"}),/authority/);
+  botCanPost=true;actorId=999;
+  await assert.rejects(f.telegram.verifyTarget(f.c1,bot,{chatId:"-10055",name:"Channel"}),/authority/);
+  actorId=100;
+  const channel=await f.telegram.verifyTarget(f.c1,bot,{chatId:"-10055",name:"Channel"});
+  assert.equal(f.store.destination(f.c1,channel).mode,"send");
+  assert.throws(()=>f.store.createOperation(f.c1,{destination:channel,type:"collect",prompt:"No"}),/send-only/);
+  type="supergroup";
+  await assert.rejects(f.telegram.verifyTarget(f.c1,bot,{chatId:"-10055",topicId:"11",name:"Topic"}),/\/bind/);
+  f.store.observe(f.store.bot(f.c1,bot),{chatId:"-10055",topicId:"11",kind:"supergroup",actorId:"100",available:true});
+  const topic=await f.telegram.verifyTarget(f.c1,bot,{chatId:"-10055",topicId:"11",name:"Topic"});
+  assert.equal(f.store.destination(f.c1,topic).topic_id,"11");
+});

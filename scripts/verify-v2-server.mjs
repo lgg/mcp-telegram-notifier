@@ -60,6 +60,8 @@ try{
   assert.ok(!universal.tools.some(x=>x.name==="send_chatgpt_file"));
   assert.ok(!universal.tools.some(x=>x.name==="storage_diagnostics"));
   assert.ok(!catalog.tools.some(x=>x.name==="transcribe_reply_audio"));
+  assert.ok(!catalog.tools.find(x=>x.name==="register_bot").inputSchema.properties.logout_cloud);
+  assert.ok(!JSON.stringify(catalog.tools.find(x=>x.name==="register_bot").inputSchema.properties.provider).includes('"local"'));
   async function call(client,name,args={},expectError=false){
     const res=await client.callTool({name,arguments:args});
     assert.equal(Boolean(res.isError),expectError,JSON.stringify(res.content));

@@ -98,7 +98,7 @@ export class TelegramService {
       const cloudWebhook=await this.api.call("cloud",token,"getWebhookInfo");
       if(cloudWebhook.url)throw new DomainError("webhook_conflict","Remove the existing webhook using its owning service before switching providers.");
     } else me=await this.api.call(provider,token,"getMe");
-    if(!me?.is_bot||!Number.isSafeInteger(me.id)||!me.username)throw new DomainError("invalid","Telegram did not validate the bot identity.");
+    if(me?.is_bot!==true||!Number.isSafeInteger(me.id)||me.id<=0||typeof me.username!=="string"||!me.username)throw new DomainError("invalid","Telegram did not validate the bot identity.");
     const pending=this.store.reserveBot(connectionId,{providerId:String(me.id),username:me.username,name,provider,token});
     try {
       if(logoutCloud) {
@@ -220,14 +220,14 @@ export class TelegramService {
     const p=this.store.principal(connectionId),bot=this.store.bot(connectionId,botId),token=this.store.botToken(connectionId,botId);
     if(!p.telegram_id)throw new DomainError("identity","Verified Telegram numeric identity is missing.");
     const chat=await this.api.call(bot.provider,token,"getChat",{chat_id:chatId});
-    if(!Number.isSafeInteger(chat?.id)||!["private","group","supergroup","channel"].includes(chat.type))throw new DomainError("invalid","Telegram did not confirm the target.");
+    if(!Number.isSafeInteger(chat?.id)||chat.id===0||(/^-?\d+$/.test(String(chatId))&&String(chat.id)!==String(chatId))||!["private","group","supergroup","channel"].includes(chat.type))throw new DomainError("invalid","Telegram did not confirm the target.");
     if(chat.type==="private") {
       if(String(chat.id)!==p.telegram_id)throw new DomainError("not_permitted","Private target does not belong to the verified user.");
       if(!this.store.one("SELECT 1 FROM observations WHERE bot_id=? AND chat_id=? AND topic_id=? AND actor_id=? AND available=1",botId,String(chat.id),String(topicId),p.telegram_id))throw new DomainError("unverified","Start the bot in the intended private chat first.");
     } else {
       const actor=await this.api.call(bot.provider,token,"getChatMember",{chat_id:chat.id,user_id:Number(p.telegram_id)});
       const botMember=await this.api.call(bot.provider,token,"getChatMember",{chat_id:chat.id,user_id:Number(bot.provider_id)});
-      if(!administrator(actor)||!(chat.type==="channel"?channelPoster(botMember):validMember(botMember)))throw new DomainError("not_permitted","Verified Telegram administrator authority or bot access is missing.");
+      if(String(actor?.user?.id)!==p.telegram_id||String(botMember?.user?.id)!==bot.provider_id||!administrator(actor)||!(chat.type==="channel"?channelPoster(botMember):validMember(botMember)))throw new DomainError("not_permitted","Verified Telegram administrator authority or bot access is missing.");
       if(topicId&&!this.store.one("SELECT 1 FROM observations WHERE bot_id=? AND chat_id=? AND topic_id=? AND actor_id=? AND available=1",botId,String(chat.id),String(topicId),p.telegram_id))throw new DomainError("unverified","Send /bind in the intended Telegram topic first.");
     }
     this.store.principal(connectionId);
