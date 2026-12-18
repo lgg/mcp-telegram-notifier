@@ -77,7 +77,7 @@ export async function makeApp(config,overrides={}) {
     // One fixed status line per authorization-code exchange; no headers,
     // client IDs, redirect URIs, codes, tokens, secrets, or request bodies.
     if(req.path==="/token"&&req.body?.grant_type==="authorization_code")
-      res.once("finish",()=>console.info("OAuth authorization code exchange HTTP "+res.statusCode));
+      res.once("finish",()=>process.stderr.write("OAuth authorization code exchange HTTP "+res.statusCode+"\n"));
     next();
   },authRoute);
   // Advertise the metadata-document capability in addition to SDK DCR.
