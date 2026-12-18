@@ -1,12 +1,12 @@
 # Server 2.0 — final static MCP audit
 
-Scope: [#42](https://github.com/lgg/mcp-telegram-notifier/issues/42), candidate server only. Source review is **STATIC REVIEWED**, not a runtime test pass. All regression fixtures and exact-image proof are **NOT RUN** until final candidate CI. Live client/provider interpretation and operator deployment remain **NOT RUN** in [#43](https://github.com/lgg/mcp-telegram-notifier/issues/43). See [client profiles](CLIENT_PROFILES.md) and [implementation ledger](server-v2-progress.md).
+Scope: [#42](https://github.com/lgg/mcp-telegram-notifier/issues/42), candidate server only. Source review is **STATIC REVIEWED**. [Final CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50226271015) separately passed all 82 server and 12 release-policy regressions and the exact-image proof. The table maps individual tool contracts to relevant suites; this does not assert independent invocation of every tool in a real client. Live client/provider interpretation and operator deployment remain **NOT RUN** in [#43](https://github.com/lgg/mcp-telegram-notifier/issues/43). See [client profiles](CLIENT_PROFILES.md) and [implementation ledger](server-v2-progress.md).
 
 ## Exported catalog
 
 All 48 declarations in `src/v2/mcp.js` reviewed. Common guard: live connection/workspace check before dispatch; profile cannot grant permissions. Compact text result (one serialized JSON payload), native media block only when selected. Errors are explicit; no secret-bearing exception dump. No whole workspace content in owner diagnostics. The table records the narrow authority, expected side effects/resource behavior, and relevant regression suite or exact-image proof; not a claim that every tool has been invoked on a live provider.
 
-| Tool | Static contract / efficiency invariant | Evidence (pending execution) |
+| Tool | Static contract / efficiency invariant | Relevant passing suite / proof |
 | --- | --- | --- |
 | list_bots | Scoped metadata and provider constants only; no provider call, no credentials. | store, exact image |
 | register_bot | Verified getMe and webhook ownership; optional Local reachability and explicit logout; no fallback. | telegram |
@@ -59,7 +59,7 @@ All 48 declarations in `src/v2/mcp.js` reviewed. Common guard: live connection/w
 
 ## Cross-cutting review and measurable acceptance
 
-- Runtime and dependencies: all active source under v2 or the five retained shared primitives. No Redis/admission quota, global credential, compatibility adapter, native build or private ASR runtime process. Lockfile is registry-only metadata; install and audit still require CI.
+- Runtime and dependencies: all active source under v2 or the five retained shared primitives. No Redis/admission quota, global credential, compatibility adapter, native build or private ASR runtime process. Lockfile is registry-only metadata; install and audit passed in final CI.
 - Auth/identity: SDK authorization router and Streamable HTTP, signed JOSE identity claims, PKCE S256, one-time consent/code/invite/refresh records, exact redirects and scoped dynamic Origins. CORS preflight is not authorization. Token/connection scope is independently checked on protected routes. CIMD fetch rejects unsafe destinations/redirects. Unknown/gateway clients use universal until explicitly selected; no arbitrary identity header trust.
 - Data isolation: query predicates/foreign keys and scoped operation IDs; routes are pinned on create; terminal transitions and receipt dedup transactional. Guest contributions recheck active grant/route after transfer, not only before. Membership recovery now matches both actual owner and bot identities, and Local files match exact token directory. 
 - Network/streaming: provider calls scoped to operation, real failures/429 retained, no automatic resend of uncertain effects; exact response confirmation. Successful delivery removes temp bytes, retained files use exact offset reads or full streaming, native inline uses bounded allocation. Spooling uses actual filesystem capacity, no fixed free-space reserve. ASR disabled means no tool or outbound traffic. Known over-limit files rejected before needless binary fetch.
@@ -69,4 +69,4 @@ All 48 declarations in `src/v2/mcp.js` reviewed. Common guard: live connection/w
 - Actual tool catalog efficiency: exact-image SDK fixture records count, serialized catalog bytes and SHA-256 for each six distinct profile shape, verifies repeat equality, conditional tools and native-audio block. These are byte measurements, not estimated model tokens or actual live client visibility. No redundant brand wrappers where an identical standard profile suffices.
 - Publication: server-only plan explicitly selects server build on GitHub-hosted Ubuntu; exact image proof sealed against immutable candidate/run/tree/digest and artifact checksums. No GitHub Release or native artifact dependency on this path. Old watched Coolify pointer stays pinned; no manual deployment authorized. Historical native coordinated proof remains isolated. 
 
-**Gate status:** Static findings fixed in candidate commits and regression fixtures; CI results, GHCR public immutable digest, integration and real-world acceptance are not yet available. No fabricated PASS measurements.
+**Gate status:** Static findings fixed in candidate commits and regression fixtures. Final CI: **PASS**, including both test suites, lockfile, syntax, Compose, clean exact-image smoke, contract proof, candidate image registry upload and proof seal. Verified candidate `bac8f48b9e5ab399b3fef6ff4065193ea164b45c`, image `ghcr.io/lgg/mcp-telegram-notifier@sha256:019f0a251c392e29d86b6bbd4fdd0c97e8baa53962f200c7205d7058d214e836`. [Sealed artifact](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50226271015/artifacts/17196180660). Stable tag promotion and master integration remain separate; no real client or provider acceptance is claimed.

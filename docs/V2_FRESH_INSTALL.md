@@ -1,6 +1,6 @@
-# Notifier MCP 2.0 — fresh-install candidate
+# Notifier MCP 2.0 — verified fresh-install candidate
 
-**Development branch only:** this is a description of the new deployment contract, not a released image or an instruction to replace a working 1.x deployment. The verified image digest does not exist until the final candidate and publication gates succeed. See [the progress ledger](server-v2-progress.md) and [the scope](https://github.com/lgg/mcp-telegram-notifier/issues/42).
+**Verified 2.0.0 candidate, clean installation only:** [final CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50226271015) passed. The [sealed artifact](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50226271015/artifacts/17196180660) contains the Docker Compose pinned to the exact tested image. Stable tag promotion and live acceptance are separate; do not in-place replace an existing 1.x installation.
 
 ## Configuration
 
@@ -11,9 +11,15 @@ Create Telegram OIDC credentials in BotFather for the intended application. Regi
 | `PUBLIC_BASE_URL` | Exact public HTTPS origin (no path). Loopback HTTP is allowed only for development. |
 | `TELEGRAM_OIDC_CLIENT_ID` and `TELEGRAM_OIDC_CLIENT_SECRET` | Telegram OIDC credentials, kept private. |
 | `TELEGRAM_OIDC_OWNER_ID` **or** `TELEGRAM_OIDC_OWNER_SUBJECT` | Exactly one selector for the initial owner. Numeric ID is compared only to the independently verified Telegram ID claim, not to an arbitrary OIDC subject, username or browser input. The first matching verified identity is persisted; a different owner is refused on restart. |
-| `NOTIFIER_IMAGE` | Immutable verified GHCR image reference, supplied only after publication. Do not select the 1.x image or a mutable tag. |
+| `NOTIFIER_IMAGE` | Immutable verified GHCR image reference from the sealed candidate. Do not select the 1.x image or a mutable tag. |
 
 Copy `.env.v2.example` to an untracked private environment file. Do not commit credentials. Make a completely new installation with a fresh `notifier-v2-data` volume. The volume holds SQLite, its WAL/SHM files as applicable, the generated credential encryption key and retained media; keep the volume and key together for recovery. No Redis, old password, bot token, destination ID, or previous workspace data is supplied to the new service. A delivery bot is registered through an authenticated MCP tool after login.
+
+The exact verified candidate image reference is:
+
+```text
+ghcr.io/lgg/mcp-telegram-notifier@sha256:019f0a251c392e29d86b6bbd4fdd0c97e8baa53962f200c7205d7058d214e836
+```
 
 For a new Coolify Compose application, select `docker-compose.v2.yml`, configure the new service's HTTPS domain, route internal port 8787, and use the exact verified image digest. The versioned candidate Compose file does not change the existing production deployment pointer. No live deployment is authorized by this branch.
 
@@ -26,7 +32,7 @@ NOTIFIER_IMAGE=notifier-v2-local:dev docker compose \
   -f docker-compose.v2.yml -f docker-compose.v2.build.yml up --build
 ```
 
-This command uses a local test tag; it is not the eventual immutable production reference. The candidate image's runtime copies only the new server and its shared helpers. The default package entrypoint and Dockerfile now select the 2.0 runtime; Redis and its exclusively reachable packages have been removed from the root lockfile. Registry and install validation have not yet been run.
+This command uses a local test tag; it is not the eventual immutable production reference. The candidate image's runtime copies only the new server and its shared helpers. The default package entrypoint and Dockerfile now select the 2.0 runtime; Redis and its exclusively reachable packages have been removed from the root lockfile. Registry lock metadata, npm installation, npm audit and image verification all passed in the final CI.
 
 ## Connect and configure
 
@@ -46,4 +52,4 @@ Private ASR is off by default. If enabled, provide a separately operated Whisper
 
 ## Verification and release
 
-The engineering fixtures and proposed isolated image proof `scripts/verify-v2-server.mjs` use synthetic identities, temporary SQLite, and an injected provider. They never require real credentials or contact Telegram. None has run yet. Final workflow wiring and exact-image proof generation are prepared, but registry publication, verified provenance, publication-policy regression checks and the final full code audit remain pending. A real user/client deployment and live acceptance are separate [#43](https://github.com/lgg/mcp-telegram-notifier/issues/43).
+The engineering fixtures and isolated image proof `scripts/verify-v2-server.mjs` use synthetic identities, temporary SQLite, and an injected provider. They never require real credentials or contact Telegram. [Final CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50226271015) passed 82 server regressions and 12 release-policy regressions, syntax/lockfile/Compose checks, npm audit (0 vulnerabilities), exact image build and MCP contract proof, image upload and verification seal. The stable tag has not yet been promoted. A real user/client deployment and live acceptance are separate [#43](https://github.com/lgg/mcp-telegram-notifier/issues/43).

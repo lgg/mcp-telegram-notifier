@@ -16,7 +16,7 @@ A self-hosted, open-source MCP server for ChatGPT and compatible MCP clients.
 
 </div>
 
-> **Server 2.0.0 development candidate, not released:** [#42](https://github.com/lgg/mcp-telegram-notifier/issues/42) is still in engineering. The final candidate CI, image publication and real-client acceptance have not passed. Do not deploy this branch as production. The old production pointer has not been advanced.
+> **Server 2.0.0 verified candidate:** [Final CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50226271015) passed (82 server and 12 release-policy tests), and the exact tested Docker image was pushed to GHCR. Stable tag promotion/master integration and live acceptance are separate gates; the old production pointer has not been advanced. No GitHub Release.
 
 ## Features
 
@@ -60,11 +60,12 @@ The authorized connection receives its actual catalog. The profile only selects 
 - [Security](docs/SECURITY.md)
 - [Coolify fresh installation](docs/COOLIFY.md)
 - [Engineering ledger](docs/server-v2-progress.md)
+- [Per-tool audit](docs/SERVER_V2_AUDIT.md)
 
 The historical [Android](android/README.md), [Windows](desktop/windows/README.md) and [protocol](protocol/README.md) versions are independent. They have not been adapted or rebuilt for the server 2.0 contract.
 
 ## Contributing
 
-Use the repository's guarded, exact-SHA final-candidate workflow only after all engineering, documentation and audit work is complete. Do not run external Telegram actions with real credentials in automated fixtures. Current application tests are not yet run for 2.0; see the ledger rather than relying on historical 1.x verification.
+Use the repository's guarded, exact-SHA final-candidate workflow only after all engineering, documentation and audit work is complete. Do not run external Telegram actions with real credentials in automated fixtures. The exact 2.0.0 server candidate passed final CI; see the engineering ledger and verified artifact rather than relying on historical 1.x verification.
 
 License: [MIT](LICENSE).

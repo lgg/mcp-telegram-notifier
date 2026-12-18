@@ -1,4 +1,14 @@
-# Server 2.0 implementation ledger — draft, not deployable
+# Server 2.0 implementation ledger — verified candidate
+
+## Current gate status (2026-12-18)
+
+- **Final static engineering audit complete** — [all 48 tool declarations](SERVER_V2_AUDIT.md).
+- **Final candidate CI PASS** — [run 50226271015](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50226271015), actor `lgg`, exact source `bac8f48b9e5ab399b3fef6ff4065193ea164b45c`, tree `6c6f128acff1e5bf1d1188299ceb48cdf44bab5e`.
+- **94 tests passed**: 82 server/shared regressions + 12 release orchestration regressions, no failures or skips in either suite. Registry lock validated (95 packages), npm ci, npm audit (0 vulnerabilities), syntax, Cloud and Local Compose contract, one exact-image build, clean startup and SDK MCP contract verification, registry push and seal all succeeded. Android/Windows jobs skipped as intended.
+- **Verified candidate Docker image**: `ghcr.io/lgg/mcp-telegram-notifier@sha256:019f0a251c392e29d86b6bbd4fdd0c97e8baa53962f200c7205d7058d214e836`. Server input digest `291a0f33d57188054c01a343476564f545d88e29345f345a8c88f9c73b2fa507`; proof contract digest `7d838e5f1fa794909167e9dd5d99b953c60b733e32e5857cee0d7c32688037fb`.
+- [Sealed exact-image artifact](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50226271015/artifacts/17196180660) (ID 17196180660) contains the checked source/image manifest and immutable fresh-install Compose.
+- **Pending**: merge after verifying the actual old deployment watch boundary; Docker-only stable tag promotion; real client and fresh deployment #43. No GitHub Release, no production deployment.
+- The remainder of this file records chronological implementation notes. Prior NOT RUN/partial statements describe the state before this final CI; they are not current gate status.
 
 Canonical scope: [#42](https://github.com/lgg/mcp-telegram-notifier/issues/42).
 Live deployment/client acceptance: [#43](https://github.com/lgg/mcp-telegram-notifier/issues/43).

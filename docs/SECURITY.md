@@ -8,4 +8,4 @@
 - No bundled paid/cloud speech recognizer. An explicitly configured private endpoint receives selected retained audio only on a requested transcription. Avoid enabling plaintext HTTP except for an intentionally isolated operator network.
 - HTTPS public origin, dynamic exact workspace/global browser origins, least-privilege credential exposure and no trust in arbitrary forwarded host headers. The development loopback HTTP exception is not a production recommendation.
 
-This is the intended candidate contract, not a security certification. Final cross-cutting audit and synthetic CI are pending; see [engineering status](server-v2-progress.md).
+This is not a security certification. Static cross-cutting audit and [final synthetic CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50226271015) completed (including zero npm audit vulnerabilities and the history secret-scan); live security and provider/client acceptance are separate; see [engineering status](server-v2-progress.md).
