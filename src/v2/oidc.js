@@ -20,7 +20,7 @@ export function verifiedIdentity(payload,nonce,clientId) {
   // equate an arbitrary OIDC subject with a Bot API chat identifier.
   const claim=payload.id;
   const telegramId=typeof claim==="number"&&Number.isSafeInteger(claim)&&claim>0?String(claim):
-    typeof claim==="string"&&/^\d+$/.test(claim)?claim:null;
+    typeof claim==="string"&&/^[1-9]\d*$/.test(claim)&&Number.isSafeInteger(Number(claim))?claim:null;
   return {sub:payload.sub,telegramId};
 }
 function cookieName(state) { return "notifier_login_"+state; }

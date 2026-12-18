@@ -204,3 +204,46 @@ test("owner diagnostics attribute actual indexed bytes without content, report o
   assert.equal(after.orphan_reconciliation.startup_removed_files,1);
   assert.equal(after.workspaces,undefined);
 });
+
+test("corrupted spool cannot be delivered; short reads never produce a stalled cursor",async t=>{
+  const f=await fixture(t);
+  const bot=f.store.reserveBot(f.c1,{providerId:"555",username:"sample_bot",name:"Sample",provider:"cloud",token:"555:fixture"});
+  f.store.run("UPDATE bots SET state='active' WHERE id=?",bot.id);
+  f.store.observe(f.store.bot(f.c1,bot.id),{chatId:"101",kind:"private",actorId:"101",available:true});
+  const destination=f.store.createDestination(f.c1,bot.id,{name:"Personal",chatId:"101"});
+  let sends=0;
+  const api={upload:async()=>{sends++;return {message_id:123,chat:{id:101}};}};
+  f.media.api=api;
+  const telegram=new TelegramService({store:f.store,api,baseUrl:"https://notifier.example.test"});
+  const bytes=Buffer.from("original");
+  const spool=()=>f.media.spool({connectionId:f.c1,direction:"out",destinationId:destination,filename:"file.bin",mime:"application/octet-stream",source:Readable.from([bytes]),expected:bytes.length});
+  const first=await spool();
+  await writeFile(first.path,Buffer.from("modified"));
+  await assert.rejects(f.media.deliverSpool(f.c1,first.id,destination,telegram),/integrity/);
+  assert.equal(sends,0);assert.equal(f.store.one("SELECT 1 FROM media WHERE id=?",first.id),null);
+  const second=await spool();
+  await writeFile(second.path,Buffer.from("x"));
+  await assert.rejects(f.media.chunk(f.c1,second.id,1),/integrity/);
+  await assert.rejects(f.media.spool({connectionId:f.c1,direction:"out",filename:"empty",source:Readable.from([])}),/empty/);
+});
+
+test("native attachment fetch rejects partial and encoded responses before delivery",async t=>{
+  const f=await fixture(t);
+  const bot=f.store.reserveBot(f.c1,{providerId:"555",username:"sample_bot",name:"Sample",provider:"cloud",token:"555:fixture"});
+  f.store.run("UPDATE bots SET state='active' WHERE id=?",bot.id);
+  f.store.observe(f.store.bot(f.c1,bot.id),{chatId:"101",kind:"private",actorId:"101",available:true});
+  const destination=f.store.createDestination(f.c1,bot.id,{name:"Personal",chatId:"101"});
+  let sends=0;
+  const api={upload:async()=>{sends++;return {message_id:123,chat:{id:101}};}};
+  f.media.api=api;
+  const telegram=new TelegramService({store:f.store,api,baseUrl:"https://notifier.example.test"});
+  const args={destination,file:{file_id:"fixture",file_name:"fixture.bin",download_url:"https://files.oaiusercontent.com/fixture"}};
+  for(const [status,headers] of [[206,{"content-length":"3"}],[200,{"content-encoding":"gzip"}],[200,{"content-length":"8"}],[200,{"content-length":"50000001"}]]){
+    f.media.fetch=async()=>new Response("abc",{status,headers});
+    await assert.rejects(f.media.nativeOutbound(f.c1,args,telegram));
+  }
+  assert.equal(sends,0);assert.equal(f.store.one("SELECT count(*) AS n FROM media").n,0);
+  f.media.fetch=async()=>new Response("abc",{headers:{"content-length":"3"}});
+  assert.equal((await f.media.nativeOutbound(f.c1,args,telegram)).ok,true);
+  assert.equal(sends,1);
+});

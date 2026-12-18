@@ -36,6 +36,12 @@ test("clean server initializes before any delivery bot, OAuth discovery and work
   assert.equal(wrongOrigin.status,403);
   const allowed=await fetch(url+"/.well-known/oauth-authorization-server",{headers:{origin}});
   assert.equal(allowed.headers.get("access-control-allow-origin"),origin);
+  for(const trusted of ["https://chatgpt.com","https://chat.openai.com"]){
+    const response=await fetch(url+"/.well-known/oauth-authorization-server",{headers:{origin:trusted}});
+    assert.equal(response.status,200);assert.equal(response.headers.get("access-control-allow-origin"),trusted);
+  }
+  const spoof=await fetch(url+"/.well-known/oauth-authorization-server",{headers:{origin:"https://chatgpt.com.example.test"}});
+  assert.equal(spoof.status,403);
   const noOrigin=await fetch(url+"/.well-known/oauth-authorization-server");
   assert.notEqual(noOrigin.headers.get("access-control-allow-origin"),"*");
 });

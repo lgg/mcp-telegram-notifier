@@ -1,6 +1,6 @@
 import { randomUUID, createHash } from "node:crypto";
 import { mkdir, stat, statfs, realpath, open, rm, opendir, lstat } from "node:fs/promises";
-import { createReadStream, createWriteStream } from "node:fs";
+import { constants, createReadStream, createWriteStream } from "node:fs";
 import { detectReplyAudio } from "../reply-audio.js";
 import { join, resolve, sep, dirname } from "node:path";
 import { Readable, Transform } from "node:stream";
@@ -71,11 +71,16 @@ export class MediaService {
     if(expected>available)throw new DomainError("storage","Not enough currently available filesystem space: "+available+" bytes available, "+expected+" bytes required.");
   }
   async spool({connectionId,operationId=null,destinationId=null,direction,filename,mime,source,expected=null,maxBytes=null,signal}) {
-    const p=this.store.principal(connectionId);
-    if(operationId)this.store.operation(connectionId,operationId,true);
-    if(expected!==null&&(!Number.isSafeInteger(expected)||expected<0))throw new DomainError("size","Invalid file size.");
-    if(maxBytes!==null&&expected!==null&&expected>maxBytes)throw new DomainError("size","File size "+expected+" exceeds the applicable limit "+maxBytes+" bytes.");
-    try { await this.preflight(expected); } catch(e) { source.destroy?.(); throw e; }
+    let p;
+    try {
+      p=this.store.principal(connectionId);
+      if(operationId)this.store.operation(connectionId,operationId,true);
+      if(expected!==null&&(!Number.isSafeInteger(expected)||expected<0||(direction==="out"&&expected===0)))throw new DomainError("size","Invalid file size.");
+      if(maxBytes!==null&&expected!==null&&expected>maxBytes)throw new DomainError("size","File size "+expected+" exceeds the applicable limit "+maxBytes+" bytes.");
+      await this.preflight(expected);
+      p=this.store.principal(connectionId);
+      if(operationId)this.store.operation(connectionId,operationId,true);
+    } catch(e) { source.destroy?.(); throw e; }
     const id=randomUUID(),path=join(this.directory,id);
     this.store.run("INSERT INTO media(id,workspace_id,operation_id,connection_id,destination_id,path,filename,mime,state,direction) VALUES(?,?,?,?,?,?,?,?,'writing',?)",id,p.workspace_id,operationId,connectionId,destinationId,path,safeUploadName(filename),safeUploadMime(mime),direction);
     const hash=createHash("sha256");let size=0;
@@ -87,7 +92,7 @@ export class MediaService {
         hash.update(chunk);this.writing.get(id).size=size;callback(null,chunk);
       }});
       await pipeline(source,meter,createWriteStream(path,{flags:"wx",mode:0o600}),{signal});
-      if(expected!==null&&size!==expected)throw new DomainError("size","File size differs from its declared size.");
+      if((expected!==null&&size!==expected)||(direction==="out"&&size===0))throw new DomainError("size","File is empty or differs from its declared size.");
       this.store.principal(connectionId);
       if(operationId)this.store.operation(connectionId,operationId,true);
       this.store.run("UPDATE media SET state='retained',size=?,sha256=?,expires_at=? WHERE id=? AND state='writing'",size,hash.digest("hex"),operationId?null:this.store.now()+p.failure_ttl*1000,id);
@@ -132,7 +137,7 @@ export class MediaService {
     this.store.principal(record.connectionId);
     telegram.providerRoute(record.connectionId,record.destination);
     const declared=req.headers["content-length"];
-    if(declared!==undefined&&(!/^\\d+$/.test(declared)||Number(declared)!==record.size))throw new DomainError("size","Content-Length differs from declared upload size.");
+    if(declared!==undefined&&(!/^\d+$/.test(declared)||Number(declared)!==record.size))throw new DomainError("size","Content-Length differs from declared upload size.");
     if(!this.store.consumeRecord("upload",grant))throw new DomainError("not_found","Upload grant already used.");
     const row=await this.spool({connectionId:record.connectionId,direction:"out",destinationId:record.destination,filename:record.filename,mime:record.mime,source:req,expected:record.size,maxBytes:record.maxBytes});
     if(record.sha256&&row.sha256!==record.sha256){this.store.run("UPDATE media SET state='delete' WHERE id=?",row.id);await this.deleteRow(row.id);throw new DomainError("checksum","File SHA-256 does not match.");}
@@ -150,7 +155,7 @@ export class MediaService {
     let response,row;
     try {
       response=await this.fetch(url,{headers:{"accept-encoding":"identity"},redirect:"error",signal:combined});
-      if(!response.ok||!response.body)throw new DomainError("download","Attachment is unavailable or expired.");
+      if(response.status!==200||!response.body)throw new DomainError("download","Attachment is unavailable or expired.");
       if(response.headers.get("content-encoding")&&!["identity"].includes(response.headers.get("content-encoding").toLowerCase()))throw new DomainError("download","Encoded attachment response is unsupported.");
       const expected=lengthHeader(response);
       row=await this.spool({connectionId,direction:"out",destinationId:d.id,filename:filename||file.file_name||"attachment",mime:file.mime_type||response.headers.get("content-type")?.split(";")[0]||"application/octet-stream",source:Readable.fromWeb(response.body),expected,maxBytes:limit,signal:combined});
@@ -173,7 +178,7 @@ export class MediaService {
     }
     const row=this.row(connectionId,id);
     if(destination&&row.destination_id&&this.store.destination(connectionId,destination).id!==row.destination_id)throw new DomainError("conflict","Outbound file is pinned to its original Destination.");
-    const {d,bot,token,route}=telegram.providerRoute(connectionId,row.destination_id||destination);
+    const {d}=telegram.providerRoute(connectionId,row.destination_id||destination);
     if(row.direction!=="out")throw new DomainError("invalid","Only outbound media can be submitted for delivery.");
     if(row.state==="failed"&&!retry)throw new DomainError("retry_required","Delivery was not confirmed. Inspect Telegram before using retry_file_delivery.");
     const spec=this.store.one("SELECT kind,caption FROM outbound_specs WHERE media_id=?",id)||{kind:"document",caption:null};
@@ -182,6 +187,24 @@ export class MediaService {
     if(this.store.run("UPDATE media SET state='sending' WHERE id=? AND state IN ('retained','failed')",row.id).changes!==1)throw new DomainError("busy","Transfer is already active.");
     this.writing.set(row.id,{size:row.size,expected:row.size});
     try {
+      // Check retained bytes before every external attempt, with bounded memory.
+      // Corruption is not a retryable Telegram failure.
+      try {
+        const fd=await open(row.path,constants.O_RDONLY|constants.O_NOFOLLOW);
+        try {
+          const info=await fd.stat(),hash=createHash("sha256");
+          if(!info.isFile()||info.size!==row.size)throw Error("size");
+          for await(const chunk of fd.createReadStream({autoClose:false,signal}))hash.update(chunk);
+          if(hash.digest("hex")!==row.sha256)throw Error("checksum");
+        } finally {await fd.close();}
+      } catch(e) {
+        if(signal?.aborted)throw e;
+        this.store.run("UPDATE media SET state='delete' WHERE id=? AND state='sending'",row.id);
+        await this.deleteRow(row.id);
+        throw new DomainError("integrity","Retained file integrity check failed. Upload the original file again.");
+      }
+      const {bot,token,route}=telegram.providerRoute(connectionId,d.id);
+      if(!this.store.one("SELECT 1 FROM media WHERE id=? AND state='sending'",row.id))throw new DomainError("not_found","File retention ended.");
       const result=await this.api.upload(bot.provider,token,route,{path:row.path,size:row.size,filename:row.filename,mime:row.mime,kind:spec.kind,caption:spec.caption||"",signal});
       if(String(result?.chat?.id)!==String(route.chatId)||!Number.isSafeInteger(result.message_id))throw new ProviderError({definite:false});
       const receipt={ok:true,message_id:result.message_id,transfer_id:row.id};
@@ -194,7 +217,8 @@ export class MediaService {
     } catch(e) {
       const p=this.store.one("SELECT failure_ttl FROM workspaces WHERE id=?",row.workspace_id);
       // The caller must explicitly inspect Telegram and retry a retained spool.
-      this.store.run("UPDATE media SET state='failed',expires_at=? WHERE id=?",this.store.now()+p.failure_ttl*1000,row.id);
+      if(e instanceof DomainError&&e.code==="integrity")throw e;
+      if(p)this.store.run("UPDATE media SET state='failed',expires_at=? WHERE id=? AND state='sending'",this.store.now()+p.failure_ttl*1000,row.id);
       return {ok:false,transfer_id:row.id,delivery_confirmed:false,error:e instanceof ProviderError?e.message:"Delivery was not confirmed.",...(e instanceof ProviderError&&e.retryAfter?{retry_after:e.retryAfter}:{})};
     } finally {this.writing.delete(row.id);}
   }
@@ -233,7 +257,8 @@ export class MediaService {
     let response;
     try {
       response=await this.fetch(url,{headers:{"accept-encoding":"identity"},signal:AbortSignal.any([signal,AbortSignal.timeout(30*60*1000)].filter(Boolean)),redirect:"error"});
-      if(!response.ok||!response.body)throw new DomainError("download","Telegram file download failed.");
+      if(response.status!==200||!response.body)throw new DomainError("download","Telegram file download failed.");
+      if(response.headers.get("content-encoding")&&response.headers.get("content-encoding").toLowerCase()!=="identity")throw new DomainError("download","Encoded Telegram file response is unsupported.");
       const actual=lengthHeader(response);
       if(expected!==null&&actual!==null&&expected!==actual)throw new DomainError("size","Telegram file size changed.");
       return await this.spool({connectionId,operationId,direction:"in",filename:attachment.file_name||parts.at(-1),mime:attachment.mime_type||response.headers.get("content-type")?.split(";")[0],source:Readable.fromWeb(response.body),expected:expected??actual,maxBytes:limit,signal});
@@ -245,11 +270,19 @@ export class MediaService {
   async chunk(connectionId,id,offset=0) {
     const row=this.row(connectionId,id);
     if(!Number.isSafeInteger(offset)||offset<0||offset>row.size)throw new DomainError("invalid","Invalid byte offset.");
-    const fd=await open(row.path,"r");
+    const fd=await open(row.path,constants.O_RDONLY|constants.O_NOFOLLOW);
     try {
+      const info=await fd.stat();
+      if(!info.isFile()||info.size!==row.size)throw new DomainError("integrity","Retained file integrity check failed.");
       const buffer=Buffer.alloc(Math.min(CHUNK_BYTES,row.size-offset));
-      const {bytesRead}=await fd.read(buffer,0,buffer.length,offset);
-      return {...this.publicRow(row),offset,next_offset:offset+bytesRead,eof:offset+bytesRead===row.size,data_base64:buffer.subarray(0,bytesRead).toString("base64")};
+      let read=0;
+      while(read<buffer.length){
+        const {bytesRead}=await fd.read(buffer,read,buffer.length-read,offset+read);
+        if(!bytesRead)throw new DomainError("integrity","Retained file integrity check failed.");
+        read+=bytesRead;
+      }
+      this.row(connectionId,id);
+      return {...this.publicRow(row),offset,next_offset:offset+read,eof:offset+read===row.size,data_base64:buffer.toString("base64")};
     } finally {await fd.close();}
   }
   async nativeReply(connectionId,id,baseUrl,{inline=false,maxBytes=NATIVE_INLINE_BYTES}={}) {
@@ -259,7 +292,7 @@ export class MediaService {
     const reference=reason=>({metadata:{...this.grant(connectionId,id,baseUrl),transport:"download",reason,untrusted:true,inline_budget_bytes:maxBytes,chunk_fallback:true},block:null});
     if(!inline)return reference("reference_requested");
     if(row.size>maxBytes)return reference("inline_response_budget");
-    const fd=await open(row.path,"r");
+    const fd=await open(row.path,constants.O_RDONLY|constants.O_NOFOLLOW);
     let bytes;
     try {
       bytes=Buffer.alloc(row.size);
@@ -285,11 +318,17 @@ export class MediaService {
     const record=this.store.record("media",grant);
     if(!record)throw new DomainError("not_found","Download grant expired.");
     const row=this.row(record.connectionId,record.id);
+    const fd=await open(row.path,constants.O_RDONLY|constants.O_NOFOLLOW);
+    try {
+    const info=await fd.stat();
+    if(!info.isFile()||info.size!==row.size)throw new DomainError("integrity","Retained file integrity check failed.");
+    this.row(record.connectionId,record.id);
     res.setHeader("Content-Type","application/octet-stream");
     res.setHeader("Content-Length",String(row.size));
     res.setHeader("Content-Disposition","attachment; filename*=UTF-8''"+encodeURIComponent(row.filename).replaceAll("'","%27"));
     res.setHeader("Cache-Control","private, no-store");
-    await pipeline(createReadStream(row.path),res);
+    await pipeline(fd.createReadStream({autoClose:false}),res);
+    } finally {await fd.close();}
   }
   async deleteRow(id) {
     const row=this.store.one("SELECT path FROM media WHERE id=? AND state='delete'",id);

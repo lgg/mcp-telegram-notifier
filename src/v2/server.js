@@ -39,7 +39,7 @@ export async function makeApp(config,overrides={}) {
   };
   const oauth=overrides.oauth||new NotifierOAuth({store,baseUrl:config.baseUrl,clientId:config.clientId,clientSecret:config.clientSecret});
   const app=express();app.disable("x-powered-by");
-  const builtins=[config.baseUrl];
+  const builtins=[config.baseUrl,"https://chatgpt.com","https://chat.openai.com"];
   app.use((req,res,next)=>{
     for(const [key,value] of Object.entries(securityHeaders))res.setHeader(key,value);
     const origin=req.headers.origin;
