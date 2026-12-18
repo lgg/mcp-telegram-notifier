@@ -4,7 +4,7 @@ import { mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { Store } from "../src/v2/store.js";
 import { MediaService, NATIVE_INLINE_BYTES } from "../src/v2/media.js";
 import { asrConfig, createPrivateAsr } from "../src/v2/asr.js";
@@ -175,4 +175,32 @@ test("streamed binary delivery remembers confirmed receipts and requires explici
   assert.equal(sends,2);
   await assert.rejects(f.media.deliverSpool(f.c2,file.id,destination,telegram),/not permitted/);
   assert.equal(sends,2);
+});
+
+test("owner diagnostics attribute actual indexed bytes without content, report orphan bytes read-only",async t=>{
+  const f=await fixture(t);
+  const a=await f.media.spool({connectionId:f.c1,direction:"out",filename:"sensitive-example.txt",mime:"text/plain",source:Readable.from([Buffer.alloc(64)]),expected:64});
+  const b=await f.media.spool({connectionId:f.c3,direction:"out",filename:"member-example.txt",mime:"text/plain",source:Readable.from([Buffer.alloc(96)]),expected:96});
+  f.store.run("UPDATE media SET state='failed' WHERE id=?",b.id);
+  const orphan=join(f.media.directory,randomUUID()),unknown=join(f.media.directory,"unrecognized-file");
+  await writeFile(orphan,Buffer.alloc(17));await writeFile(unknown,Buffer.alloc(5));
+  const stats=await f.media.diagnostics(f.c1,true);
+  const owner=f.store.principal(f.c1).workspace_id,member=f.store.principal(f.c3).workspace_id;
+  assert.equal(stats.media_bytes,160);
+  assert.equal(stats.workspaces[owner].bytes,64);assert.equal(stats.workspaces[member].bytes,96);
+  assert.equal(stats.workspaces[member].failed_bytes,96);
+  assert.equal(stats.observed_orphan_bytes,17);
+  assert.equal(stats.orphan_reconciliation.orphan_files,1);
+  assert.equal(stats.unattributed_bytes,null); // unrecognized file is not assigned
+  assert.equal(stats.credential_key_bytes,32);
+  assert.equal(stats.total_managed_bytes,stats.shared_bytes+160+17);
+  assert.equal((await stat(orphan)).size,17);assert.equal((await stat(unknown)).size,5);
+  assert.doesNotMatch(JSON.stringify(stats),/sensitive-example|member-example|unrecognized-file/);
+  await f.media.init(); // fresh startup repairs only canonical unindexed spool files
+  await assert.rejects(stat(orphan),e=>e.code==="ENOENT");
+  assert.equal((await stat(unknown)).size,5);
+  assert.equal((await stat(a.path)).size,64);
+  const after=await f.media.diagnostics(f.c1);
+  assert.equal(after.orphan_reconciliation.startup_removed_files,1);
+  assert.equal(after.workspaces,undefined);
 });

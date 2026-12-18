@@ -1,8 +1,8 @@
 import { randomUUID, createHash } from "node:crypto";
-import { mkdir, stat, statfs, realpath, open, rm } from "node:fs/promises";
+import { mkdir, stat, statfs, realpath, open, rm, opendir, lstat } from "node:fs/promises";
 import { createReadStream, createWriteStream } from "node:fs";
 import { detectReplyAudio } from "../reply-audio.js";
-import { join, resolve, sep } from "node:path";
+import { join, resolve, sep, dirname } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { DomainError, randomToken, encode, decode } from "./store.js";
@@ -38,6 +38,32 @@ export class MediaService {
     this.store.run("UPDATE media SET state='delete' WHERE state='writing'");
     this.store.run("UPDATE media SET state='failed' WHERE state='sending'");
     await this.cleanup();
+    // The spool path is instance-private. At startup there are no live writers.
+    // Only canonical generated file names missing from the index are eligible;
+    // never recurse, follow symlinks or delete unrelated files.
+    this.startupOrphans=await this.scanOrphans({remove:true});
+  }
+  async scanOrphans({remove=false,limit=2048}={}) {
+    const result={entries_scanned:0,complete:true,orphan_bytes:0,orphan_allocated_bytes:0,orphan_files:0,unrecognized_entries:0,failed_removals:0,removed_files:0};
+    try {
+      const dir=await opendir(this.directory);
+      for await(const entry of dir){
+        if(result.entries_scanned>=limit){result.complete=false;break;}
+        result.entries_scanned++;
+        if(!entry.isFile()||!/^\w{8}-\w{4}-\w{4}-\w{4}-\w{12}$/.test(entry.name)||!/^[a-f0-9-]+$/.test(entry.name)){result.unrecognized_entries++;continue;}
+        if(this.store.one("SELECT 1 FROM media WHERE id=?",entry.name))continue;
+        const path=join(this.directory,entry.name);
+        let info;
+        try{info=await lstat(path);}catch(e){if(e.code!=="ENOENT")result.complete=false;continue;}
+        if(!info.isFile()||info.isSymbolicLink()){result.unrecognized_entries++;continue;}
+        result.orphan_files++;result.orphan_bytes+=info.size;result.orphan_allocated_bytes+=Number(info.blocks||0)*512;
+        if(remove){
+          try{await rm(path);result.removed_files++;}
+          catch(e){if(e.code!=="ENOENT")result.failed_removals++;}
+        }
+      }
+    }catch{result.complete=false;}
+    return result;
   }
   async preflight(expected) {
     if(expected===null||expected===undefined)return;
@@ -278,22 +304,52 @@ export class MediaService {
   }
   async diagnostics(connectionId,expanded=false) {
     this.store.requireOwner(connectionId);
-    const fs=await this.statfs(this.directory);
-    const stats={available_bytes:availableBytes(fs),total_bytes:Number(fs.blocks)*Number(fs.bsize),approximate:true,as_of:new Date(this.store.now()).toISOString(),database_bytes:0,media_bytes:0,unattributed_bytes:null};
-    for(const suffix of ["","-wal","-shm"])try{stats.database_bytes+=(await stat(this.store.path+suffix)).size;}catch(e){if(e.code!=="ENOENT")stats.approximate=true;}
+    const fs=await this.statfs(this.directory),now=this.store.now();
+    const stats={available_bytes:availableBytes(fs),total_bytes:Number(fs.blocks)*Number(fs.bsize),approximate:true,as_of:new Date(now).toISOString(),database_bytes:0,credential_key_bytes:0,media_bytes:0,allocated_managed_bytes:0,unattributed_bytes:null};
+    const addShared=async(path,category)=>{
+      try{const info=await lstat(path);if(info.isFile()){stats[category]+=info.size;stats.allocated_managed_bytes+=Number(info.blocks||0)*512;}}
+      catch(e){if(e.code!=="ENOENT")stats.metadata_read_error=true;}
+    };
+    for(const suffix of ["","-wal","-shm"])await addShared(this.store.path+suffix,"database_bytes");
+    if(this.store.path!==":memory:")await addShared(join(dirname(this.store.path),"credential.key"),"credential_key_bytes");
     const workspaces={};
-    for(const row of this.store.all("SELECT id,workspace_id,path,state,direction,operation_id FROM media")) {
-      const group=workspaces[row.workspace_id]||={bytes:0,incoming_bytes:0,outgoing_bytes:0,failed_bytes:0,expired_candidate_bytes:0,active_transfers:0,estimated_final_bytes:0};
-      let size=0;
-      try{if(row.path===join(this.directory,row.id))size=(await stat(row.path)).size;}catch(e){if(e.code!=="ENOENT")stats.approximate=true;}
-      group.bytes+=size;stats.media_bytes+=size;
-      group[row.direction==="in"?"incoming_bytes":"outgoing_bytes"]+=size;
-      if(row.state==="failed")group.failed_bytes+=size;
-      if(row.state==="delete")group.expired_candidate_bytes+=size;
-      if(["writing","sending"].includes(row.state)){group.active_transfers++;group.estimated_final_bytes+=this.writing.get(row.id)?.expected??0;}
+    const makeGroup=()=>({bytes:0,allocated_bytes:0,incoming_bytes:0,outgoing_bytes:0,failed_bytes:0,expired_candidate_bytes:0,pending_unread_bytes:0,active_reply_bytes:0,active_transfers:0,active_written_bytes:0,estimated_final_bytes:0,unknown_estimates:0,missing_indexed_files:0});
+    const totals=makeGroup();
+    for(const row of this.store.all("SELECT m.id,m.workspace_id,m.path,m.state,m.direction,m.expires_at,o.state AS request_state,o.retain_until,o.acknowledged_at FROM media m LEFT JOIN operations o ON o.id=m.operation_id")) {
+      const group=workspaces[row.workspace_id]||=makeGroup();
+      let size=0,allocated=0,missing=false;
+      try{
+        if(row.path!==join(this.directory,row.id))throw Error("Invalid index path.");
+        const info=await lstat(row.path);
+        if(!info.isFile())throw Error("Invalid indexed file.");
+        size=info.size;allocated=Number(info.blocks||0)*512;
+      }catch{missing=true;}
+      const eligible=row.state==="delete"||(row.expires_at!==null&&row.expires_at<=now)||(row.retain_until!==null&&row.retain_until<=now)||row.acknowledged_at!==null;
+      for(const target of [group,totals]){
+        target.bytes+=size;target.allocated_bytes+=allocated;
+        target[row.direction==="in"?"incoming_bytes":"outgoing_bytes"]+=size;
+        if(missing)target.missing_indexed_files++;
+        if(row.state==="failed")target.failed_bytes+=size;
+        if(eligible)target.expired_candidate_bytes+=size;
+        if(row.direction==="in"&&row.request_state==="active"&&!eligible)target.active_reply_bytes+=size;
+        if(row.direction==="in"&&row.request_state&&row.request_state!=="active"&&!eligible)target.pending_unread_bytes+=size;
+        if(["writing","sending"].includes(row.state)){
+          target.active_transfers++;target.active_written_bytes+=size;
+          const estimate=this.writing.get(row.id)?.expected;
+          if(estimate==null)target.unknown_estimates++;else target.estimated_final_bytes+=estimate;
+        }
+      }
     }
-    stats.total_managed_bytes=stats.database_bytes+stats.media_bytes;
-    stats.orphan_reconciliation="not scanned; indexed managed media only";
+    const orphans=await this.scanOrphans();
+    stats.media_bytes=totals.bytes;
+    stats.unattributed_bytes=orphans.complete&&orphans.unrecognized_entries===0?orphans.orphan_bytes:null;
+    stats.observed_orphan_bytes=orphans.orphan_bytes;
+    stats.total_managed_bytes=stats.database_bytes+stats.credential_key_bytes+stats.media_bytes+orphans.orphan_bytes;
+    stats.allocated_managed_bytes+=totals.allocated_bytes+orphans.orphan_allocated_bytes;
+    stats.shared_bytes=stats.database_bytes+stats.credential_key_bytes;
+    stats.categories=totals;
+    stats.orphan_reconciliation={...orphans,scan_limit:2048,read_only:true,...(this.startupOrphans?{startup_removed_files:this.startupOrphans.removed_files,startup_failed_removals:this.startupOrphans.failed_removals,startup_scan_complete:this.startupOrphans.complete}:{})};
+    if(this.localFilesRoot)stats.local_provider_storage="separately managed; no per-workspace attribution or promise of cleanup";
     if(expanded)stats.workspaces=workspaces;
     return stats;
   }
