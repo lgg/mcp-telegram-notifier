@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { Store } from "../src/v2/store.js";
 import { InteractiveService } from "../src/v2/interactive.js";
+import { ProviderError } from "../src/v2/telegram.js";
 
 function fixture(t) {
   const store=new Store({path:":memory:",ownerSubject:"owner"});t.after(()=>store.close());
@@ -96,4 +97,79 @@ test("group all-participant collection discloses AI transfer and separates contr
   assert.equal(f.store.operation(f.c1,req.id).state,"active");
   await f.hook({callback_query:{id:"query2",from:{id:101,is_bot:false},message:group(Number(card)),data:"n2:"+req.id+":finish"}});
   assert.equal(f.store.operation(f.c1,req.id).state,"finished");
+});
+
+test("request-specific guest opt-in is private, scoped, reply-bound and immediately revoked",async t=>{
+  const f=fixture(t);
+  const a=await f.dispatcher.create(f.c1,{type:"collect",prompt:"Shared material"});
+  const invite=f.store.invite(f.c1,{kind:"request",operationId:a.id,canControl:false});
+  f.store.identity({sub:"guest",telegramId:"202"},invite.token);
+  const b=await f.dispatcher.create(f.c2,{type:"confirm",prompt:"Unrelated private prompt"});
+  const guest=(id,text,extra={})=>message(id,text,{chat:{id:202,type:"private"},from:{id:202,is_bot:false},...extra});
+  await f.hook({message:guest(200,"/start")});
+  const deliveries=f.calls.filter(x=>x.method==="sendMessage"&&x.payload.chat_id==="202");
+  assert.equal(deliveries.length,1);
+  assert.match(deliveries[0].payload.text,/Shared material/);
+  assert.deepEqual(deliveries[0].payload.reply_markup.inline_keyboard,[]);
+  const card=f.store.one("SELECT card_id FROM guest_cards WHERE operation_id=? AND chat_id=?",a.id,"202").card_id;
+  await f.hook({message:guest(201,"/start")});
+  assert.equal(f.calls.filter(x=>x.method==="sendMessage"&&x.payload.chat_id==="202").length,1);
+  await f.hook({message:guest(202,"Not a reply")});
+  await f.hook({message:guest(203,"Scoped contribution",{reply_to_message:{message_id:Number(card)}})});
+  assert.equal(f.store.parts(f.c1,a.id).length,1);
+  assert.equal(f.store.parts(f.c2,b.id).length,0);
+  await f.hook({callback_query:{id:"query",message:guest(Number(card),""),from:{id:202,is_bot:false},data:"n2:"+a.id+":finish"}});
+  assert.equal(f.store.operation(f.c1,a.id).state,"active");
+  f.store.revokeInvite(f.c1,invite.inviteId);
+  await f.hook({message:guest(204,"Revoked",{reply_to_message:{message_id:Number(card)}})});
+  assert.equal(f.store.parts(f.c1,a.id).length,1);
+  await f.dispatcher.maintenance();
+  assert.ok(f.calls.some(x=>x.method==="editMessageText"&&x.payload.chat_id==="202"&&x.payload.text==="Request unavailable."));
+});
+
+test("temporary enrolled guest can control only that bot's requests during the grant",async t=>{
+  const f=fixture(t);
+  const invite=f.store.invite(f.c1,{kind:"temporary",botId:f.b.id,duration:600,canControl:true});
+  f.store.identity({sub:"temporary",telegramId:"202"},invite.token);
+  const guest=(id,text)=>message(id,text,{chat:{id:202,type:"private"},from:{id:202,is_bot:false}});
+  await f.hook({message:guest(99,"/start")});
+  const a=await f.dispatcher.create(f.c1,{type:"confirm",prompt:"Review"});
+  const row=f.store.one("SELECT card_id FROM guest_cards WHERE operation_id=? AND chat_id=?",a.id,"202");
+  assert.ok(row.card_id);
+  await f.hook({callback_query:{id:"query",message:guest(Number(row.card_id),""),from:{id:202,is_bot:false},data:"n2:"+a.id+":approve"}});
+  assert.equal(f.store.operation(f.c1,a.id).state,"approved");
+});
+
+test("terminal card edit can be retried durably after a provider failure",async t=>{
+  const f=fixture(t);
+  const a=await f.dispatcher.create(f.c1,{type:"confirm",prompt:"Retry presentation"});
+  const original=f.dispatcher.api.call;
+  let fail=true;
+  f.dispatcher.api.call=async (...args)=>{
+    if(args[2]==="editMessageText"&&fail)throw new ProviderError({definite:false});
+    return original(...args);
+  };
+  await f.dispatcher.cancel(f.c1,a.id);
+  assert.equal(f.store.operation(f.c1,a.id).state,"cancelled");
+  assert.ok(f.store.one("SELECT 1 FROM presentation_queue WHERE operation_id=?",a.id));
+  fail=false;
+  await f.dispatcher.maintenance();
+  assert.equal(f.store.one("SELECT 1 FROM presentation_queue WHERE operation_id=?",a.id),null);
+  assert.ok(f.calls.some(x=>x.method==="editMessageText"&&x.payload.text.includes("cancelled")));
+});
+
+test("incremental pages neither drop nor duplicate reply revisions",async t=>{
+  const f=fixture(t);
+  const a=await f.dispatcher.create(f.c1,{type:"collect",prompt:"Many parts"});
+  for(let i=1;i<=6;i++)f.store.appendPart(a.id,"part:"+i,{text:String(i)});
+  const first=await f.dispatcher.wait(f.c1,a.id,{limit:2});
+  assert.deepEqual(first.parts.map(p=>p.revision),[1,2]);
+  assert.equal(first.has_more,true);
+  const second=f.store.partsPage(f.c1,a.id,first.next_revision,3);
+  assert.deepEqual(second.parts.map(p=>p.revision),[3,4,5]);
+  const final=f.store.partsPage(f.c1,a.id,second.next_revision,3);
+  assert.deepEqual(final.parts.map(p=>p.revision),[6]);
+  assert.equal(final.has_more,false);
+  assert.throws(()=>f.store.partsPage(f.c2,a.id),/not permitted/);
+  assert.throws(()=>f.store.partsPage(f.c1,a.id,0,101),/Invalid reply page/);
 });

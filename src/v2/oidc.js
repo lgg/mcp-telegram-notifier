@@ -88,6 +88,6 @@ export class TelegramOidc {
 export function loginFailure(res) {
   res.status(403).type("html").send("<!doctype html><meta charset=utf-8><title>Login not completed</title><h1>Login not completed</h1><p>Restart authorization in your MCP client, using a valid invitation if required.</p>");
 }
-export function enrolled(res, guest=false) {
-  res.status(200).type("html").send("<!doctype html><meta charset=utf-8><title>Telegram identity verified</title><h1>Telegram identity verified</h1><p>"+escapeHtml(guest?"Guest invitation accepted. Return to the Telegram conversation.":"Account enrolled. Return to your MCP client to connect.")+"</p>");
+export function enrolled(res, guest=false,botUsername=null) {
+  res.status(200).type("html").send("<!doctype html><meta charset=utf-8><title>Telegram identity verified</title><h1>Telegram identity verified</h1><p>"+escapeHtml(guest?"Guest invitation accepted. Open the bot and press Start to receive your authorized request cards.":"Account enrolled. Return to your MCP client to connect.")+"</p>"+(guest&&/^[A-Za-z0-9_]{5,32}$/.test(botUsername||"")?'<p><a href="https://t.me/'+escapeHtml(botUsername)+'">Open Telegram bot</a></p>':""));
 }

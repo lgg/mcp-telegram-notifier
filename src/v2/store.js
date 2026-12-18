@@ -191,7 +191,7 @@ export class Store {
     return this.all("SELECT digest AS id,kind,expires_at,accepted_at,revoked_at,operation_id,bot_id,duration,can_control FROM invites WHERE workspace_id=?",p.workspace_id);
   }
   guestAllowed(workspaceId, telegramId, operationId, botId, control=false) {
-    const op=this.one("SELECT o.route FROM operations o JOIN connections c ON c.id=o.connection_id JOIN workspaces w ON w.id=o.workspace_id WHERE o.id=? AND o.workspace_id=? AND o.state='active' AND o.expires_at>? AND c.revoked_at IS NULL AND w.status='active'",operationId,workspaceId,this.now());
+    const op=this.one("SELECT o.route FROM operations o JOIN connections c ON c.id=o.connection_id JOIN workspaces w ON w.id=o.workspace_id JOIN destinations d ON d.id=o.destination_id WHERE d.available=1 AND o.id=? AND o.workspace_id=? AND o.state='active' AND o.expires_at>? AND c.revoked_at IS NULL AND w.status='active'",operationId,workspaceId,this.now());
     if(!op||decode(op.route).botId!==botId) return false;
     return Boolean(this.one("SELECT id FROM guests WHERE workspace_id=? AND telegram_id=? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?) AND (operation_id=? OR (operation_id IS NULL AND bot_id=?)) AND (?=0 OR can_control=1)",workspaceId,telegramId,this.now(),operationId,botId,Number(control)));
   }
@@ -433,6 +433,14 @@ export class Store {
     const row=this.operation(connectionId,operationId);
     if(row.acknowledged_at!==null||(row.retain_until!==null&&row.retain_until<=this.now())) return [];
     return this.all("SELECT id,revision,data,created_at FROM parts WHERE operation_id=? AND revision>? ORDER BY revision",operationId,after).map(r=>({...r,data:decode(r.data)}));
+  }
+  partsPage(connectionId,operationId,after=0,limit=50) {
+    if(!Number.isSafeInteger(after)||after<0||!Number.isSafeInteger(limit)||limit<1||limit>100)throw new DomainError("invalid","Invalid reply page.");
+    const row=this.operation(connectionId,operationId);
+    if(row.acknowledged_at!==null||(row.retain_until!==null&&row.retain_until<=this.now()))return {parts:[],next_revision:after,has_more:false};
+    const rows=this.all("SELECT id,revision,data,created_at FROM parts WHERE operation_id=? AND revision>? ORDER BY revision LIMIT ?",operationId,after,limit+1);
+    const has_more=rows.length>limit,parts=rows.slice(0,limit).map(r=>({...r,data:decode(r.data)}));
+    return {parts,next_revision:parts.at(-1)?.revision??after,has_more};
   }
   part(connectionId,operationId,partId) {
     const row=this.operation(connectionId,operationId);

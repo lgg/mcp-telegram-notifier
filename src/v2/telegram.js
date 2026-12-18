@@ -111,6 +111,7 @@ export class TelegramService {
       return {cancelled:count};
     });
     if(result.confirmationRequired)return result;
+    await this.beforeBotRemoval?.(botId);
     const webhook=await this.api.call(bot.provider,token,"getWebhookInfo");
     if(webhook.url===this.webhookUrl(botId)) {
       if(await this.api.call(bot.provider,token,"deleteWebhook",{drop_pending_updates:false})!==true)throw new ProviderError({definite:false});

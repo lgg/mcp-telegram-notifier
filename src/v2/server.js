@@ -28,6 +28,13 @@ export async function makeApp(config,overrides={}) {
   const media=overrides.media||new MediaService({store,api,directory:join(config.directory,"media"),localFilesRoot:config.localFilesRoot});
   await media.init();
   const interactive=new InteractiveService({store,api,media});
+  // Existing interactive controls must display the new process's actual wait state.
+  store.run("INSERT OR IGNORE INTO presentation_queue(operation_id) SELECT id FROM operations WHERE state='active' AND card_id IS NOT NULL");
+  telegram.beforeBotRemoval=async botId=>{
+    for(const row of store.all("SELECT operation_id AS id FROM presentation_queue q JOIN operations o ON o.id=q.operation_id WHERE json_extract(o.route,'$.botId')=?",botId)){
+      interactive.signal(row.id);await interactive.reconcile(row.id);
+    }
+  };
   const oauth=overrides.oauth||new NotifierOAuth({store,baseUrl:config.baseUrl,clientId:config.clientId,clientSecret:config.clientSecret});
   const app=express();app.disable("x-powered-by");
   const builtins=[config.baseUrl];
@@ -119,6 +126,7 @@ export async function startV2(config=configFromEnv()) {
   const server=createServer({headersTimeout:15000,requestTimeout:30*60*1000},services.app);
   const maintenance=setInterval(()=>{void services.interactive.maintenance().catch(()=>{});},60000);
   maintenance.unref();
+  void services.interactive.maintenance().catch(()=>{});
   await new Promise((resolve,reject)=>{server.once("error",reject);server.listen(config.port,config.host,resolve);});
   return {...services,server,async close(){
     clearInterval(maintenance);

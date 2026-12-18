@@ -77,6 +77,22 @@ CREATE TABLE IF NOT EXISTS operations (
 CREATE UNIQUE INDEX IF NOT EXISTS free_capture ON operations(capture_key) WHERE state='active' AND capture_key IS NOT NULL;
 CREATE INDEX IF NOT EXISTS operation_expiry ON operations(state,expires_at,retain_until);
 CREATE INDEX IF NOT EXISTS operation_inbox ON operations(connection_id,acknowledged_at,state);
+CREATE TABLE IF NOT EXISTS presentation_queue (
+ operation_id TEXT PRIMARY KEY REFERENCES operations(id) ON DELETE CASCADE
+) STRICT;
+CREATE TABLE IF NOT EXISTS guest_chats (
+ bot_id TEXT NOT NULL REFERENCES bots(id) ON DELETE CASCADE,
+ chat_id TEXT NOT NULL, PRIMARY KEY(bot_id,chat_id)
+) STRICT;
+CREATE TABLE IF NOT EXISTS guest_cards (
+ operation_id TEXT NOT NULL REFERENCES operations(id) ON DELETE CASCADE,
+ chat_id TEXT NOT NULL, card_id TEXT, closed INTEGER NOT NULL DEFAULT 0,
+ PRIMARY KEY(operation_id,chat_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS guest_card_chat ON guest_cards(chat_id,closed);
+CREATE TRIGGER IF NOT EXISTS operation_terminal_presentation
+ AFTER UPDATE OF state ON operations WHEN OLD.state='active' AND NEW.state!='active'
+ BEGIN INSERT OR IGNORE INTO presentation_queue(operation_id) VALUES(NEW.id); END;
 CREATE TABLE IF NOT EXISTS parts (
  id TEXT PRIMARY KEY, operation_id TEXT NOT NULL REFERENCES operations(id) ON DELETE CASCADE,
  revision INTEGER NOT NULL, provider_key TEXT NOT NULL, data TEXT NOT NULL,

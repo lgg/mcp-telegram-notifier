@@ -62,7 +62,10 @@ export class NotifierOAuth {
       const {identity,context}=await this.oidc.callbackIdentity(req,res);
       if(context.kind==="invite") {
         const result=this.store.identity(identity,context.token);
-        return enrolled(res,Boolean(result.guest));
+        const guest=result.guest?this.store.one("SELECT g.bot_id,o.route FROM guests g LEFT JOIN operations o ON o.id=g.operation_id WHERE g.id=?",result.guest):null;
+        const botId=guest?.bot_id||(guest?.route?JSON.parse(guest.route).botId:null);
+        const username=botId?this.store.one("SELECT username FROM bots WHERE id=?",botId)?.username:null;
+        return enrolled(res,Boolean(result.guest),username);
       }
       if(context.kind!=="authorize")throw new DomainError("invalid","Invalid authorization context.");
       const client=await this.clientsStore.getClient(context.clientId);
