@@ -2,6 +2,8 @@
 
 ## Server 2.0.0
 
+- Deployment-only Local API correction: use version 10.5 instead of 10.1, which rejected the configured upstream `--files-dir` option. Both Compose variants updated; a dedicated GitHub-hosted smoke checks the actual sidecar CLI and starts the unchanged verified Notifier image without rebuilding or registering bots.
+
 - Fresh SQLite workspace/connection model, Telegram OIDC and per-connection MCP OAuth grants; no legacy Redis migration or shared password.
 - Named delivery bots and destinations, scoped guests, durable interactive requests, incremental reply pages and terminal presentation reconciliation.
 - Streamed media and native image/audio replies, scoped binary fallback, optional private ASR, and safe delivery receipts/retry semantics.

@@ -28,7 +28,8 @@ services:
       REPLY_ASR_TIMEOUT_MS: ${REPLY_ASR_TIMEOUT_MS:-60000}
       REPLY_ASR_BEARER_TOKEN: ${REPLY_ASR_BEARER_TOKEN:-}
   telegram-bot-api:
-    image: aiogram/telegram-bot-api:10.1
+    # --files-dir requires the newer upstream binary; 10.1 rejects it.
+    image: aiogram/telegram-bot-api:10.5
     restart: unless-stopped
     environment:
       TELEGRAM_API_ID: ${TELEGRAM_API_ID:?Set TELEGRAM_API_ID for the optional local service}
