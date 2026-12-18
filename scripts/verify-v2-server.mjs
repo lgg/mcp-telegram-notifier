@@ -64,8 +64,16 @@ try{
   const submitConsent=headers=>fetch(origin+"/oauth/consent",{method:"POST",headers,body:new URLSearchParams({state:consentState,decision:"deny",profile:"chatgpt"}),redirect:"manual"});
   for(const headers of [{origin:"null",cookie:consentCookie},{origin:"https://chatgpt.com",cookie:consentCookie},{origin:baseUrl},{cookie:consentCookie},{origin:baseUrl,cookie:consentCookie,"sec-fetch-site":"cross-site"}])assert.equal((await submitConsent(headers)).status,403);
   const consentResponse=await submitConsent({origin:baseUrl,cookie:consentCookie,"sec-fetch-site":"same-origin"});
-  assert.equal(consentResponse.status,303);assert.equal(consentResponse.headers.get("referrer-policy"),"no-referrer");
-  assert.equal(new URL(consentResponse.headers.get("location")).searchParams.get("error"),"access_denied");
+  assert.equal(consentResponse.status,200);assert.equal(consentResponse.headers.get("referrer-policy"),"no-referrer");
+  assert.equal(consentResponse.headers.get("cache-control"),"no-store");
+  assert.match(consentPage.headers.get("content-security-policy"),/form-action 'self'$/);
+  assert.match(consentResponse.headers.get("content-security-policy"),/form-action 'none'/);
+  const handoffPage=await consentResponse.text(),handoffNonce=/<script nonce="([A-Za-z0-9_-]+)">/.exec(handoffPage)?.[1];
+  assert.ok(handoffNonce);assert.ok(consentResponse.headers.get("content-security-policy").includes("'nonce-"+handoffNonce+"'"));
+  const href=/id="continue" rel="noreferrer" href="([^"]+)"/.exec(handoffPage)?.[1];assert.ok(href);
+  const handoffTarget=new URL(href.replaceAll("&amp;","&"));
+  assert.equal(handoffTarget.origin+handoffTarget.pathname,cimdRedirect);
+  assert.equal(handoffTarget.searchParams.get("error"),"access_denied");
   assert.equal((await submitConsent({origin:baseUrl,cookie:consentCookie})).status,403);
   const owner=store.identity({sub:"fixture-owner",telegramId:"101"}).workspace;
   const first=store.createConnection(owner.id,"fixture-client-a","chatgpt");
@@ -159,7 +167,7 @@ try{
   const throttled=await call(ca,"send_message",{text:"Synthetic 429"},true);
   assert.equal(throttled.content.length,1);assert.equal(throttled.structuredContent,undefined);
   assert.deepEqual(JSON.parse(throttled.content[0].text),{ok:false,error:"Too many requests",provider_code:429,delivery_confirmed:false,retry_after:7});
-  console.log(JSON.stringify({server_info:SERVER_INFO,metadata_bytes:metadataBytes,compact_error_contract:true,cimd_public_interop:true,consent_origin_interop:true,contract:"notifier-v2",version:health.version,provider_fixture_calls:calls.length,tools_chatgpt:catalog.tools.length,tools_universal:universal.tools.length,profile_catalogs:catalogs,synthetic_native_audio:true,clean_start:true,connection_isolation:true,concurrent_sends:12,idempotent_replay:true}));
+  console.log(JSON.stringify({server_info:SERVER_INFO,metadata_bytes:metadataBytes,compact_error_contract:true,cimd_public_interop:true,consent_origin_interop:true,consent_handoff_interop:true,contract:"notifier-v2",version:health.version,provider_fixture_calls:calls.length,tools_chatgpt:catalog.tools.length,tools_universal:universal.tools.length,profile_catalogs:catalogs,synthetic_native_audio:true,clean_start:true,connection_isolation:true,concurrent_sends:12,idempotent_replay:true}));
 }finally{
   await Promise.allSettled(clients.map(c=>c.close()));
   if(listener){listener.closeAllConnections();await new Promise(resolve=>listener.close(resolve));}
