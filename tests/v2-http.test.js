@@ -86,3 +86,35 @@ test("clean server initializes before any delivery bot, OAuth discovery and work
   assert.equal(new URL((await noOrigin.clone().json()).token_endpoint).origin,configs.baseUrl);
   assert.notEqual(noOrigin.headers.get("access-control-allow-origin"),"*");
 });
+
+// Exercise the SDK authorization and code/PKCE exchange boundary for a
+// callback-specific document; no real client IDs or Telegram credentials.
+test("CIMD public auth negotiation works through authorize and token HTTP routes",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"notifier-cimd-http-"));
+  const configs={baseUrl:"https://notifier.example.test",ownerSubject:"owner",clientId:"fixture-client",clientSecret:"fixture-secret",directory:dir};
+  const store=new Store({path:join(dir,"state.sqlite"),ownerSubject:"owner"});
+  const services=await makeApp(configs,{store});const listener=createServer(services.app);
+  await new Promise(resolve=>listener.listen(0,"127.0.0.1",resolve));
+  t.after(async()=>{listener.closeAllConnections();await new Promise(resolve=>listener.close(resolve));store.close();await rm(dir,{recursive:true,force:true});});
+  const base="http://127.0.0.1:"+listener.address().port;
+  const id="https://chatgpt.com/oauth/synthetic-callback/client.json",redirect="https://chatgpt.com/connector/oauth/synthetic-callback";
+  services.oauth.cimd.fetch=async()=>({ttl:60,value:{client_id:id,client_name:"ChatGPT",redirect_uris:[redirect],token_endpoint_auth_method:"private_key_jwt",token_endpoint_auth_methods_supported:["none","private_key_jwt"]}});
+  let context;services.oauth.oidc.begin=async(res,ctx)=>{context=ctx;res.redirect(302,"https://oauth.telegram.org/auth");};
+  const verifier="v".repeat(64),challenge=createHash("sha256").update(verifier).digest("base64url");
+  const authorize=(uri)=>fetch(base+"/authorize?"+new URLSearchParams({response_type:"code",client_id:id,redirect_uri:uri,scope:"telegram.notify",state:"fixture-state",code_challenge:challenge,code_challenge_method:"S256",resource:services.oauth.resource}),{redirect:"manual"});
+  assert.equal((await authorize("https://chatgpt.com/connector/oauth/wrong")).status,400);
+  assert.equal(context,undefined);
+  const started=await authorize(redirect);assert.equal(started.status,302);assert.equal(started.headers.get("location"),"https://oauth.telegram.org/auth");assert.equal(context.clientId,id);
+  services.oauth.oidc.callbackIdentity=async()=>({identity:{sub:"owner",telegramId:"101"},context});
+  const consent=await fetch(base+"/oauth/telegram/callback");
+  assert.equal(consent.status,200);
+  const state=/name=state value=([A-Za-z0-9_-]+)/.exec(await consent.text())?.[1];assert.ok(state);
+  const cookie=consent.headers.getSetCookie().find(x=>x.startsWith("notifier_consent_")).split(";")[0];
+  const finish=await fetch(base+"/oauth/consent",{method:"POST",headers:{origin:configs.baseUrl,cookie},body:new URLSearchParams({state,decision:"allow",profile:"chatgpt"}),redirect:"manual"});
+  assert.equal(finish.status,303);const target=new URL(finish.headers.get("location"));assert.equal(target.origin+target.pathname,redirect);assert.equal(target.searchParams.get("state"),"fixture-state");
+  const code=target.searchParams.get("code");assert.ok(code);
+  const exchange=v=>fetch(base+"/token",{method:"POST",body:new URLSearchParams({grant_type:"authorization_code",code,client_id:id,redirect_uri:redirect,code_verifier:v,resource:services.oauth.resource})});
+  assert.equal((await exchange("w".repeat(64))).status,400);
+  const issued=await exchange(verifier);assert.equal(issued.status,200);const token=await issued.json();assert.equal((await services.oauth.verifyAccessToken(token.access_token)).clientId,id);
+  assert.equal((await exchange(verifier)).status,400);
+});

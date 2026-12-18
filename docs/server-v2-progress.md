@@ -1,6 +1,11 @@
 # Server 2.0 implementation ledger — verified candidate
 
-## Latest verified gate status (2026-12-18)
+## Server 2.0.1 — CIMD interoperability correction (candidate)
+
+- Live ChatGPT onboarding failed before Telegram OIDC, because current CIMD documents prefer `private_key_jwt` but advertise `none` in their supported methods list. Previous implementation rejected the legacy preference unconditionally. General public PKCE negotiation now uses the supported set (if supplied), without hardcoded client IDs or relaxing redirect/ID/SSRF checks. Legacy public metadata and DCR retained; no signed-client assertions advertised. Synthetic callback-specific HTTP authorization and token exchange regressions and exact-image proof added. Redacted diagnostics identify metadata failures without printing credentials or URLs.
+- Final 2.0.1 candidate CI and Docker-only publication pending. 2.0.0 remains previously verified and deployed; live acceptance remains tracked in #43.
+
+## Latest verified 2.0.0 gate status (2026-12-18)
 
 - **Final changed-source CI PASS** — [run 50287375254](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50287375254), actor `lgg`, exact source `14cb6e79590a322eafbe8b0dbe521c1ec41d8040`, tree `cc64e675dfb34b350f6b4d3843affa4f60eb7ea5`.
 - 82 server and 12 release-policy tests passed, zero npm audit vulnerabilities; same sealed image built and pushed once on GitHub-hosted CI. Native jobs intentionally skipped.

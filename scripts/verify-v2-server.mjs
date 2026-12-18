@@ -36,7 +36,7 @@ try{
   await new Promise(resolve=>listener.listen(0,"127.0.0.1",resolve));
   const origin="http://127.0.0.1:"+listener.address().port;
   const health=await (await fetch(origin+"/health")).json(),ready=await(await fetch(origin+"/ready")).json();
-  assert.equal(health.version,"2.0.0");assert.equal(health.service,SERVER_INFO.title);assert.equal(health.state,"sqlite");assert.equal(ready.ok,true);
+  assert.equal(health.version,SERVER_INFO.version);assert.equal(health.service,SERVER_INFO.title);assert.equal(health.state,"sqlite");assert.equal(ready.ok,true);
   assert.equal(calls.length,0);
   const metadata=await(await fetch(origin+"/.well-known/oauth-authorization-server")).json();
   assert.equal(metadata.client_id_metadata_document_supported,true);
@@ -48,6 +48,12 @@ try{
   const unauthorized=await fetch(origin+"/mcp",{method:"POST",headers:{"Content-Type":"application/json"},body:"{}"});
   assert.equal(unauthorized.status,401);
 
+  // Actual HTTP SDK authorization lookup, with a synthetic CIMD document.
+  const cimdId="https://chatgpt.com/oauth/synthetic-proof/client.json",cimdRedirect="https://chatgpt.com/connector/oauth/synthetic-proof";
+  oauth.cimd.fetch=async()=>({ttl:60,value:{client_id:cimdId,client_name:"ChatGPT",redirect_uris:[cimdRedirect],token_endpoint_auth_method:"private_key_jwt",token_endpoint_auth_methods_supported:["none","private_key_jwt"]}});
+  oauth.oidc.begin=async(res,context)=>{assert.equal(context.clientId,cimdId);res.redirect(302,"https://oauth.telegram.org/auth");};
+  const start=await fetch(origin+"/authorize?"+new URLSearchParams({response_type:"code",client_id:cimdId,redirect_uri:cimdRedirect,scope:TOKEN,code_challenge:"a".repeat(43),code_challenge_method:"S256",resource:oauth.resource}),{redirect:"manual"});
+  assert.equal(start.status,302);assert.equal(start.headers.get("location"),"https://oauth.telegram.org/auth");
   const owner=store.identity({sub:"fixture-owner",telegramId:"101"}).workspace;
   const first=store.createConnection(owner.id,"fixture-client-a","chatgpt");
   const second=store.createConnection(owner.id,"fixture-client-b");
@@ -56,7 +62,7 @@ try{
   const third=store.createConnection(member.id,"fixture-client-c");
   async function connect(connectionId,token,clientId){
     store.putRecord("access",token,{connectionId,clientId,scope:TOKEN,resource:oauth.resource,expiresAt:Date.now()+3600000},3600);
-    const client=new Client({name:"synthetic-contract",version:"2.0.0"});
+    const client=new Client({name:"synthetic-contract",version:SERVER_INFO.version});
     clients.push(client);
     await client.connect(new StreamableHTTPClientTransport(new URL(origin+"/mcp"),{requestInit:{headers:{Authorization:"Bearer "+token}}}));
     return client;
@@ -140,7 +146,7 @@ try{
   const throttled=await call(ca,"send_message",{text:"Synthetic 429"},true);
   assert.equal(throttled.content.length,1);assert.equal(throttled.structuredContent,undefined);
   assert.deepEqual(JSON.parse(throttled.content[0].text),{ok:false,error:"Too many requests",provider_code:429,delivery_confirmed:false,retry_after:7});
-  console.log(JSON.stringify({server_info:SERVER_INFO,metadata_bytes:metadataBytes,compact_error_contract:true,contract:"notifier-v2",version:health.version,provider_fixture_calls:calls.length,tools_chatgpt:catalog.tools.length,tools_universal:universal.tools.length,profile_catalogs:catalogs,synthetic_native_audio:true,clean_start:true,connection_isolation:true,concurrent_sends:12,idempotent_replay:true}));
+  console.log(JSON.stringify({server_info:SERVER_INFO,metadata_bytes:metadataBytes,compact_error_contract:true,cimd_public_interop:true,contract:"notifier-v2",version:health.version,provider_fixture_calls:calls.length,tools_chatgpt:catalog.tools.length,tools_universal:universal.tools.length,profile_catalogs:catalogs,synthetic_native_audio:true,clean_start:true,connection_isolation:true,concurrent_sends:12,idempotent_replay:true}));
 }finally{
   await Promise.allSettled(clients.map(c=>c.close()));
   if(listener){listener.closeAllConnections();await new Promise(resolve=>listener.close(resolve));}

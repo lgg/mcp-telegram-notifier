@@ -16,7 +16,7 @@ A self-hosted, open-source MCP server for ChatGPT and compatible MCP clients.
 
 </div>
 
-> **Server 2.0.0 verified:** [final GitHub-hosted CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50287375254) passed. Use the [sealed immutable image](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50287375254/artifacts/17223260332) for a fresh installation; [Docker-only stable tag publication](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50288621864) succeeded; live acceptance is separate.
+> **Server 2.0.1 candidate:** OAuth CIMD negotiation updated for current clients (no pinned IDs); verification and Docker-only publication pending. **Previous 2.0.0 verified:** [final GitHub-hosted CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50287375254) passed. Use the [sealed immutable image](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50287375254/artifacts/17223260332) for a fresh installation; [Docker-only stable tag publication](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50288621864) succeeded; live acceptance is separate.
 
 ## Features
 

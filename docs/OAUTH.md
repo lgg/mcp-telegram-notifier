@@ -1,4 +1,4 @@
-# OAuth and identity — server 2.0 candidate
+# OAuth and identity — server 2.0
 
 See [fresh install](V2_FRESH_INSTALL.md) for initial Telegram OIDC credential and owner selector configuration. Telegram OIDC performs the upstream authentication; Notifier issues separate MCP OAuth grants. The public authorization-server and protected-resource discovery documents advertise the configured issuer and MCP resource. The browser consent binds the verified Telegram identity, the registered client redirect and the PKCE challenge. Redirects require HTTPS or a validated native loopback HTTP URI; code and refresh exchanges are scoped to the exact client and resource.
 
@@ -6,8 +6,8 @@ A new authorization creates a separate connection. Refresh preserves the same gr
 
 Independent accounts require a single-use invitation whose default acceptance window is 24 hours; accepted accounts remain active until disabled/deleted. Guests receive only explicitly scoped Telegram participation grants, never an MCP workspace login.
 
-Client metadata can suggest a media profile on consent; the user can choose another. Gateway or unknown identities default to universal. OAuth client metadata, profile and transport do not grant any additional permission.
+Client ID Metadata Documents are resolved using their exact HTTPS URI, with public-address DNS pinning and no redirects. Any valid client URI (including new ChatGPT callback-specific URLs, stable URLs, or other clients) is supported without an ID allowlist or manual Advanced settings. When `token_endpoint_auth_methods_supported` is present, accept `none` only when explicitly offered; the legacy singular `token_endpoint_auth_method` is a preference in this case. Without the plural field, require `none` or the previously supported omitted public method. This server does not implement CIMD `private_key_jwt`, and rejects documents offering only that method. DCR continues to operate independently. No metadata-ID normalization or redirect weakening; normalized public client metadata still requires PKCE. Safe diagnostic codes in logs omit IDs, URLs and credentials. See [OpenAI client registration](https://developers.openai.com/plugins/build/auth#client-registration). Client metadata can suggest a media profile on consent; the user can choose another. Gateway or unknown identities default to universal. OAuth client metadata, profile and transport do not grant any additional permission.
 
-See [engineering status](server-v2-progress.md): synthetic SDK HTTP/PKCE and signed-JOSE regressions passed in [final CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50226271015); actual provider claim mapping and all live client OAuth flows remain unverified.
+See [engineering status](server-v2-progress.md): synthetic SDK HTTP/PKCE and signed-JOSE regressions passed in [final CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50287375254); actual provider claim mapping and all live client OAuth flows remain unverified.
 
 Exact built-in browser Origins are the configured service Origin, `https://chatgpt.com` and `https://chat.openai.com`. Additional Origins are authorized explicitly at workspace or owner scope; server/CLI requests without Origin are supported. OAuth callback/redirect URIs are distinct from request Origins.
