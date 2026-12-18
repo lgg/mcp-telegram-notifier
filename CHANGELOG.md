@@ -1,5 +1,11 @@
 # Changelog
 
+## Server 2.0.3 — candidate
+
+- Fix the browser OAuth handoff for clients whose registered callback performs further redirects (including Gemini Web). Complete the same-origin consent POST with a no-store, no-referrer document and automatically navigate to the exact registered callback; provide a manual link fallback. The consent form has a self-only CSP, and the handoff script is nonce-bound without external scripts. Preserve exact Origin, PKCE, browser cookie, one-time state and registered redirect validation.
+- Add a real Chromium multi-origin redirect-chain regression for Google/Web, an arbitrary custom CIMD client and cancellation. The exact-image proof verifies the handoff and security headers. Log only fixed consent stages and authorization-code exchange HTTP status, never credential or redirect contents.
+- No MCP tool/schema, provider, storage or dependency changes. The final candidate and Docker-only publication remain pending; live Gemini acceptance is separate.
+
 ## Server 2.0.2 — verified
 
 - Fix browser OAuth consent for every compliant client: override the global no-referrer policy only on the local consent document with strict-origin. Native form submissions now carry the actual Notifier Origin, without leaking callback query parameters. The consent response retains no-referrer. Exact Origin, PKCE, browser cookie, one-time state and CSRF checks remain strict; no hardcoded client ID or wildcard Origin.
