@@ -23,4 +23,4 @@ The verified branding follow-up measured 370 bytes of initialize metadata and co
 
 Server 2.0.1 [exact-image proof](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50294104143) confirmed unchanged 370-byte initialize metadata and identical catalog sizes by profile/role; no new model-visible OAuth fields or tools.
 
-2.0.2 browser consent uses the Notifier origin for every profile, including unknown/custom agents. Browser-native form regression tests all profile shapes and universal fallback; explicit Origin registration for third-party browser frontends is unchanged. No catalog changes.
+2.0.2 browser consent uses the Notifier origin for every profile, including unknown/custom agents. The [successful browser-native form regression](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50303587508) tests all profile shapes and universal fallback; explicit Origin registration for third-party browser frontends is unchanged. No catalog changes.

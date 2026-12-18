@@ -16,7 +16,7 @@ A self-hosted, open-source MCP server for ChatGPT and compatible MCP clients.
 
 </div>
 
-> **Server 2.0.2 candidate:** client-independent browser consent Origin correction, with Chromium coverage across all profiles and unknown clients. Verification pending. The previous 2.0.1 immutable image is [verified](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50294104143/artifacts/17223569882); use only a sealed image for deployment.
+> **Server 2.0.2 verified:** client-independent browser consent Origin correction. [Final CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50303587508) passed 85 server regressions, 14 release-policy tests, the real Chromium browser consent matrix with synthetic clients, zero npm audit vulnerabilities, exact image proof including consent Origin, catalog no-growth gate, registry push and [seal](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50303587508/artifacts/17230556147). Native jobs skipped. Use the [sealed immutable image](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50303587508/artifacts/17230556147); stable Docker-only promotion follows integration. Live acceptance is separate.
 
 ## Features
 
@@ -66,6 +66,6 @@ The historical [Android](android/README.md), [Windows](desktop/windows/README.md
 
 ## Contributing
 
-Use the repository's guarded, exact-SHA final-candidate workflow only after all engineering, documentation and audit work is complete. Do not run external Telegram actions with real credentials in automated fixtures. The exact 2.0.1 server candidate passed final CI; see the engineering ledger and verified artifact rather than relying on historical 1.x verification.
+Use the repository's guarded, exact-SHA final-candidate workflow only after all engineering, documentation and audit work is complete. Do not run external Telegram actions with real credentials in automated fixtures. The exact 2.0.2 server candidate passed final CI; see the engineering ledger and verified artifact rather than relying on historical 1.x verification.
 
 License: [MIT](LICENSE).

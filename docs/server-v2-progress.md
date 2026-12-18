@@ -1,9 +1,11 @@
 # Server 2.0 implementation ledger — verified candidate
 
-## Server 2.0.2 — native browser consent correction (candidate)
+## Server 2.0.2 — native browser consent correction (verified)
 
 - Production 2.0.1 deployed successfully and real ChatGPT onboarding progressed through CIMD and Telegram OIDC to consent. A browser-native POST was rejected as `origin_not_allowed`: the consent document inherited no-referrer, which the Fetch standard maps to a null Origin for a native form submission. No-referrer is preserved elsewhere; strict-origin on only the consent document avoids sensitive path/query disclosure and keeps the existing exact same-origin / CSRF / cookie / state / PKCE checks intact. No client-specific exceptions.
-- Added real Chromium native-form coverage for all six profile shapes and unknown agents, synthetic CIMD/DCR, allow/deny, observed Origin and Referer, and token exchange. Exact image evidence now includes consent header, denial, invalid Origin/cookie/replay checks; full CI pending. No new runtime dependencies, tools or schema.
+- Added real Chromium native-form coverage for all six profile shapes and unknown agents, synthetic CIMD/DCR, allow/deny, observed Origin and Referer, and token exchange. Exact image evidence now includes consent header, denial, invalid Origin/cookie/replay checks; No new runtime dependencies, tools or schema.
+- [Final CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50303587508) passed 85 server regressions, 14 release-policy tests, the real Chromium browser consent matrix with synthetic clients, zero npm audit vulnerabilities, exact image proof including consent Origin, catalog no-growth gate, registry push and [seal](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50303587508/artifacts/17230556147). Native jobs skipped. Exact source `b98781e98b57a24445a83aebe38df65b6b449a8d`, tree `dabb60b34b29d511defa983c2a4abddea2da909c`, server input `19f8fb86455367d45fcace4ce3e8bdef5c3a8c6c0d948dc04afe08af1e09bb28`, proof contract `068fdee9deb9ad6c58aebb87e7c178aba3bfa14ec432603de9dac16d81ae4869`, image `ghcr.io/lgg/mcp-telegram-notifier@sha256:d227dd6dbf7051d0a9329af58c61e93f408da9ee0e1e1dfa4065303106086006`.
+- Initial CI 50303266916 passed 85 server tests but the browser harness observed an intermediate URL before navigation completed. Added bounded wait for the real callback and diagnostics, then final changed-SHA CI passed the entire native browser matrix. No duplicate same-SHA CI. Metadata 370 bytes; ChatGPT catalog 23666 bytes; universal/Claude/Gemini/Hermes/OpenCode 22754; member 20810, unchanged. No actual model token count or live third-party OAuth acceptance is claimed.
 
 ## Server 2.0.1 — CIMD interoperability correction (verified)
 

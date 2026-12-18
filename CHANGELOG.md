@@ -1,10 +1,10 @@
 # Changelog
 
-## Server 2.0.2 — candidate
+## Server 2.0.2 — verified
 
 - Fix browser OAuth consent for every compliant client: override the global no-referrer policy only on the local consent document with strict-origin. Native form submissions now carry the actual Notifier Origin, without leaking callback query parameters. The consent response retains no-referrer. Exact Origin, PKCE, browser cookie, one-time state and CSRF checks remain strict; no hardcoded client ID or wildcard Origin.
 - Add a real Chromium native-form regression for ChatGPT, Claude Code, Gemini CLI, Hermes, OpenCode, Orca, DeepSeek, FastMCP Gateway and custom agents, including both CIMD and registered clients and allow/deny paths. Exact-image proof includes negative Origin, cookie and state checks.
-- No MCP schema, provider or native component changes. Final CI and Docker-only publication pending.
+- No MCP schema, provider or native component changes. [Final CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50303587508) passed 85 server regressions, 14 release-policy tests, the real Chromium browser consent matrix with synthetic clients, zero npm audit vulnerabilities, exact image proof including consent Origin, catalog no-growth gate, registry push and [seal](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50303587508/artifacts/17230556147). Native jobs skipped. Stable Docker-only publication pending.
 
 ## Server 2.0.1 — verified
 
