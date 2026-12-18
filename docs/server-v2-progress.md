@@ -1,5 +1,11 @@
 # Server 2.0 implementation ledger — verified candidate
 
+## Server 2.0.3 — browser callback handoff correction (candidate)
+
+- Production 2.0.2 successfully authorized ChatGPT and delivered Telegram tests. Gemini Web reached consent and created independent Universal connections, but Chrome reported a form-action CSP violation on the consent POST redirect chain. Duplicate submission then rejected consumed consent. The client media profile is independent of OAuth.
+- Complete consent with a separate no-store, no-referrer, nonce-script navigation document, self-only original form, manual fallback, and unchanged exact redirect, Origin, cookie and PKCE constraints. Do not add Google-specific IDs or wildcard origins. New browser regression traverses distinct callback and landing origins for both Google and arbitrary clients, including denial; exact image verifies the handoff and safe headers.
+- Fixed-stage consent and HTTP-only code-exchange diagnostics. No tool/schema/dependency/storage changes, no model-context payload growth intended. Final candidate CI, Docker promotion, and live Gemini acceptance remain pending.
+
 ## Server 2.0.2 — native browser consent correction (verified)
 
 - Production 2.0.1 deployed successfully and real ChatGPT onboarding progressed through CIMD and Telegram OIDC to consent. A browser-native POST was rejected as `origin_not_allowed`: the consent document inherited no-referrer, which the Fetch standard maps to a null Origin for a native form submission. No-referrer is preserved elsewhere; strict-origin on only the consent document avoids sensitive path/query disclosure and keeps the existing exact same-origin / CSRF / cookie / state / PKCE checks intact. No client-specific exceptions.
