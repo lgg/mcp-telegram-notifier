@@ -105,7 +105,7 @@ test("progress receipt belongs to originating connection and destination; batch 
   await assert.rejects(f.telegram.editProgress(f.c2,{deliveryId:receipt,text:"Forbidden"}),/not permitted/);
   const oldFetch=f.api.fetch;
   f.api.fetch=async(url,options)=>{
-    if(new URL(url).pathname.endsWith("/editMessageText")){const p=JSON.parse(options.body);assert.equal(p.chat_id,"100");assert.equal(p.message_id,delivered.messages[0].message_id);return new Response(JSON.stringify({ok:true,result:true}));}
+    if(new URL(url).pathname.endsWith("/editMessageText")){const p=JSON.parse(options.body);assert.equal(p.chat_id,"100");assert.equal(p.message_id,delivered.messages[0].message_id);return new Response(JSON.stringify({ok:true,result:{message_id:p.message_id,chat:{id:Number(p.chat_id)}}}));}
     return oldFetch(url,options);
   };
   assert.equal((await f.telegram.editProgress(f.c1,{deliveryId:receipt,text:"Updated"})).ok,true);
@@ -115,4 +115,30 @@ test("progress receipt belongs to originating connection and destination; batch 
   const result=await f.telegram.sendBatch(f.c1,{items,idempotencyKey:"batch",continueOnError:false});
   assert.equal(result.ok,false);assert.equal(result.receipts.length,2);assert.equal(result.receipts[0].ok,true);assert.equal(result.receipts[1].retry_after,9);
   assert.equal(attempts,2);
+});
+
+test("explicit Local registration cannot log out Cloud when Local is unreachable",async t=>{
+  const f=fixture(t);
+  f.api.localBase="http://local-bot-api:8081";
+  f.api.fetch=async()=>{throw Error("connection refused");};
+  await assert.rejects(f.telegram.register(f.c1,{token:"555:fixture_token",name:"Sample",provider:"local",logoutCloud:true}),/Cloud logout was not attempted/);
+  assert.equal(f.store.listBots(f.c1).length,0);
+  const methods=[];
+  f.api.fetch=async(url,options)=>{
+    const u=new URL(url),method=u.pathname.split("/").at(-1);methods.push([u.hostname,method]);
+    if(options.method==="GET")return new Response("Not Found",{status:404});
+    const result=method==="getMe"?{id:555,is_bot:true,username:"example_bot"}:method==="getWebhookInfo"?{url:""}:true;
+    return new Response(JSON.stringify({ok:true,result}));
+  };
+  const bot=await f.telegram.register(f.c1,{token:"555:fixture_token",name:"Sample",provider:"local",logoutCloud:true});
+  assert.equal(bot.provider,"local");assert.deepEqual(methods.map(x=>x[1]),["","getMe","getWebhookInfo","logOut","getMe","getWebhookInfo","setWebhook"]);
+});
+
+test("reject malformed batch before any provider effect and boolean edit response",async t=>{
+  const f=fixture(t);f.setup(f.c1,"100","555");
+  await assert.rejects(f.telegram.sendBatch(f.c1,{items:[{file_id:"valid"},{file_id:"",kind:"photo"}]}),/file ID/);
+  assert.equal(f.calls.length,0);
+  const r=await f.telegram.sendText(f.c1,{text:"Progress"});
+  f.api.fetch=async()=>new Response(JSON.stringify({ok:true,result:true}));
+  await assert.rejects(f.telegram.editProgress(f.c1,{deliveryId:r.messages[0].delivery_id,text:"Updated"}),e=>e instanceof ProviderError&&!e.definite);
 });

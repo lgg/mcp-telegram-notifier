@@ -31,6 +31,16 @@ export class BotApi {
   constructor({localBase=null,fetchImpl=fetch,timeoutMs=30000}={}) {
     this.localBase=localBase?origin(localBase):null;this.fetch=fetchImpl;this.timeoutMs=timeoutMs;
   }
+  async checkLocal() {
+    if(!this.localBase)throw new DomainError("unavailable","Local Bot API is not enabled.");
+    // Credential-free reachability check before irreversible Cloud logOut.
+    // The Local Bot API root need not implement a health endpoint.
+    try {
+      const response=await this.fetch(this.localBase+"/",{method:"GET",redirect:"error",signal:AbortSignal.timeout(this.timeoutMs)});
+      await response.body?.cancel();
+      if(response.status>=500)throw Error("unavailable");
+    } catch {throw new DomainError("unavailable","Local Bot API is unreachable; Cloud logout was not attempted.");}
+  }
   endpoint(provider,token,method) {
     if(!tokenPattern.test(token))throw new DomainError("invalid","Invalid Telegram bot token format.");
     if(!methods.has(method))throw new Error("Unsupported Telegram method.");
@@ -68,6 +78,9 @@ export class BotApi {
 const validMember=value=>["creator","administrator","member"].includes(value?.status)||(value?.status==="restricted"&&value.is_member===true);
 const administrator=value=>["creator","administrator"].includes(value?.status);
 const channelPoster=value=>value?.status==="creator"||(value?.status==="administrator"&&value.can_post_messages===true);
+function validateFileId(fileId,kind) {
+  if(!["document","photo"].includes(kind)||typeof fileId!=="string"||!fileId.trim())throw new DomainError("invalid","Telegram file ID and valid media kind are required.");
+}
 export class TelegramService {
   constructor({store,api,baseUrl}) {this.store=store;this.api=api;this.baseUrl=baseUrl;}
   webhookUrl(botId) {return new URL("/telegram/webhook/"+botId,this.baseUrl).href;}
@@ -77,6 +90,7 @@ export class TelegramService {
     if(logoutCloud&&provider!=="local")throw new DomainError("invalid","Cloud logout applies only to explicit Local registration.");
     let me;
     if(logoutCloud) {
+      await this.api.checkLocal();
       me=await this.api.call("cloud",token,"getMe");
       const cloudWebhook=await this.api.call("cloud",token,"getWebhookInfo");
       if(cloudWebhook.url)throw new DomainError("webhook_conflict","Remove the existing webhook using its owning service before switching providers.");
@@ -87,7 +101,7 @@ export class TelegramService {
       if(logoutCloud) {
         if(await this.api.call("cloud",token,"logOut")!==true)throw new ProviderError({definite:false});
         const local=await this.api.call("local",token,"getMe");
-        if(local?.id!==me.id)throw new DomainError("identity","Local Bot API returned a different bot identity.");
+        if(local?.id!==me.id||local.is_bot!==true)throw new DomainError("identity","Local Bot API returned a different bot identity.");
       }
       const current=await this.api.call(provider,token,"getWebhookInfo");
       if(current.url)throw new DomainError("webhook_conflict","This bot already has a webhook. No webhook was overwritten.");
@@ -147,13 +161,13 @@ export class TelegramService {
     }
   }
   async sendText(connectionId,{destination,text,entities,disableNotification=false,idempotencyKey}) {
-    const {d,bot,token,route}=this.providerRoute(connectionId,destination);
+    const {d}=this.providerRoute(connectionId,destination);
     const chunks=splitText(text,entities);
     return this.effect(connectionId,idempotencyKey,{destination:d.id,text,entities,disableNotification},async()=>{
       const messages=[];
       for(const [index,chunk] of chunks.entries()) {
         try {
-        this.store.principal(connectionId);
+        const {bot,token,route}=this.providerRoute(connectionId,d.id);
         const result=await this.api.call(bot.provider,token,"sendMessage",{...routeFields(route),text:chunk.text,...(chunk.entities.length?{entities:chunk.entities}:{}),disable_notification:disableNotification});
         if(String(result?.chat?.id)!==d.chat_id||!Number.isSafeInteger(result.message_id))throw new ProviderError({definite:false});
         const p=this.store.principal(connectionId),receipt=randomUUID();
@@ -177,11 +191,12 @@ export class TelegramService {
     if(chunks.length!==1)throw new DomainError("size","Edited message exceeds Telegram message limit.");
     const bot=this.store.bot(connectionId,receipt.bot_id),token=this.store.botToken(connectionId,receipt.bot_id),chunk=chunks[0];
     const result=await this.api.call(bot.provider,token,"editMessageText",{chat_id:receipt.chat_id,message_id:Number(receipt.message_id),text:chunk.text,...(chunk.entities.length?{entities:chunk.entities}:{})});
-    if(result!==true&&(String(result?.chat?.id)!==receipt.chat_id||String(result.message_id)!==receipt.message_id))throw new ProviderError({definite:false});
+    if(String(result?.chat?.id)!==receipt.chat_id||String(result?.message_id)!==receipt.message_id)throw new ProviderError({definite:false});
     return {ok:true,delivery_id:deliveryId};
   }
   async sendBatch(connectionId,{destination,items,continueOnError=false,idempotencyKey}) {
     const {d}=this.providerRoute(connectionId,destination);
+    if(!continueOnError)for(const item of items)validateFileId(item?.file_id,item?.kind??"document");
     const receipts=[];
     for(const [index,item] of items.entries()) {
       try {const result=await this.sendFileId(connectionId,{destination:d.id,fileId:item.file_id,kind:item.kind,caption:item.caption,idempotencyKey:idempotencyKey?idempotencyKey+":"+index:undefined});receipts.push({index,...result});if(result.ok===false&&!continueOnError)break;}
@@ -190,7 +205,7 @@ export class TelegramService {
     return {ok:receipts.length===items.length&&receipts.every(r=>r.ok),receipts};
   }
   async sendFileId(connectionId,{destination,fileId,kind="document",caption,idempotencyKey}) {
-    if(!["document","photo"].includes(kind)||typeof fileId!=="string"||!fileId)throw new DomainError("invalid","Telegram file ID and valid media kind are required.");
+    validateFileId(fileId,kind);
     const {d,bot,token,route}=this.providerRoute(connectionId,destination);
     return this.effect(connectionId,idempotencyKey,{destination:d.id,fileId,kind,caption},async()=>{
       const result=await this.api.call(bot.provider,token,kind==="photo"?"sendPhoto":"sendDocument",{...routeFields(route),[kind]:fileId,...(caption?{caption}:{})});

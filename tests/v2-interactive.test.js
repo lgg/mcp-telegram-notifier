@@ -23,6 +23,7 @@ function fixture(t) {
   const api={call:async(provider,token,method,payload)=>{
     calls.push({method,payload});
     if(method==="sendMessage")return {message_id:++nextMessageId,chat:{id:Number(payload.chat_id)}};
+    if(method==="editMessageText"||method==="editMessageReplyMarkup")return {message_id:payload.message_id,chat:{id:Number(payload.chat_id)}};
     if(method==="getChatMember")return {status:"administrator"};
     return true;
   }};
@@ -172,4 +173,25 @@ test("incremental pages neither drop nor duplicate reply revisions",async t=>{
   assert.equal(final.has_more,false);
   assert.throws(()=>f.store.partsPage(f.c2,a.id),/not permitted/);
   assert.throws(()=>f.store.partsPage(f.c1,a.id,0,101),/Invalid reply page/);
+});
+
+test("ambiguous forward never enters either connection, explicit reply recovers",async t=>{
+  const f=fixture(t);
+  const a=await f.dispatcher.create(f.c1,{type:"collect",prompt:"First"});
+  const b=await f.dispatcher.create(f.c2,{type:"collect",prompt:"Second"});
+  await f.hook({message:message(500,"Ambiguous")});
+  assert.equal(f.store.parts(f.c1,a.id).length,0);assert.equal(f.store.parts(f.c2,b.id).length,0);
+  assert.ok(f.calls.some(x=>x.method==="sendMessage"&&x.payload.text.includes("Several requests")));
+  await f.hook({message:message(501,"Selected",{reply_to_message:{message_id:Number(f.store.operation(f.c2,b.id).card_id)}})});
+  assert.equal(f.store.parts(f.c2,b.id).length,1);assert.equal(f.store.parts(f.c1,a.id).length,0);
+});
+
+test("lost Telegram membership cancels only matching requests and wakes waiters",async t=>{
+  const f=fixture(t);
+  const req=await f.dispatcher.create(f.c1,{type:"collect",prompt:"Waiting"});
+  const wait=f.dispatcher.wait(f.c1,req.id,{timeoutMs:10000});
+  await f.hook({my_chat_member:{chat:{id:101,type:"private"},from:{id:101},new_chat_member:{status:"kicked"}}});
+  assert.equal((await wait).request.state,"cancelled");
+  assert.throws(()=>f.store.destination(f.c1,f.destination),/unavailable/);
+  assert.equal(f.store.one("SELECT count(*) AS n FROM observations WHERE available=1").n,0);
 });

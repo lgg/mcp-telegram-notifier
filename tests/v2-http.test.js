@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -42,6 +43,18 @@ test("clean server initializes before any delivery bot, OAuth discovery and work
   }
   const spoof=await fetch(url+"/.well-known/oauth-authorization-server",{headers:{origin:"https://chatgpt.com.example.test"}});
   assert.equal(spoof.status,403);
+  // Exercise the SDK HTTP boundary, not a direct provider call that bypasses PKCE.
+  const client=await services.oauth.clientsStore.registerClient({client_id:"pkce-client",redirect_uris:["https://client.example.test/callback"],token_endpoint_auth_method:"none"});
+  const connectionId=store.createConnection(owner.id,client.client_id),verifier="v".repeat(64),code="fixture-authorization-code";
+  store.putRecord("code",code,{connectionId,clientId:client.client_id,redirectUri:client.redirect_uris[0],challenge:createHash("sha256").update(verifier).digest("base64url"),resource:services.oauth.resource,scope:"telegram.notify"},300);
+  const exchange=(codeVerifier,redirect=client.redirect_uris[0])=>fetch(url+"/token",{method:"POST",body:new URLSearchParams({grant_type:"authorization_code",code,client_id:client.client_id,redirect_uri:redirect,code_verifier:codeVerifier})});
+  assert.equal((await exchange("w".repeat(64))).status,400);
+  assert.equal((await exchange(verifier,"https://wrong.example.test/callback")).status,400);
+  const accepted=await exchange(verifier);
+  assert.equal(accepted.status,200);
+  const issued=await accepted.json();
+  assert.equal((await services.oauth.verifyAccessToken(issued.access_token)).extra.connectionId,connectionId);
+  assert.equal((await exchange(verifier)).status,400);
   const noOrigin=await fetch(url+"/.well-known/oauth-authorization-server");
   assert.notEqual(noOrigin.headers.get("access-control-allow-origin"),"*");
 });

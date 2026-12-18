@@ -20,7 +20,7 @@ const api={
   async call(provider,_token,method,payload){
     calls.push({provider,method,payload});
     if(method==="sendMessage")return {message_id:++seq,chat:{id:Number(payload.chat_id)}};
-    if(method==="editMessageText"||method==="editMessageReplyMarkup")return true;
+    if(method==="editMessageText"||method==="editMessageReplyMarkup")return {message_id:payload.message_id,chat:{id:Number(payload.chat_id)}};
     throw new Error("Unexpected synthetic provider call");
   }
 };

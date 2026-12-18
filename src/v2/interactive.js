@@ -9,6 +9,9 @@ const controls={
 };
 function locale(language) {return language==="ru"?controls.ru:controls.en;}
 // Telegram says an unchanged edit is already applied; network failures stay queued.
+function confirmEdit(result,chatId,messageId) {
+  if(String(result?.chat?.id)!==String(chatId)||String(result?.message_id)!==String(messageId))throw new ProviderError({definite:false});
+}
 function unchanged(e) {return e instanceof ProviderError&&e.definite&&/message is not modified/i.test(e.message);}
 const button=(text,id,action)=>({text,callback_data:"n2:"+id+":"+action});
 function markup(op,language) {
@@ -133,7 +136,7 @@ export class InteractiveService {
     for(const card of this.store.all("SELECT * FROM guest_cards WHERE operation_id=? AND closed=0 AND card_id IS NOT NULL",id)) {
       if(bot&&this.store.guestAllowed(op.workspace_id,card.chat_id,id,bot.id,false))continue;
       if(bot)try {
-        await this.api.call(bot.provider,this.token(bot),"editMessageText",{chat_id:card.chat_id,message_id:Number(card.card_id),text:op.language==="ru"?"Запрос недоступен.":"Request unavailable.",reply_markup:{inline_keyboard:[]}});
+        confirmEdit(await this.api.call(bot.provider,this.token(bot),"editMessageText",{chat_id:card.chat_id,message_id:Number(card.card_id),text:op.language==="ru"?"Запрос недоступен.":"Request unavailable.",reply_markup:{inline_keyboard:[]}}),card.chat_id,card.card_id);
       } catch(e){if(!unchanged(e))continue;}
       this.store.run("UPDATE guest_cards SET closed=1 WHERE operation_id=? AND chat_id=?",id,card.chat_id);
     }
@@ -154,10 +157,10 @@ export class InteractiveService {
         const route=decode(op.route),token=this.token(bot),text=renderCard(op,this.workspace(op),bot.provider,Boolean(this.waiters.get(id)),language),reply_markup=markup(op,language);
         let applied=true;
         try {
-          await this.api.call(bot.provider,token,"editMessageText",{chat_id:route.chatId,message_id:Number(op.card_id),text,reply_markup});
+          confirmEdit(await this.api.call(bot.provider,token,"editMessageText",{chat_id:route.chatId,message_id:Number(op.card_id),text,reply_markup}),route.chatId,op.card_id);
         } catch(e) {if(!unchanged(e))applied=false;}
         if(op.ack_id&&op.state!=="active")try {
-          await this.api.call(bot.provider,token,"editMessageReplyMarkup",{chat_id:route.chatId,message_id:Number(op.ack_id),reply_markup:{inline_keyboard:[]}});
+          confirmEdit(await this.api.call(bot.provider,token,"editMessageReplyMarkup",{chat_id:route.chatId,message_id:Number(op.ack_id),reply_markup:{inline_keyboard:[]}}),route.chatId,op.ack_id);
         } catch(e) {if(!unchanged(e))applied=false;}
         if(applied&&!task.dirty)this.store.run("DELETE FROM presentation_queue WHERE operation_id=? AND EXISTS (SELECT 1 FROM operations WHERE id=? AND revision=? AND card_id=? AND ack_id IS ?)",id,id,op.revision,op.card_id,op.ack_id);
         await this.reconcileGuests(id);
@@ -251,6 +254,12 @@ export class InteractiveService {
       return;
     }
     const choices=this.candidates(bot,m);
+    if(choices.length>1){
+      // Never guess or forward a private payload to a different AI request.
+      // Reply to the intended request card to explicitly bind a fresh send.
+      try{await this.api.call(bot.provider,this.token(bot),"sendMessage",{...routeFields(r),text:m.from.language_code==="ru"?"Открыто несколько запросов. Ответьте на карточку нужного запроса и отправьте материал повторно.":"Several requests are open. Reply to the intended request card and resend the material.",reply_parameters:{message_id:m.message_id}});}catch{}
+      return;
+    }
     if(choices.length!==1)return;
     const op=choices[0],guest=!sameRoute(decode(op.route),m);
     const providerKey="message:"+r.chatId+":"+m.message_id;
@@ -266,6 +275,11 @@ export class InteractiveService {
     }
     // Grants may be revoked while a Telegram attachment is downloading.
     if(guest&&!this.guestRoute(bot,op,m,false,m.reply_to_message?.message_id)){
+      if(data.media?.id)this.store.run("UPDATE media SET state='delete' WHERE id=? AND operation_id=?",data.media.id,op.id);
+      return;
+    }
+    // Authority may change while a large attachment is streaming.
+    if(!this.candidates(bot,m).some(candidate=>candidate.id===op.id)){
       if(data.media?.id)this.store.run("UPDATE media SET state='delete' WHERE id=? AND operation_id=?",data.media.id,op.id);
       return;
     }
@@ -291,12 +305,22 @@ export class InteractiveService {
       }
     } catch {/* receipt is already durable */}
   }
+  async loseDestination(bot,chatId) {
+    const ids=this.store.transaction(()=>{
+      const active=this.store.all("SELECT o.id FROM operations o JOIN destinations d ON d.id=o.destination_id WHERE o.state='active' AND d.bot_id=? AND d.chat_id=?",bot.id,chatId);
+      this.store.run("UPDATE observations SET available=0 WHERE bot_id=? AND chat_id=?",bot.id,chatId);
+      this.store.run("UPDATE destinations SET available=0 WHERE bot_id=? AND chat_id=?",bot.id,chatId);
+      this.store.terminalSql("destination_id IN (SELECT id FROM destinations WHERE bot_id=? AND chat_id=?)",[bot.id,chatId]);
+      return active;
+    });
+    for(const row of ids){this.signal(row.id);await this.reconcile(row.id);}
+  }
   async membership(bot,event) {
     const available=["administrator","member","creator"].includes(event.new_chat_member?.status)||(event.new_chat_member?.status==="restricted"&&event.new_chat_member.is_member===true);
     if(!event.chat?.id)return;
     const chatId=String(event.chat.id);
     const canPost=event.chat.type!=="channel"||event.new_chat_member.status==="creator"||event.new_chat_member.can_post_messages===true;
-    if(!available||!canPost)this.store.run("UPDATE destinations SET available=0 WHERE bot_id=? AND chat_id=?",bot.id,chatId);
+    if(!available||!canPost)await this.loseDestination(bot,chatId);
     else if(String(event.from?.id)===String(bot.telegram_id)) {
       this.store.observe(bot,{chatId,kind:event.chat.type,label:event.chat.title||null,actorId:String(event.from.id),available:true});
       this.store.run("UPDATE destinations SET available=1 WHERE bot_id=? AND chat_id=?",bot.id,chatId);
@@ -311,7 +335,7 @@ export class InteractiveService {
     if(this.inflight.has(id))return this.inflight.get(id);
     const pending=(async()=>{
       if(update.my_chat_member)await this.membership(bot,update.my_chat_member);
-      else if(update.chat_member&&String(update.chat_member.new_chat_member?.user?.id)===String(bot.telegram_id)&&!["creator","administrator"].includes(update.chat_member.new_chat_member?.status)&&update.chat_member.chat?.type!=="private")this.store.run("UPDATE destinations SET available=0 WHERE bot_id=? AND chat_id=?",bot.id,String(update.chat_member.chat.id));
+      else if(update.chat_member&&String(update.chat_member.new_chat_member?.user?.id)===String(bot.telegram_id)&&!["creator","administrator"].includes(update.chat_member.new_chat_member?.status)&&update.chat_member.chat?.type!=="private")await this.loseDestination(bot,String(update.chat_member.chat.id));
       else if(update.callback_query)await this.callback(bot,update.callback_query);
       else if(update.message)await this.incoming(bot,update.message);
       this.store.run("INSERT OR IGNORE INTO telegram_updates(bot_id,update_id,expires_at) VALUES(?,?,?)",botId,updateId,this.store.now()+86400*1000);

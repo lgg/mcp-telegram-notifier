@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { generateKeyPair, SignJWT } from "jose";
 import { Store } from "../src/v2/store.js";
 import { TelegramOidc, verifiedIdentity, TELEGRAM_ISSUER } from "../src/v2/oidc.js";
 import { NotifierOAuth } from "../src/v2/oauth.js";
@@ -54,6 +55,7 @@ test("nonce/authorized party verified; numeric ID not inferred from arbitrary su
   assert.throws(()=>verifiedIdentity({sub:"subject",nonce:"bad"},"expected","client"),/nonce/);
   assert.throws(()=>verifiedIdentity({sub:"subject",nonce:"expected",aud:["client","other"]},"expected","client"),/party/);
   assert.deepEqual(verifiedIdentity({sub:"42",nonce:"expected"},"expected","client"),{sub:"42",telegramId:null});
+  for(const id of ["0","001","9007199254740992",-1,0])assert.equal(verifiedIdentity({sub:"subject",nonce:"expected",id},"expected","client").telegramId,null);
 });
 test("separate authorizations produce distinct connections; refresh/revocation scoped",async t=>{
   const f=fixture(t),client=await f.provider.clientsStore.registerClient({client_id:"sample-client",redirect_uris:["https://client.example.test/callback"],token_endpoint_auth_method:"none"});
@@ -99,4 +101,25 @@ test("profile metadata is only an exact-name presentation suggestion; gateway/am
   assert.equal(suggestedProfile({client_name:"FastMCP Gateway"}),"universal");
   assert.equal(nativeMediaPreferred("universal"),false);
   assert.equal(nativeMediaPreferred("hermes"),true);
+});
+
+test("real signed Telegram JWT checks issuer, audience, expiry, nonce and signature",async t=>{
+  const store=new Store({path:":memory:",ownerSubject:"verified-owner"});t.after(()=>store.close());
+  const keys=await generateKeyPair("RS256"),other=await generateKeyPair("RS256");
+  let token;
+  const oidc=new TelegramOidc({store,clientId:"example-client",clientSecret:"fixture-secret",baseUrl,remoteKeys:()=>keys.publicKey,fetchImpl:async url=>{
+    if(String(url).endsWith("openid-configuration"))return new Response(JSON.stringify({issuer:TELEGRAM_ISSUER,authorization_endpoint:TELEGRAM_ISSUER+"/auth",token_endpoint:TELEGRAM_ISSUER+"/token",jwks_uri:TELEGRAM_ISSUER+"/jwks"}));
+    return new Response(JSON.stringify({id_token:token}));
+  }});
+  for(const fault of ["signature","issuer","audience","expiry","nonce",null]){
+    const begin=response();await oidc.begin(begin,{kind:"authorize"});
+    const u=new URL(begin.location),nonce=u.searchParams.get("nonce");
+    token=await new SignJWT({id:1234,nonce:fault==="nonce"?"wrong":nonce})
+      .setProtectedHeader({alg:"RS256"}).setIssuer(fault==="issuer"?"https://imposter.example.test":TELEGRAM_ISSUER)
+      .setAudience(fault==="audience"?"wrong-client":"example-client").setSubject("verified-owner").setIssuedAt()
+      .setExpirationTime(fault==="expiry"?Math.floor(Date.now()/1000)-60:"5m").sign(fault==="signature"?other.privateKey:keys.privateKey);
+    const callback=oidc.callbackIdentity({query:{state:u.searchParams.get("state"),code:"fixture"},headers:{cookie:begin.headers["Set-Cookie"].split(";")[0]}},response());
+    if(fault)await assert.rejects(callback);
+    else assert.deepEqual((await callback).identity,{sub:"verified-owner",telegramId:"1234"});
+  }
 });
