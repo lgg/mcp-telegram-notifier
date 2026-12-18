@@ -64,7 +64,10 @@ export async function makeApp(config,overrides={}) {
     next();
   };
   app.post(["/token","/revoke"],express.urlencoded({extended:false}),authRoute);
+  // Advertise the metadata-document capability in addition to SDK DCR.
+  app.get("/.well-known/oauth-authorization-server",(_req,res)=>res.json({issuer:new URL(config.baseUrl).href,authorization_endpoint:new URL("/authorize",config.baseUrl).href,token_endpoint:new URL("/token",config.baseUrl).href,registration_endpoint:new URL("/register",config.baseUrl).href,revocation_endpoint:new URL("/revoke",config.baseUrl).href,response_types_supported:["code"],grant_types_supported:["authorization_code","refresh_token"],code_challenge_methods_supported:["S256"],token_endpoint_auth_methods_supported:["none","client_secret_post"],scopes_supported:[SCOPE],client_id_metadata_document_supported:true}));
   app.use(mcpAuthRouter({provider:oauth,issuerUrl:new URL(config.baseUrl),resourceServerUrl:new URL("/mcp",config.baseUrl),scopesSupported:[SCOPE],resourceName:"MCP Notifier",...sdkOptions}));
+  app.post("/oauth/consent",express.urlencoded({extended:false}),(req,res)=>oauth.consent(req,res));
   app.get("/oauth/telegram/callback",(req,res)=>oauth.callback(req,res));
   app.get("/invite/:token",(req,res)=>oauth.beginInvite(req,res));
   app.get("/",(_req,res)=>res.type("text").send("MCP Notifier 2.0 development candidate. MCP endpoint: /mcp"));
@@ -75,7 +78,19 @@ export async function makeApp(config,overrides={}) {
     try {await interactive.webhook(req.params.bot,req.get("x-telegram-bot-api-secret-token"),req.body);res.json({ok:true});}
     catch(e){res.status(e instanceof DomainError&&e.code==="not_found"?403:500).json({ok:false});}
   });
+  function grantOrigin(req,kind) {
+    if(!req.headers.origin)return true;
+    const record=store.record(kind,req.params.grant);
+    if(!record)return false;
+    try{return store.originAllowed(req.headers.origin,store.principal(record.connectionId).workspace_id,builtins);}catch{return false;}
+  }
+  app.put("/upload/:grant",async(req,res)=>{
+    if(!grantOrigin(req,"upload"))return res.status(403).json({error:"origin_not_allowed"});
+    try{res.json(await media.receiveUpload(req.params.grant,req,telegram));}
+    catch(e){if(!res.headersSent)res.status(e instanceof DomainError&&e.code==="not_found"?404:400).json({error:e instanceof DomainError?e.message:"Upload failed."});else res.destroy();}
+  });
   app.get("/media/:grant",async(req,res)=>{
+    if(!grantOrigin(req,"media"))return res.status(403).json({error:"origin_not_allowed"});
     try{await media.streamGrant(req.params.grant,res);}catch(e){if(!res.headersSent)res.status(404).json({error:"not_found"});else res.destroy();}
   });
   app.all("/mcp",express.json(),async(req,res)=>{

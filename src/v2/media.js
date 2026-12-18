@@ -75,6 +75,25 @@ export class MediaService {
     return row;
   }
   publicRow(row) {return {id:row.id,filename:row.filename,mime:row.mime,size:row.size,sha256:row.sha256};}
+  createUpload(connectionId,{destination,filename,mime,size},telegram,baseUrl) {
+    const {d,bot}=telegram.providerRoute(connectionId,destination);
+    const maxBytes=capabilities(bot.provider).document_upload_bytes;
+    if(!Number.isSafeInteger(size)||size<=0||size>maxBytes)throw new DomainError("size","File size "+size+" exceeds provider document limit "+maxBytes+" bytes.");
+    const grant=randomToken();
+    this.store.putRecord("upload",grant,{connectionId,destination:d.id,filename:safeUploadName(filename),mime:safeUploadMime(mime),size,maxBytes},300);
+    return {upload_url:new URL("/upload/"+grant,baseUrl).href,method:"PUT",expires_in:300,expected_bytes:size};
+  }
+  async receiveUpload(grant,req,telegram) {
+    const record=this.store.record("upload",grant);
+    if(!record)throw new DomainError("not_found","Upload grant expired.");
+    this.store.principal(record.connectionId);
+    telegram.providerRoute(record.connectionId,record.destination);
+    const declared=req.headers["content-length"];
+    if(declared!==undefined&&(!/^\\d+$/.test(declared)||Number(declared)!==record.size))throw new DomainError("size","Content-Length differs from declared upload size.");
+    if(!this.store.consumeRecord("upload",grant))throw new DomainError("not_found","Upload grant already used.");
+    const row=await this.spool({connectionId:record.connectionId,direction:"out",filename:record.filename,mime:record.mime,source:req,expected:record.size,maxBytes:record.maxBytes});
+    return {...this.publicRow(row),destination:record.destination};
+  }
   async nativeOutbound(connectionId,{file,filename,destination,signal},telegram) {
     const {d,bot,token,route}=telegram.providerRoute(connectionId,destination);
     if(typeof file?.file_id!=="string"||!file.file_id)throw new DomainError("invalid","Native attachment reference required.");

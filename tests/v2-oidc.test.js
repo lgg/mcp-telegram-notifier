@@ -63,7 +63,12 @@ test("separate authorizations produce distinct connections; refresh/revocation s
     const u=new URL(begin.location);f.setNonce(u.searchParams.get("nonce"));
     const callback=response();
     await f.provider.callback({query:{state:u.searchParams.get("state"),code:"fake"},headers:{cookie:begin.headers["Set-Cookie"].split(";")[0]}},callback);
-    const redirect=new URL(callback.location);
+    assert.equal(callback.statusCode,200);
+    const cookie=callback.headers["Set-Cookie"].split(";")[0];
+    const consent=response();
+    const state=cookie.match(/^notifier_consent_(.*?)=/)[1];
+    await f.provider.consent({body:{state,decision:"allow"},headers:{cookie,origin:baseUrl}},consent);
+    const redirect=new URL(consent.location);
     assert.equal(redirect.searchParams.get("state"),"client-state");
     const code=redirect.searchParams.get("code");
     assert.equal(await f.provider.challengeForAuthorizationCode(client,code),"A".repeat(43));

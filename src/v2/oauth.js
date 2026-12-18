@@ -1,10 +1,15 @@
 import { InvalidGrantError, InvalidRequestError, InvalidScopeError, InvalidTokenError, InvalidClientMetadataError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
-import { randomToken, DomainError } from "./store.js";
+import { randomToken, digest, DomainError } from "./store.js";
 import { TelegramOidc, enrolled, loginFailure } from "./oidc.js";
 import { isLoopback } from "../security.js";
+import { ClientMetadata } from "./cimd.js";
+import { timingSafeEqual } from "node:crypto";
 
 export const SCOPE="telegram.notify";
 const ACCESS_TTL=3600,REFRESH_TTL=30*24*3600,CODE_TTL=300;
+const escapeHtml=value=>String(value).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;").replaceAll("'","&#39;");
+const consentCookie=state=>"notifier_consent_"+state;
+const cookieValue=(req,state)=>String(req.headers.cookie||"").split(";").map(x=>x.trim()).find(x=>x.startsWith(consentCookie(state)+"="))?.slice(consentCookie(state).length+1)||"";
 function validRedirect(raw) {
   try {
     const u=new URL(raw);
@@ -24,11 +29,12 @@ function resourceMatches(resource,expected) { return !resource || String(resourc
 function scopeValid(scopes) { return !scopes?.length||scopes.every(x=>x===SCOPE); }
 
 export class NotifierOAuth {
-  constructor({store,baseUrl,clientId,clientSecret,oidc}) {
-    this.store=store;this.resource=new URL("/mcp",baseUrl).href;
+  constructor({store,baseUrl,clientId,clientSecret,oidc,clientMetadata}) {
+    this.store=store;this.baseUrl=new URL(baseUrl);this.resource=new URL("/mcp",baseUrl).href;
+    this.cimd=clientMetadata||new ClientMetadata({store,validRedirect});
     this.oidc=oidc||new TelegramOidc({store,baseUrl,clientId,clientSecret});
     this.clientsStore={
-      getClient: async clientId=>this.store.client(clientId)||undefined,
+      getClient: async clientId=>this.store.client(clientId)||await this.cimd.get(clientId)||undefined,
       registerClient: async client=>{
         if(!Array.isArray(client.redirect_uris)||!client.redirect_uris.length||!client.redirect_uris.every(validRedirect)) throw new InvalidClientMetadataError("HTTPS or loopback redirect URI required.");
         if(!["none","client_secret_post","client_secret_basic"].includes(client.token_endpoint_auth_method||"none")) throw new InvalidClientMetadataError("Unsupported token endpoint auth method.");
@@ -43,7 +49,7 @@ export class NotifierOAuth {
     if(!/^[A-Za-z0-9_-]{43}$/.test(params.codeChallenge)) throw new InvalidRequestError("PKCE S256 challenge required.");
     if(!scopeValid(params.scopes)) throw new InvalidScopeError("Unsupported scope.");
     if(!resourceMatches(params.resource,this.resource)) throw new InvalidRequestError("Resource must match the MCP endpoint.");
-    await this.oidc.begin(res,{kind:"authorize",clientId:client.client_id,redirectUri:params.redirectUri,challenge:params.codeChallenge,state:params.state||null});
+    await this.oidc.begin(res,{kind:"authorize",clientId:client.client_id,redirectUri:params.redirectUri,challenge:params.codeChallenge,state:params.state||null,startedAt:this.store.now()});
   }
   async beginInvite(req,res) {
     const token=req.params.token;
@@ -59,20 +65,46 @@ export class NotifierOAuth {
         return enrolled(res,Boolean(result.guest));
       }
       if(context.kind!=="authorize")throw new DomainError("invalid","Invalid authorization context.");
-      const client=this.store.client(context.clientId);
+      const client=await this.clientsStore.getClient(context.clientId);
       if(!client||!redirectMatches(client.redirect_uris,context.redirectUri))throw new DomainError("invalid","Unregistered client redirect.");
       const {workspace}=this.store.identity(identity);
       if(!workspace)throw new DomainError("invalid","Guest accounts cannot connect via MCP.");
-      const code=randomToken();
-      this.store.transaction(()=>{
-        const connectionId=this.store.createConnection(workspace.id,client.client_id);
-        this.store.putRecord("code",code,{connectionId,clientId:client.client_id,redirectUri:context.redirectUri,challenge:context.challenge,scope:SCOPE,resource:this.resource},CODE_TTL);
-      });
-      const redirect=new URL(context.redirectUri);
-      redirect.searchParams.set("code",code);
-      if(context.state!==null)redirect.searchParams.set("state",context.state);
-      res.redirect(302,redirect.href);
+      const ttl=Math.floor((context.startedAt+300000-this.store.now())/1000);
+      if(ttl<=0)throw new DomainError("login_expired","Authorization expired.");
+      const state=randomToken(),browser=randomToken();
+      this.store.putRecord("consent",state,{context,workspaceId:workspace.id,browserDigest:digest(browser)},ttl);
+      res.setHeader("Set-Cookie",consentCookie(state)+"="+browser+"; Path=/oauth/consent; HttpOnly; SameSite=Strict; Max-Age="+ttl+(this.baseUrl.protocol==="https:"?"; Secure":""));
+      const target=new URL(context.redirectUri);
+      res.setHeader("Content-Security-Policy","default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self' "+target.origin);
+      const warning=isLoopback(target.hostname)?"<p>Local callback: verify the requesting application on your device.</p>":"";
+      res.status(200).type("html").send("<!doctype html><meta charset=utf-8><title>Authorize MCP client</title><h1>Connect MCP client</h1><p>Client: "+escapeHtml(client.client_name||"Unnamed client")+"</p><p>Callback host: "+escapeHtml(target.host)+"</p>"+warning+"<p>This connection may use the delivery bots and destinations in your workspace.</p><form method=post action=/oauth/consent><input type=hidden name=state value="+state+"><button name=decision value=allow>Authorize</button> <button name=decision value=deny>Cancel</button></form>");
     } catch { loginFailure(res); }
+  }
+  async consent(req,res) {
+    try {
+      if(req.headers.origin!==this.baseUrl.origin||req.headers["sec-fetch-site"]==="cross-site")throw new DomainError("invalid","Invalid consent origin.");
+      const {state,decision}=req.body||{};
+      if(typeof state!=="string"||!/^[A-Za-z0-9_-]{43}$/.test(state)||!["allow","deny"].includes(decision))throw new DomainError("invalid","Invalid consent.");
+      const pending=this.store.record("consent",state);
+      if(!pending||!timingSafeEqual(Buffer.from(pending.browserDigest),Buffer.from(digest(cookieValue(req,state)))))throw new DomainError("invalid","Invalid consent browser.");
+      const record=this.store.consumeRecord("consent",state);
+      if(!record)throw new DomainError("invalid","Consent already used.");
+      res.setHeader("Set-Cookie",consentCookie(state)+"=; Path=/oauth/consent; HttpOnly; SameSite=Strict; Max-Age=0"+(this.baseUrl.protocol==="https:"?"; Secure":""));
+      const context=record.context,client=await this.clientsStore.getClient(context.clientId);
+      if(!client||!redirectMatches(client.redirect_uris,context.redirectUri))throw new DomainError("invalid","Client metadata changed.");
+      const redirect=new URL(context.redirectUri);
+      if(decision==="deny")redirect.searchParams.set("error","access_denied");
+      else {
+        const code=randomToken();
+        this.store.transaction(()=>{
+          const connectionId=this.store.createConnection(record.workspaceId,client.client_id);
+          this.store.putRecord("code",code,{connectionId,clientId:client.client_id,redirectUri:context.redirectUri,challenge:context.challenge,scope:SCOPE,resource:this.resource},CODE_TTL);
+        });
+        redirect.searchParams.set("code",code);
+      }
+      if(context.state!==null)redirect.searchParams.set("state",context.state);
+      res.redirect(303,redirect.href);
+    }catch{loginFailure(res);}
   }
   checkedGrant(kind,client,token) {
     const record=this.store.record(kind,token);
