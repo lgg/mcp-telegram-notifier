@@ -1,6 +1,6 @@
 # Notifier MCP 2.0 — verified fresh-install candidate
 
-**Clean installation only:** final CI verified the server 2.0.1 image `ghcr.io/lgg/mcp-telegram-notifier@sha256:cfcbea544741596661b282a164f935f031da7d88880da7641801eb9aeef530ed`. Use its immutable digest from the [sealed candidate](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50294104143/artifacts/17223569882); Docker-only promotion follows master integration. Live acceptance is a separate gate.
+**Clean installation only:** final CI verified the server 2.0.1 image `ghcr.io/lgg/mcp-telegram-notifier@sha256:cfcbea544741596661b282a164f935f031da7d88880da7641801eb9aeef530ed`. Use its immutable digest from the [sealed candidate](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50294104143/artifacts/17223569882); [Docker-only stable promotion](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50294728173) succeeded: `server-v2.0.1` points to the exact sealed digest; [fresh-install artifact](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50294728173/artifacts/17225961707). No rebuild or GitHub Release. Live acceptance is a separate gate.
 
 ## Configuration
 

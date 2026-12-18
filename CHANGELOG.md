@@ -8,6 +8,8 @@
 
 [Final CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50294104143) passed 85 server and 13 release-policy tests, zero npm audit vulnerabilities, exact image build, synthetic CIMD authorization/PKCE exchange, MCP contract, catalog no-growth gate, registry push and [seal](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50294104143/artifacts/17223569882). Native jobs skipped.
 
+[Docker-only stable promotion](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50294728173) succeeded: `server-v2.0.1` points to the exact sealed digest; [fresh-install artifact](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50294728173/artifacts/17225961707). No rebuild or GitHub Release.
+
 ## Server 2.0.0
 
 - Deployment-only Local API correction: use version 10.5 instead of 10.1, which rejected the configured upstream `--files-dir` option. Both Compose variants updated; a dedicated GitHub-hosted smoke checks the actual sidecar CLI and starts the unchanged verified Notifier image without rebuilding or registering bots.
