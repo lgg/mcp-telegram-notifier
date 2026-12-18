@@ -16,7 +16,7 @@ A self-hosted, open-source MCP server for ChatGPT and compatible MCP clients.
 
 </div>
 
-> **Server 2.0.1 candidate:** OAuth CIMD negotiation updated for current clients (no pinned IDs); verification and Docker-only publication pending. **Previous 2.0.0 verified:** [final GitHub-hosted CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50287375254) passed. Use the [sealed immutable image](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50287375254/artifacts/17223260332) for a fresh installation; [Docker-only stable tag publication](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50288621864) succeeded; live acceptance is separate.
+> **Server 2.0.1 verified:** universal OAuth CIMD negotiation, no fixed IDs. [Final CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50294104143) passed 85 server and 13 release-policy tests, zero npm audit vulnerabilities, exact image build, synthetic CIMD authorization/PKCE exchange, MCP contract, catalog no-growth gate, registry push and [seal](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50294104143/artifacts/17223569882). Native jobs skipped. Use the [sealed immutable image](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50294104143/artifacts/17223569882); stable Docker-only promotion follows master integration, with live acceptance separate.
 
 ## Features
 
@@ -66,6 +66,6 @@ The historical [Android](android/README.md), [Windows](desktop/windows/README.md
 
 ## Contributing
 
-Use the repository's guarded, exact-SHA final-candidate workflow only after all engineering, documentation and audit work is complete. Do not run external Telegram actions with real credentials in automated fixtures. The exact 2.0.0 server candidate passed final CI; see the engineering ledger and verified artifact rather than relying on historical 1.x verification.
+Use the repository's guarded, exact-SHA final-candidate workflow only after all engineering, documentation and audit work is complete. Do not run external Telegram actions with real credentials in automated fixtures. The exact 2.0.1 server candidate passed final CI; see the engineering ledger and verified artifact rather than relying on historical 1.x verification.
 
 License: [MIT](LICENSE).

@@ -1,10 +1,12 @@
 # Changelog
 
-## Server 2.0.1 — candidate
+## Server 2.0.1 — verified
 
 - Fix generic CIMD authentication method negotiation: accept public PKCE when advertised in the supported methods array even if the legacy preference is a different method. No hardcoded ChatGPT client or callback ID, permissive redirect matching, auth bypass or custom manual setup. Keep legacy public CIMD and DCR.
 - Validate exact metadata ID and HTTPS redirect; pinned approved public DNS address family fallback; redacted failure-stage diagnostics. Regression through the actual SDK authorization, consent and PKCE token exchange, plus exact-image proof.
 - Generalize server-only 2.0 patch version verification and stable tag publication while binding package, candidate, proof and tag versions. Native components unchanged; no GitHub Release.
+
+[Final CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50294104143) passed 85 server and 13 release-policy tests, zero npm audit vulnerabilities, exact image build, synthetic CIMD authorization/PKCE exchange, MCP contract, catalog no-growth gate, registry push and [seal](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50294104143/artifacts/17223569882). Native jobs skipped.
 
 ## Server 2.0.0
 
