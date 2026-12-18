@@ -96,7 +96,7 @@ CREATE INDEX IF NOT EXISTS effect_expiry ON effects(expires_at);
 CREATE TABLE IF NOT EXISTS media (
  id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL REFERENCES workspaces(id),
  operation_id TEXT REFERENCES operations(id) ON DELETE CASCADE,
- connection_id TEXT NOT NULL REFERENCES connections(id), path TEXT NOT NULL UNIQUE,
+ connection_id TEXT NOT NULL REFERENCES connections(id), destination_id TEXT, path TEXT NOT NULL UNIQUE,
  size INTEGER NOT NULL DEFAULT 0, sha256 TEXT, filename TEXT NOT NULL, mime TEXT NOT NULL,
  state TEXT NOT NULL CHECK(state IN ('writing','sending','retained','failed','delete')),
  expires_at INTEGER, direction TEXT NOT NULL CHECK(direction IN ('in','out'))

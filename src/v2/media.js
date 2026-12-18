@@ -35,14 +35,14 @@ export class MediaService {
     const available=availableBytes(await this.statfs(this.directory));
     if(expected>available)throw new DomainError("storage","Not enough currently available filesystem space: "+available+" bytes available, "+expected+" bytes required.");
   }
-  async spool({connectionId,operationId=null,direction,filename,mime,source,expected=null,maxBytes=null,signal}) {
+  async spool({connectionId,operationId=null,destinationId=null,direction,filename,mime,source,expected=null,maxBytes=null,signal}) {
     const p=this.store.principal(connectionId);
     if(operationId)this.store.operation(connectionId,operationId,true);
     if(expected!==null&&(!Number.isSafeInteger(expected)||expected<0))throw new DomainError("size","Invalid file size.");
     if(maxBytes!==null&&expected!==null&&expected>maxBytes)throw new DomainError("size","File size "+expected+" exceeds the applicable limit "+maxBytes+" bytes.");
     try { await this.preflight(expected); } catch(e) { source.destroy?.(); throw e; }
     const id=randomUUID(),path=join(this.directory,id);
-    this.store.run("INSERT INTO media(id,workspace_id,operation_id,connection_id,path,filename,mime,state,direction) VALUES(?,?,?,?,?,?,?,'writing',?)",id,p.workspace_id,operationId,connectionId,path,safeUploadName(filename),safeUploadMime(mime),direction);
+    this.store.run("INSERT INTO media(id,workspace_id,operation_id,connection_id,destination_id,path,filename,mime,state,direction) VALUES(?,?,?,?,?,?,?,?,'writing',?)",id,p.workspace_id,operationId,connectionId,destinationId,path,safeUploadName(filename),safeUploadMime(mime),direction);
     const hash=createHash("sha256");let size=0;
     this.writing.set(id,{size:0,expected});
     try {
@@ -75,13 +75,14 @@ export class MediaService {
     return row;
   }
   publicRow(row) {return {id:row.id,filename:row.filename,mime:row.mime,size:row.size,sha256:row.sha256};}
-  createUpload(connectionId,{destination,filename,mime,size},telegram,baseUrl) {
+  createUpload(connectionId,{destination,filename,mime,size,sha256},telegram,baseUrl) {
     const {d,bot}=telegram.providerRoute(connectionId,destination);
     const maxBytes=capabilities(bot.provider).document_upload_bytes;
     if(!Number.isSafeInteger(size)||size<=0||size>maxBytes)throw new DomainError("size","File size "+size+" exceeds provider document limit "+maxBytes+" bytes.");
+    if(sha256!==undefined&&!/^[a-f0-9]{64}$/.test(sha256))throw new DomainError("invalid","Expected SHA-256 must be lowercase hex.");
     const grant=randomToken();
-    this.store.putRecord("upload",grant,{connectionId,destination:d.id,filename:safeUploadName(filename),mime:safeUploadMime(mime),size,maxBytes},300);
-    return {upload_url:new URL("/upload/"+grant,baseUrl).href,method:"PUT",expires_in:300,expected_bytes:size};
+    this.store.putRecord("upload",grant,{connectionId,destination:d.id,filename:safeUploadName(filename),mime:safeUploadMime(mime),size,maxBytes,sha256},300);
+    return {upload_url:new URL("/upload",baseUrl).href,authorization:"Upload "+grant,method:"PUT",expires_in:300,expected_bytes:size};
   }
   async receiveUpload(grant,req,telegram) {
     const record=this.store.record("upload",grant);
@@ -91,7 +92,8 @@ export class MediaService {
     const declared=req.headers["content-length"];
     if(declared!==undefined&&(!/^\\d+$/.test(declared)||Number(declared)!==record.size))throw new DomainError("size","Content-Length differs from declared upload size.");
     if(!this.store.consumeRecord("upload",grant))throw new DomainError("not_found","Upload grant already used.");
-    const row=await this.spool({connectionId:record.connectionId,direction:"out",filename:record.filename,mime:record.mime,source:req,expected:record.size,maxBytes:record.maxBytes});
+    const row=await this.spool({connectionId:record.connectionId,direction:"out",destinationId:record.destination,filename:record.filename,mime:record.mime,source:req,expected:record.size,maxBytes:record.maxBytes});
+    if(record.sha256&&row.sha256!==record.sha256){this.store.run("UPDATE media SET state='delete' WHERE id=?",row.id);await this.deleteRow(row.id);throw new DomainError("checksum","File SHA-256 does not match.");}
     return {...this.publicRow(row),destination:record.destination};
   }
   async nativeOutbound(connectionId,{file,filename,destination,signal},telegram) {
@@ -106,7 +108,7 @@ export class MediaService {
       if(!response.ok||!response.body)throw new DomainError("download","Attachment is unavailable or expired.");
       if(response.headers.get("content-encoding")&&!["identity"].includes(response.headers.get("content-encoding").toLowerCase()))throw new DomainError("download","Encoded attachment response is unsupported.");
       const expected=lengthHeader(response);
-      row=await this.spool({connectionId,direction:"out",filename:filename||file.file_name||"attachment",mime:file.mime_type||response.headers.get("content-type")?.split(";")[0]||"application/octet-stream",source:Readable.fromWeb(response.body),expected,maxBytes:limit,signal:combined});
+      row=await this.spool({connectionId,direction:"out",destinationId:d.id,filename:filename||file.file_name||"attachment",mime:file.mime_type||response.headers.get("content-type")?.split(";")[0]||"application/octet-stream",source:Readable.fromWeb(response.body),expected,maxBytes:limit,signal:combined});
     } catch(e) {
       if(e instanceof DomainError)throw e;
       throw new DomainError("download","Attachment could not be downloaded. Select a fresh attachment.");
@@ -116,7 +118,9 @@ export class MediaService {
     return this.deliverSpool(connectionId,row.id,d.id,telegram,combined);
   }
   async deliverSpool(connectionId,id,destination,telegram,signal) {
-    const {bot,token,route}=telegram.providerRoute(connectionId,destination),row=this.row(connectionId,id);
+    const row=this.row(connectionId,id);
+    if(destination&&row.destination_id&&this.store.destination(connectionId,destination).id!==row.destination_id)throw new DomainError("conflict","Outbound file is pinned to its original Destination.");
+    const {bot,token,route}=telegram.providerRoute(connectionId,row.destination_id||destination);
     if(row.direction!=="out")throw new DomainError("invalid","Only outbound media can be submitted for delivery.");
     // Serially claim one spool; do not allow concurrent retries or silently
     // retry an unknown side effect. A failed transfer remains available.

@@ -170,8 +170,8 @@ export class Store {
     const p = this.principal(connectionId);
     positive(ttl,"Invitation lifetime");
     if (kind === "member") this.requireOwner(connectionId);
-    else if (kind === "request") this.operation(connectionId, operationId, true);
-    else if (kind === "temporary") { this.bot(connectionId,botId); positive(duration,"Guest grant duration"); }
+    else if (kind === "request") { if(!operationId)throw new DomainError("invalid","Request ID is required."); this.operation(connectionId, operationId, true); }
+    else if (kind === "temporary") { if(!botId)throw new DomainError("invalid","Bot ID is required."); this.bot(connectionId,botId); positive(duration,"Guest grant duration"); }
     else throw new DomainError("invalid","Invalid invitation kind.");
     const token = randomToken();
     this.run("INSERT INTO invites(digest,workspace_id,kind,expires_at,operation_id,bot_id,duration,can_control) VALUES(?,?,?,?,?,?,?,?)", digest(token),p.workspace_id,kind,this.now()+ttl*1000,operationId,botId,duration,Number(canControl));
@@ -339,6 +339,26 @@ export class Store {
     if(!row) throw missing();
     if(!row.available||row.bot_state!=="active") throw new DomainError("unavailable","Destination is unavailable.");
     return row;
+  }
+  updateDestination(connectionId,target,changes) {
+    const p=this.principal(connectionId);
+    const row=this.one("SELECT * FROM destinations WHERE id=? AND workspace_id=?",target,p.workspace_id);
+    if(!row)throw missing();
+    const allowed=["name","mode","capture","participants","style_hint","responders","contributor_ids"];
+    const values={};
+    for(const [key,value] of Object.entries(changes)){
+      if(!allowed.includes(key))throw new DomainError("invalid","Unsupported destination setting.");
+      if(key==="name"){if(typeof value!=="string"||!value.trim())throw new DomainError("invalid","Destination name is required.");values[key]=value.trim();}
+      else if(key==="style_hint"){const hint=value?.trim()||null;if(hint&&[...hint].length>1024)throw new DomainError("invalid","Style hint exceeds 1024 characters.");values[key]=hint;}
+      else if(["responders","contributor_ids"].includes(key)){if(!Array.isArray(value)||value.some(x=>typeof x!=="string"||!/^\d+$/.test(x)))throw new DomainError("invalid","Verified Telegram numeric IDs are required.");values[key]=encode([...new Set(value)]);}
+      else{if(key==="mode"&&!["send","interactive"].includes(value)||key==="capture"&&!["free","request"].includes(value)||key==="participants"&&!["all","authorized"].includes(value))throw new DomainError("invalid","Invalid destination setting.");values[key]=value;}
+    }
+    if(row.kind==="channel"&&values.mode==="interactive")throw new DomainError("send_only","Channels are send-only.");
+    if(row.kind==="private"&&values.capture==="request")throw new DomainError("invalid","Private destinations support free collection.");
+    return this.transaction(()=>{
+      for(const [key,value] of Object.entries(values))this.run("UPDATE destinations SET "+key+"=? WHERE id=?",value,target);
+      return {id:target,applies_to:"future_requests"};
+    });
   }
   defaultDestination(connectionId,selector,connectionOnly=false) {
     const p=this.principal(connectionId), target=selector?this.destination(connectionId,selector).id:null;

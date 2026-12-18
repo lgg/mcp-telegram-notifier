@@ -78,15 +78,16 @@ export async function makeApp(config,overrides={}) {
     try {await interactive.webhook(req.params.bot,req.get("x-telegram-bot-api-secret-token"),req.body);res.json({ok:true});}
     catch(e){res.status(e instanceof DomainError&&e.code==="not_found"?403:500).json({ok:false});}
   });
-  function grantOrigin(req,kind) {
+  function grantOrigin(req,kind,grant=req.params.grant) {
     if(!req.headers.origin)return true;
-    const record=store.record(kind,req.params.grant);
+    const record=store.record(kind,grant);
     if(!record)return false;
     try{return store.originAllowed(req.headers.origin,store.principal(record.connectionId).workspace_id,builtins);}catch{return false;}
   }
-  app.put("/upload/:grant",async(req,res)=>{
-    if(!grantOrigin(req,"upload"))return res.status(403).json({error:"origin_not_allowed"});
-    try{res.json(await media.receiveUpload(req.params.grant,req,telegram));}
+  app.put("/upload",async(req,res)=>{
+    const grant=/^Upload ([^\s]+)$/.exec(req.headers.authorization||"")?.[1];
+    if(!grant||!grantOrigin(req,"upload",grant))return res.status(403).json({error:"origin_not_allowed"});
+    try{res.json(await media.receiveUpload(grant,req,telegram));}
     catch(e){if(!res.headersSent)res.status(e instanceof DomainError&&e.code==="not_found"?404:400).json({error:e instanceof DomainError?e.message:"Upload failed."});else res.destroy();}
   });
   app.get("/media/:grant",async(req,res)=>{
