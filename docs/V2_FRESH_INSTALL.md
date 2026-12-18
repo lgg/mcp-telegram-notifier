@@ -1,6 +1,6 @@
 # Notifier MCP 2.0 — verified fresh-install candidate
 
-**Clean installation only:** final CI verified the updated server 2.0.0 image `ghcr.io/lgg/mcp-telegram-notifier@sha256:3e4dcf957c70428decfdf6f5c132d60dca35801a13c4f1c457dbb3aa910efc4b`. Use its immutable digest; the stable Docker-only promotion and live acceptance are separate gates.
+**Clean installation only:** final CI verified the updated server 2.0.0 image `ghcr.io/lgg/mcp-telegram-notifier@sha256:3e4dcf957c70428decfdf6f5c132d60dca35801a13c4f1c457dbb3aa910efc4b`. Use its immutable digest; [stable Docker-only promotion](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50288621864) is complete. Live acceptance is a separate gate.
 
 ## Configuration
 
@@ -48,4 +48,4 @@ Private ASR is off by default. If enabled, provide a separately operated Whisper
 
 ## Verification and release
 
-The engineering fixtures and isolated image proof `scripts/verify-v2-server.mjs` use synthetic identities, temporary SQLite, and an injected provider. They never require real credentials or contact Telegram. [Final CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50287375254) passed 82 server regressions and 12 release-policy regressions, syntax/lockfile/Compose checks, npm audit (0 vulnerabilities), exact image build and MCP contract proof, image upload and verification seal. This run includes the branding and efficiency follow-up. Stable tag promotion and live acceptance remain separate. A real user/client deployment and live acceptance are separate [#43](https://github.com/lgg/mcp-telegram-notifier/issues/43).
+The engineering fixtures and isolated image proof `scripts/verify-v2-server.mjs` use synthetic identities, temporary SQLite, and an injected provider. They never require real credentials or contact Telegram. [Final CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50287375254) passed 82 server regressions and 12 release-policy regressions, syntax/lockfile/Compose checks, npm audit (0 vulnerabilities), exact image build and MCP contract proof, image upload and verification seal. This run includes the branding and efficiency follow-up. Stable tag promotion passed; live acceptance remains separate. A real user/client deployment and live acceptance are separate [#43](https://github.com/lgg/mcp-telegram-notifier/issues/43).

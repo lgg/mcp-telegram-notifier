@@ -7,7 +7,7 @@
 - [Sealed artifact](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50287375254/artifacts/17223260332): `ghcr.io/lgg/mcp-telegram-notifier@sha256:3e4dcf957c70428decfdf6f5c132d60dca35801a13c4f1c457dbb3aa910efc4b`. Server input digest `3f6d1731dc964539c5829a2ea9f19cbec469c52bc994a6fffc3d91b5fa38a262`; contract digest `3536321601c405c0260df059bcbb252ecdf84d20ee4a19ba7f6de9d0e1488312`.
 - Actual SDK catalog size decreased 5.7–6.0% by role/profile, with no tool removal; 370-byte initialize metadata. Single-block machine-readable error receipts verified. Serialized bytes are not model tokenizer usage.
 - The owner authorized fresh deployment with both API modes; the previous Coolify application was stopped and removed with its volumes, configurations, networks and backups retained. The single-file Coolify Compose wrapper is deployment-only, checked for rendered equivalence at publication without rebuilding/retesting the server.
-- Stable tag promotion and live acceptance are separate next gates. No GitHub Release.
+- [PR #45](https://github.com/lgg/mcp-telegram-notifier/pull/45) merged into master preserving tested source ancestry; source branch auto-deleted. [Docker-only stable promotion](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50288621864) passed the rendered single-file Compose equivalence check and promoted the identical verified digest to `server-v2.0.0`. [Published artifact](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50288621864/artifacts/17221994744). No GitHub Release. Fresh Coolify application created under owner-approved plan, not deployed until credentials supplied. Live acceptance remains separate.
 
 ## Previous verified gate status (historical, 2026-12-18)
 
