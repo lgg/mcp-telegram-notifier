@@ -81,8 +81,15 @@ test("native browser consent retains Notifier Origin for all profiles and unknow
     assert.equal(select,profile,name);
     const cancel=index===profiles.length-1,button=await cmd("/element",{using:"css selector",value:cancel?"button[value=deny]":"button[value=allow]"});
     await cmd("/element/"+button[elementKey]+"/click",{});
-    const result=new URL(await cmd("/url"));
-    assert.equal(result.origin+result.pathname,redirect,name);
+    // WebDriver may acknowledge the click before Chromium starts navigation.
+    // Wait for the actual client callback, not an intermediate URL snapshot.
+    let result;
+    for(let i=0;i<100;i++){
+      result=new URL(await cmd("/url"));
+      if(result.origin+result.pathname===redirect&&received?.url)break;
+      await delay(100);
+    }
+    assert.equal(result.origin+result.pathname,redirect,JSON.stringify({name,posted,received:Boolean(received),page:await cmd("/execute/sync",{script:"return document.body?.innerText?.slice(0,200)",args:[]})}));
     assert.deepEqual(posted,{origin:baseUrl,site:"same-origin",referer:baseUrl+"/"},name);
     assert.ok(received?.url);assert.equal(received.referer,undefined,"No callback referrer leak");
     assert.equal(result.searchParams.get("state"),state);
