@@ -50,7 +50,8 @@ export class NotifierOAuth {
     if(!/^[A-Za-z0-9_-]{43}$/.test(params.codeChallenge)) throw new InvalidRequestError("PKCE S256 challenge required.");
     if(!scopeValid(params.scopes)) throw new InvalidScopeError("Unsupported scope.");
     if(!resourceMatches(params.resource,this.resource)) throw new InvalidRequestError("Resource must match the MCP endpoint.");
-    await this.oidc.begin(res,{kind:"authorize",clientId:client.client_id,redirectUri:params.redirectUri,challenge:params.codeChallenge,state:params.state||null,startedAt:this.store.now()});
+    try {await this.oidc.begin(res,{kind:"authorize",clientId:client.client_id,redirectUri:params.redirectUri,challenge:params.codeChallenge,state:params.state||null,startedAt:this.store.now()});}
+    catch(e){console.warn("OAuth Telegram authorization start failed");throw e;}
   }
   async beginInvite(req,res) {
     const token=req.params.token;
@@ -83,7 +84,7 @@ export class NotifierOAuth {
       const suggested=suggestedProfile(client),options=PROFILES.map(p=>'<option value="'+p+'"'+(p===suggested?" selected":"")+'>'+escapeHtml(PROFILE_LABELS[p])+'</option>').join("");
       const warning=isLoopback(target.hostname)?"<p>Local callback: verify the requesting application on your device.</p>":"";
       res.status(200).type("html").send("<!doctype html><meta charset=utf-8><title>Authorize MCP client</title><h1>Connect MCP client</h1><p>Client: "+escapeHtml(client.client_name||"Unnamed client")+"</p><p>Callback host: "+escapeHtml(target.host)+"</p>"+warning+"<p>This connection may use the delivery bots and destinations in your workspace.</p><form method=post action=/oauth/consent><input type=hidden name=state value="+state+"><p><label>Client media profile <select name=profile>"+options+"</select></label></p><button name=decision value=allow>Authorize</button> <button name=decision value=deny>Cancel</button></form>");
-    } catch { loginFailure(res); }
+    } catch { console.warn("OAuth Telegram callback or identity validation failed");loginFailure(res); }
   }
   async consent(req,res) {
     try {
@@ -109,7 +110,7 @@ export class NotifierOAuth {
       }
       if(context.state!==null)redirect.searchParams.set("state",context.state);
       res.redirect(303,redirect.href);
-    }catch{loginFailure(res);}
+    }catch{console.warn("OAuth consent validation failed");loginFailure(res);}
   }
   checkedGrant(kind,client,token) {
     const record=this.store.record(kind,token);

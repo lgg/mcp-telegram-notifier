@@ -5,12 +5,12 @@ import { verifyV2Proof } from "../scripts/release/verify-v2-proof.mjs";
 import { renderCompose } from "../scripts/release/render-v2-compose.mjs";
 const hash=s=>createHash("sha256").update(s).digest("hex");
 function fixture(){
-  const sourceSha="a".repeat(40),sourceTree="b".repeat(40),runId="123456",serverDigest="c".repeat(64),contract="synthetic exact script",template='services:\n  notifier:\n    image: ${NOTIFIER_IMAGE:?Set the verified immutable 2.0 image digest}\n',overlay="local overlay";
+  const version="2.0.1",sourceSha="a".repeat(40),sourceTree="b".repeat(40),runId="123456",serverDigest="c".repeat(64),contract="synthetic exact script",template='services:\n  notifier:\n    image: ${NOTIFIER_IMAGE:?Set the verified immutable 2.0 image digest}\n',overlay="local overlay";
   const image="ghcr.io/lgg/mcp-telegram-notifier@sha256:"+"d".repeat(64),compose=renderCompose(template,image),localOverlay=overlay;
-  const evidence=JSON.stringify({server_info:{name:"notifier-mcp",title:"Notifier MCP (with Telegram)",version:"2.0.0"},metadata_bytes:330,compact_error_contract:true,contract:"notifier-v2",version:"2.0.0",clean_start:true,connection_isolation:true,concurrent_sends:12,idempotent_replay:true,synthetic_native_audio:true,profile_catalogs:Object.fromEntries(["chatgpt","universal","claude-code","gemini-cli","hermes","opencode"].map(p=>[p,{tools:30,schema_bytes:1234,sha256:"f".repeat(64)}]))});
-  const server={verified:true,version:"2.0.0",source_sha:sourceSha,verified_run_id:runId,digest:serverDigest,image};
+  const evidence=JSON.stringify({server_info:{name:"notifier-mcp",title:"Notifier MCP (with Telegram)",version},metadata_bytes:330,compact_error_contract:true,cimd_public_interop:true,contract:"notifier-v2",version,clean_start:true,connection_isolation:true,concurrent_sends:12,idempotent_replay:true,synthetic_native_audio:true,profile_catalogs:Object.fromEntries(["chatgpt","universal","claude-code","gemini-cli","hermes","opencode"].map(p=>[p,{tools:30,schema_bytes:1234,sha256:"f".repeat(64)}]))});
+  const server={verified:true,version,source_sha:sourceSha,verified_run_id:runId,digest:serverDigest,image};
   const proof={schema:2,verified:true,server_digest:serverDigest,image,contract_digest:hash(contract),verified_run_id:runId,sealed_run_id:runId,verified_source_sha:sourceSha,verification_mode:"final_candidate",evidence_sha256:hash(evidence),compose_sha256:hash(compose),local_overlay_sha256:hash(localOverlay)};
-  return {sourceSha,sourceTree,runId,serverDigest,contract,template,overlay,server,proof,evidence,compose,localOverlay};
+  return {version,sourceSha,sourceTree,runId,serverDigest,contract,template,overlay,server,proof,evidence,compose,localOverlay};
 }
 test("exact verified server proof does not depend on Android or Windows artifacts",()=>{
   const f=fixture(),candidate=verifyV2Proof(f);
@@ -32,4 +32,11 @@ test("immutable source, run, component, verified evidence and both compose asset
   assert.throws(()=>verifyV2Proof({...f,evidence:inflated,proof:{...f.proof,evidence_sha256:hash(inflated)}}),/metadata\/error evidence/);
   const compose=f.compose+"# change";
   assert.throws(()=>verifyV2Proof({...f,compose,proof:{...f.proof,compose_sha256:hash(compose)}}),/manifest differs/);
+});
+
+test("patch version and CIMD evidence must match the verified release",()=>{
+  const f=fixture();assert.equal(verifyV2Proof(f).version,"2.0.1");
+  assert.throws(()=>verifyV2Proof({...f,version:"2.0.2"}));
+  const evidence=JSON.stringify({...JSON.parse(f.evidence),cimd_public_interop:false});
+  assert.throws(()=>verifyV2Proof({...f,evidence,proof:{...f.proof,evidence_sha256:hash(evidence)}}),/CIMD interoperability evidence/);
 });

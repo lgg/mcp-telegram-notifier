@@ -1,6 +1,6 @@
 # Notifier MCP 2.0 — verified fresh-install candidate
 
-**Clean installation only:** final CI verified the updated server 2.0.0 image `ghcr.io/lgg/mcp-telegram-notifier@sha256:3e4dcf957c70428decfdf6f5c132d60dca35801a13c4f1c457dbb3aa910efc4b`. Use its immutable digest; [stable Docker-only promotion](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50288621864) is complete. Live acceptance is a separate gate.
+**Clean installation only:** final CI verified the server 2.0.1 image `ghcr.io/lgg/mcp-telegram-notifier@sha256:cfcbea544741596661b282a164f935f031da7d88880da7641801eb9aeef530ed`. Use its immutable digest from the [sealed candidate](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50294104143/artifacts/17223569882); Docker-only promotion follows master integration. Live acceptance is a separate gate.
 
 ## Configuration
 
@@ -48,4 +48,4 @@ Private ASR is off by default. If enabled, provide a separately operated Whisper
 
 ## Verification and release
 
-The engineering fixtures and isolated image proof `scripts/verify-v2-server.mjs` use synthetic identities, temporary SQLite, and an injected provider. They never require real credentials or contact Telegram. [Final CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50287375254) passed 82 server regressions and 12 release-policy regressions, syntax/lockfile/Compose checks, npm audit (0 vulnerabilities), exact image build and MCP contract proof, image upload and verification seal. This run includes the branding and efficiency follow-up. Stable tag promotion passed; live acceptance remains separate. A real user/client deployment and live acceptance are separate [#43](https://github.com/lgg/mcp-telegram-notifier/issues/43).
+The engineering fixtures and isolated image proof `scripts/verify-v2-server.mjs` use synthetic identities, temporary SQLite, and an injected provider. They never require real credentials or contact Telegram. [Final CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50294104143) passed 85 server and 13 release-policy tests, zero npm audit vulnerabilities, exact image build, synthetic CIMD authorization/PKCE exchange, MCP contract, catalog no-growth gate, registry push and [seal](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50294104143/artifacts/17223569882). Native jobs skipped. Live acceptance remains separate. A real user/client deployment and live acceptance are separate [#43](https://github.com/lgg/mcp-telegram-notifier/issues/43).

@@ -69,8 +69,8 @@ jobs:
             PREVIOUS_TAG="$(node --input-type=module -e 'import {readFileSync} from "node:fs";import {execFileSync} from "node:child_process";const x=JSON.parse(readFileSync(".github/final-candidate-request.json","utf8"));const parent=execFileSync("git",["rev-parse","HEAD^"],{encoding:"utf8"}).trim();if(x.schema!==1||x.operation!=="final"||x.sourceSha!==parent||typeof (x.previousReleaseTag??"")!=="string"||!/^([A-Za-z0-9._-]+)?$/.test(x.previousReleaseTag??""))throw Error("Invalid final request");process.stdout.write(x.previousReleaseTag??"")')"
           fi
           [[ "$PREVIOUS_TAG" =~ ^([A-Za-z0-9._-]+)?$ ]]
-          if [[ "$GITHUB_REF" == refs/heads/release/server-v2.0.0 ]]; then
-            [[ "$(node -p 'require("./package.json").version')" == 2.0.0 && -z "$PREVIOUS_TAG" ]]
+          if [[ "$GITHUB_REF" =~ ^refs/heads/release/server-v2\.0\.(0|[1-9][0-9]*)$ ]]; then
+            [[ "$(node -p 'require("./package.json").version')" == "${GITHUB_REF#refs/heads/release/server-v}" && -z "$PREVIOUS_TAG" ]]
             mkdir -p "$REUSE_DIR"
             GITHUB_OUTPUT= node scripts/component-digests.mjs
             node --input-type=module -e 'import {readFileSync,writeFileSync,appendFileSync} from "node:fs";const p=JSON.parse(readFileSync(process.env.PLAN_FILE));p.affected={server:true,android:false,windows:false};p.server_only=true;writeFileSync(process.env.PLAN_FILE,JSON.stringify(p,null,2)+"\n");appendFileSync(process.env.GITHUB_OUTPUT,"server_only=true\nprevious_tag=\n"+Object.entries(p.digests).map(([k,v])=>k+"_digest="+v+"\n"+k+"_affected="+p.affected[k]+"\n").join(""))'
@@ -158,7 +158,7 @@ jobs:
           export NOTIFIER_IMAGE="ghcr.io/lgg/mcp-telegram-notifier:input-$INPUT_DIGEST"
           docker build --label org.opencontainers.image.source=https://github.com/lgg/mcp-telegram-notifier --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" --tag "$NOTIFIER_IMAGE" .
           docker compose -f docker-compose.v2.yml up --no-build --pull never --wait --wait-timeout 90
-          docker compose -f docker-compose.v2.yml exec -T telegram-notifier-mcp node --input-type=module -e 'const r=await fetch("http://127.0.0.1:8787/health");const body=await r.json();if(!r.ok||body.version!=="2.0.0"||body.state!=="sqlite")throw Error("Clean SQLite 2.0 health unavailable");if(process.env.REDIS_URL||process.env.OAUTH_LOGIN_PASSWORD||process.env.TELEGRAM_BOT_TOKEN)throw Error("Legacy runtime configuration present");'
+          docker compose -f docker-compose.v2.yml exec -T -e EXPECTED_VERSION="$(node -p 'require("./package.json").version')" telegram-notifier-mcp node --input-type=module -e 'const r=await fetch("http://127.0.0.1:8787/health");const body=await r.json();if(!r.ok||body.version!==process.env.EXPECTED_VERSION||body.state!=="sqlite")throw Error("Clean SQLite 2.0 health unavailable");if(process.env.REDIS_URL||process.env.OAUTH_LOGIN_PASSWORD||process.env.TELEGRAM_BOT_TOKEN)throw Error("Legacy runtime configuration present");'
           docker compose -f docker-compose.v2.yml restart telegram-notifier-mcp
           docker compose -f docker-compose.v2.yml up --no-build --pull never --wait --wait-timeout 90
       - name: Verify the new MCP contract in the exact tested image
@@ -170,7 +170,7 @@ jobs:
           image="ghcr.io/lgg/mcp-telegram-notifier:input-$INPUT_DIGEST"
           mkdir -p "$RUNNER_TEMP/tested-server"
           docker run --rm --network none --mount "type=bind,src=$PWD/scripts/verify-v2-server.mjs,dst=/app/scripts/verify-v2-server.mjs,readonly" "$image" node scripts/verify-v2-server.mjs > "$RUNNER_TEMP/tested-server/v2-contract.json"
-          jq -e '.contract=="notifier-v2" and .version=="2.0.0" and .clean_start==true and .connection_isolation==true and .concurrent_sends==12 and .idempotent_replay==true and .compact_error_contract==true and .metadata_bytes<600' "$RUNNER_TEMP/tested-server/v2-contract.json"
+          jq -e --arg version "$(node -p 'require("./package.json").version')" '.contract=="notifier-v2" and .version==$version and .cimd_public_interop==true and .clean_start==true and .connection_isolation==true and .concurrent_sends==12 and .idempotent_replay==true and .compact_error_contract==true and .metadata_bytes<600' "$RUNNER_TEMP/tested-server/v2-contract.json"
           # Synthetic public metadata only; publish measured catalog sizes in CI logs.
           jq -c '{server_info,metadata_bytes,profile_catalogs,compact_error_contract,provider_fixture_calls,concurrent_sends}' "$RUNNER_TEMP/tested-server/v2-contract.json"
       - name: Compare exact previous and current catalog measurements (no rebuild)
@@ -194,7 +194,7 @@ jobs:
             ($a|keys) as $keys | if $keys!=($b|keys) then error("Catalog profiles changed") else
             [$keys[] as $p | {profile:$p,tools_before:$b[$p].tools,tools_after:$a[$p].tools,bytes_before:$b[$p].schema_bytes,bytes_after:$a[$p].schema_bytes,saved_bytes:($b[$p].schema_bytes-$a[$p].schema_bytes)}] end
           ' | tee "$RUNNER_TEMP/catalog-audit.json"
-          jq -e 'all(.[]; .tools_before==.tools_after and .saved_bytes>0)' "$RUNNER_TEMP/catalog-audit.json" >/dev/null
+          jq -e 'all(.[]; .tools_before==.tools_after and .saved_bytes>=0)' "$RUNNER_TEMP/catalog-audit.json" >/dev/null
       - if: always()
         env:
           PUBLIC_BASE_URL: https://notifier.example.test

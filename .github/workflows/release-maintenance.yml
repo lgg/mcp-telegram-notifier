@@ -81,6 +81,7 @@ jobs:
           cmp "$RUNNER_TEMP/notifier-pair.json" "$RUNNER_TEMP/notifier-single.json"
           jq -e '(.services | all(.build == null)) and (.services["telegram-bot-api"].ports == null) and (.services["telegram-notifier-mcp"].environment.NOTIFIER_LOCAL_BOT_API == "true")' "$RUNNER_TEMP/notifier-single.json"
       - name: Validate owner request and promote exact verified GHCR image
+        id: promote
         env:
           GH_TOKEN: ${{ github.token }}
           REQUEST_SHA: ${{ github.sha }}
@@ -88,7 +89,7 @@ jobs:
           set -euo pipefail
           [[ "$REQUEST_SHA" =~ ^[a-f0-9]{40}$ && "$REQUEST_SHA" == "$GITHUB_SHA" && "$REQUEST_SHA" == "$(git rev-parse HEAD)" ]]
           [[ "$(git diff-tree --no-commit-id --name-only -r HEAD)" == .github/server-publication-request.json ]]
-          request="$(node --input-type=module -e 'import {readFileSync} from "node:fs";import {execFileSync} from "node:child_process";const x=JSON.parse(readFileSync(".github/server-publication-request.json","utf8"));if(x.schema!==1||x.operation!=="publish-server-image"||x.sourceSha!==execFileSync("git",["rev-parse","HEAD^"],{encoding:"utf8"}).trim()||typeof x.runId!=="string"||!/^\d+$/.test(x.runId)||typeof x.verifiedSourceSha!=="string"||! /^[a-f0-9]{40}$/.test(x.verifiedSourceSha)||x.tag!=="server-v2.0.0")throw Error("Invalid server publication request");console.log([x.runId,x.verifiedSourceSha,x.tag].join("\n"))')"
+          request="$(node --input-type=module -e 'import {readFileSync} from "node:fs";import {execFileSync} from "node:child_process";const x=JSON.parse(readFileSync(".github/server-publication-request.json","utf8"));if(x.schema!==1||x.operation!=="publish-server-image"||x.sourceSha!==execFileSync("git",["rev-parse","HEAD^"],{encoding:"utf8"}).trim()||typeof x.runId!=="string"||!/^\d+$/.test(x.runId)||typeof x.verifiedSourceSha!=="string"||! /^[a-f0-9]{40}$/.test(x.verifiedSourceSha)||typeof x.tag!=="string"||!/^server-v2\.0\.(0|[1-9]\d*)$/.test(x.tag))throw Error("Invalid server publication request");console.log([x.runId,x.verifiedSourceSha,x.tag].join("\n"))')"
           mapfile -t values <<< "$request"
           VERIFIED_RUN_ID="${values[0]}"
           VERIFIED_SOURCE_SHA="${values[1]}"
@@ -96,9 +97,10 @@ jobs:
           git fetch --no-tags origin "$VERIFIED_SOURCE_SHA"
           git merge-base --is-ancestor "$VERIFIED_SOURCE_SHA" HEAD
           bash scripts/release/publish-v2-server.sh "$VERIFIED_RUN_ID" "$VERIFIED_SOURCE_SHA" "$RELEASE_TAG" "$RUNNER_TEMP/verified-fresh-install"
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: verified-server-v2.0.0-fresh-install
+          name: verified-${{ steps.promote.outputs.tag }}-fresh-install
           path: ${{ runner.temp }}/verified-fresh-install
           if-no-files-found: error
           retention-days: 90

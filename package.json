@@ -1,6 +1,6 @@
 {
   "name": "telegram-notifier-mcp",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Notifier MCP (with Telegram): durable AI notifications, media and interactive human decisions.",
   "type": "module",
   "main": "main.js",

@@ -1,6 +1,13 @@
 # Server 2.0 implementation ledger — verified candidate
 
-## Latest verified gate status (2026-12-18)
+## Server 2.0.1 — CIMD interoperability correction (verified)
+
+- Live ChatGPT onboarding failed before Telegram OIDC, because current CIMD documents prefer `private_key_jwt` but advertise `none` in their supported methods list. Previous implementation rejected the legacy preference unconditionally. General public PKCE negotiation now uses the supported set (if supplied), without hardcoded client IDs or relaxing redirect/ID/SSRF checks. Legacy public metadata and DCR retained; no signed-client assertions advertised. Synthetic callback-specific HTTP authorization and token exchange regressions and exact-image proof added. Redacted diagnostics identify metadata failures without printing credentials or URLs.
+- [Final CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50294104143) passed 85 server and 13 release-policy tests, zero npm audit vulnerabilities, exact image build, synthetic CIMD authorization/PKCE exchange, MCP contract, catalog no-growth gate, registry push and [seal](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50294104143/artifacts/17223569882). Native jobs skipped. Exact source `286cf414ede024e335570a8a9e9f29bbfcac634c`, tree `a004f4113bcb8a04514be3683facf82a7d485b60`, server input `206329725a4f38b017bad27146dbd1614ff7fb29e72fc485571bc027d60567ae`, proof contract `4c4b52b98eb4cfedea259924026855c34f4c866f5fd9d9f4f44d66e247c5eaf0`, image `ghcr.io/lgg/mcp-telegram-notifier@sha256:cfcbea544741596661b282a164f935f031da7d88880da7641801eb9aeef530ed`.
+- Initial CI run 50293780835 passed application tests and image proof but rejected unchanged catalog sizes under a strictly-decreasing guard. Fixed the guard to require no growth and preserve tool counts; the changed SHA passed all gates. No identical SHA rerun. Actual serialized metadata and catalog sizes identical to 2.0.0: 370 bytes metadata; ChatGPT 23666, universal/Claude/Gemini/Hermes/OpenCode 22754, member 20810. No added model-visible schema or tools.
+- Docker-only publication and production replacement follow integration; actual ChatGPT onboarding and Telegram delivery remain tracked in #43.
+
+## Latest verified 2.0.0 gate status (2026-12-18)
 
 - **Final changed-source CI PASS** — [run 50287375254](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50287375254), actor `lgg`, exact source `14cb6e79590a322eafbe8b0dbe521c1ec41d8040`, tree `cc64e675dfb34b350f6b4d3843affa4f60eb7ea5`.
 - 82 server and 12 release-policy tests passed, zero npm audit vulnerabilities; same sealed image built and pushed once on GitHub-hosted CI. Native jobs intentionally skipped.
