@@ -67,7 +67,7 @@ CREATE TABLE IF NOT EXISTS operations (
  id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, connection_id TEXT NOT NULL,
  destination_id TEXT NOT NULL, route TEXT NOT NULL, type TEXT NOT NULL,
  state TEXT NOT NULL CHECK(state IN ('active','approved','rejected','clarified','finished','cancelled','expired','failed')),
- parent_id TEXT, prompt TEXT, choices TEXT, card_id TEXT, ack_id TEXT,
+ parent_id TEXT, prompt TEXT, choices TEXT, card_id TEXT, ack_id TEXT, language TEXT NOT NULL DEFAULT 'en',
  created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
  completed_at INTEGER, retain_until INTEGER, acknowledged_at INTEGER, revision INTEGER NOT NULL DEFAULT 0,
  decision TEXT, capture_key TEXT,
@@ -98,7 +98,7 @@ CREATE TABLE IF NOT EXISTS media (
  operation_id TEXT REFERENCES operations(id) ON DELETE CASCADE,
  connection_id TEXT NOT NULL REFERENCES connections(id), path TEXT NOT NULL UNIQUE,
  size INTEGER NOT NULL DEFAULT 0, sha256 TEXT, filename TEXT NOT NULL, mime TEXT NOT NULL,
- state TEXT NOT NULL CHECK(state IN ('writing','retained','failed','delete')),
+ state TEXT NOT NULL CHECK(state IN ('writing','sending','retained','failed','delete')),
  expires_at INTEGER, direction TEXT NOT NULL CHECK(direction IN ('in','out'))
 ) STRICT;
 CREATE INDEX IF NOT EXISTS media_expiry ON media(state,expires_at);

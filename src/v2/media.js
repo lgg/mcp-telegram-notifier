@@ -1,0 +1,206 @@
+import { randomUUID, createHash } from "node:crypto";
+import { mkdir, stat, statfs, realpath, open, rm } from "node:fs/promises";
+import { createReadStream, createWriteStream } from "node:fs";
+import { join, resolve, sep } from "node:path";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { DomainError, randomToken } from "./store.js";
+import { nativeFileUrl } from "../chatgpt-file.js";
+import { safeUploadName, safeUploadMime } from "../telegram-transport.js";
+import { capabilities, ProviderError } from "./telegram.js";
+
+const CLOUD="https://api.telegram.org";
+const CHUNK_BYTES=192*1024; // 256 KiB base64 result; bounded MCP fallback, not a file limit.
+function lengthHeader(response) {
+  const value=response.headers.get("content-length");
+  if(value===null)return null;
+  if(!/^\d+$/.test(value)||!Number.isSafeInteger(Number(value)))throw new DomainError("size","Invalid content length.");
+  return Number(value);
+}
+function availableBytes(s) {return Number(s.bavail)*Number(s.bsize);}
+export class MediaService {
+  constructor({store,api,directory,localFilesRoot=null,fetchImpl=fetch,statfsImpl=statfs}) {
+    this.store=store;this.api=api;this.directory=resolve(directory);this.localFilesRoot=localFilesRoot;this.fetch=fetchImpl;this.statfs=statfsImpl;
+    this.writing=new Map();
+  }
+  async init() {
+    await mkdir(this.directory,{recursive:true,mode:0o700});
+    // A restart never treats an incomplete file as a confirmed attachment.
+    this.store.run("UPDATE media SET state='delete' WHERE state='writing'");
+    this.store.run("UPDATE media SET state='failed' WHERE state='sending'");
+    await this.cleanup();
+  }
+  async preflight(expected) {
+    if(expected===null||expected===undefined)return;
+    const available=availableBytes(await this.statfs(this.directory));
+    if(expected>available)throw new DomainError("storage","Not enough currently available filesystem space: "+available+" bytes available, "+expected+" bytes required.");
+  }
+  async spool({connectionId,operationId=null,direction,filename,mime,source,expected=null,maxBytes=null,signal}) {
+    const p=this.store.principal(connectionId);
+    if(operationId)this.store.operation(connectionId,operationId,true);
+    if(expected!==null&&(!Number.isSafeInteger(expected)||expected<0))throw new DomainError("size","Invalid file size.");
+    if(maxBytes!==null&&expected!==null&&expected>maxBytes)throw new DomainError("size","File size "+expected+" exceeds the applicable limit "+maxBytes+" bytes.");
+    try { await this.preflight(expected); } catch(e) { source.destroy?.(); throw e; }
+    const id=randomUUID(),path=join(this.directory,id);
+    this.store.run("INSERT INTO media(id,workspace_id,operation_id,connection_id,path,filename,mime,state,direction) VALUES(?,?,?,?,?,?,?,'writing',?)",id,p.workspace_id,operationId,connectionId,path,safeUploadName(filename),safeUploadMime(mime),direction);
+    const hash=createHash("sha256");let size=0;
+    this.writing.set(id,{size:0,expected});
+    try {
+      const meter=new Transform({transform:(chunk,_encoding,callback)=>{
+        size+=chunk.length;
+        if(!Number.isSafeInteger(size)||(maxBytes!==null&&size>maxBytes)||(expected!==null&&size>expected))return callback(new DomainError("size","File exceeded its applicable size boundary."));
+        hash.update(chunk);this.writing.get(id).size=size;callback(null,chunk);
+      }});
+      await pipeline(source,meter,createWriteStream(path,{flags:"wx",mode:0o600}),{signal});
+      if(expected!==null&&size!==expected)throw new DomainError("size","File size differs from its declared size.");
+      this.store.principal(connectionId);
+      if(operationId)this.store.operation(connectionId,operationId,true);
+      this.store.run("UPDATE media SET state='retained',size=?,sha256=?,expires_at=? WHERE id=? AND state='writing'",size,hash.digest("hex"),operationId?null:this.store.now()+p.failure_ttl*1000,id);
+      return this.row(connectionId,id);
+    } catch(e) {
+      this.store.run("UPDATE media SET state='delete',size=? WHERE id=?",size,id);
+      await this.deleteRow(id);
+      if(e.code==="ENOSPC")throw new DomainError("storage","The storage filesystem ran out of space while writing the file.");
+      throw e;
+    } finally {this.writing.delete(id);}
+  }
+  row(connectionId,id) {
+    const p=this.store.principal(connectionId);
+    const row=this.store.one("SELECT * FROM media WHERE id=? AND workspace_id=? AND connection_id=? AND state IN ('retained','failed') AND (expires_at IS NULL OR expires_at>?)",id,p.workspace_id,connectionId,this.store.now());
+    if(!row)throw new DomainError("not_found","File not found or not permitted.");
+    if(row.operation_id) {
+      const op=this.store.operation(connectionId,row.operation_id);
+      if(op.acknowledged_at!==null||(op.retain_until!==null&&op.retain_until<=this.store.now()))throw new DomainError("not_found","File retention ended.");
+    }
+    return row;
+  }
+  publicRow(row) {return {id:row.id,filename:row.filename,mime:row.mime,size:row.size,sha256:row.sha256};}
+  async nativeOutbound(connectionId,{file,filename,destination,signal},telegram) {
+    const {d,bot,token,route}=telegram.providerRoute(connectionId,destination);
+    if(typeof file?.file_id!=="string"||!file.file_id)throw new DomainError("invalid","Native attachment reference required.");
+    const url=nativeFileUrl(file.download_url);
+    const limit=Math.min(50_000_000,capabilities(bot.provider).document_upload_bytes);
+    const combined=AbortSignal.any([signal,AbortSignal.timeout(30*60*1000)].filter(Boolean));
+    let response,row;
+    try {
+      response=await this.fetch(url,{headers:{"accept-encoding":"identity"},redirect:"error",signal:combined});
+      if(!response.ok||!response.body)throw new DomainError("download","Attachment is unavailable or expired.");
+      if(response.headers.get("content-encoding")&&!["identity"].includes(response.headers.get("content-encoding").toLowerCase()))throw new DomainError("download","Encoded attachment response is unsupported.");
+      const expected=lengthHeader(response);
+      row=await this.spool({connectionId,direction:"out",filename:filename||file.file_name||"attachment",mime:file.mime_type||response.headers.get("content-type")?.split(";")[0]||"application/octet-stream",source:Readable.fromWeb(response.body),expected,maxBytes:limit,signal:combined});
+    } catch(e) {
+      if(e instanceof DomainError)throw e;
+      throw new DomainError("download","Attachment could not be downloaded. Select a fresh attachment.");
+    } finally {
+      if(response?.body&&!response.body.locked)await response.body.cancel().catch(()=>{});
+    }
+    return this.deliverSpool(connectionId,row.id,d.id,telegram,combined);
+  }
+  async deliverSpool(connectionId,id,destination,telegram,signal) {
+    const {bot,token,route}=telegram.providerRoute(connectionId,destination),row=this.row(connectionId,id);
+    if(row.direction!=="out")throw new DomainError("invalid","Only outbound media can be submitted for delivery.");
+    // Serially claim one spool; do not allow concurrent retries or silently
+    // retry an unknown side effect. A failed transfer remains available.
+    if(this.store.run("UPDATE media SET state='sending' WHERE id=? AND state IN ('retained','failed')",row.id).changes!==1)throw new DomainError("busy","Transfer is already active.");
+    this.writing.set(row.id,{size:row.size,expected:row.size});
+    try {
+      const result=await this.api.upload(bot.provider,token,route,{path:row.path,size:row.size,filename:row.filename,mime:row.mime,signal});
+      if(String(result?.chat?.id)!==String(route.chatId)||!Number.isSafeInteger(result.message_id))throw new ProviderError({definite:false});
+      this.store.run("UPDATE media SET state='delete' WHERE id=?",row.id);
+      await this.deleteRow(row.id);
+      return {ok:true,message_id:result.message_id};
+    } catch(e) {
+      const p=this.store.one("SELECT failure_ttl FROM workspaces WHERE id=?",row.workspace_id);
+      // The caller must explicitly inspect Telegram and retry a retained spool.
+      this.store.run("UPDATE media SET state='failed',expires_at=? WHERE id=?",this.store.now()+p.failure_ttl*1000,row.id);
+      return {ok:false,transfer_id:row.id,delivery_confirmed:false,error:e instanceof ProviderError?e.message:"Delivery was not confirmed.",...(e instanceof ProviderError&&e.retryAfter?{retry_after:e.retryAfter}:{})};
+    } finally {this.writing.delete(row.id);}
+  }
+  async inbound({connectionId,operationId,bot,attachment,signal}) {
+    const token=this.store.unseal(bot.credential,bot.id),limit=capabilities(bot.provider).download_bytes;
+    const estimate=attachment.file_size??null;
+    if(limit!==null&&estimate!==null&&estimate>limit)throw new DomainError("size","Telegram Cloud download limit "+limit+" bytes; received "+estimate+" bytes.");
+    const info=await this.api.call(bot.provider,token,"getFile",{file_id:attachment.file_id},{signal});
+    const expected=info.file_size??estimate;
+    if(typeof info.file_path!=="string"||!info.file_path)throw new DomainError("download","Telegram file location is unavailable.");
+    if(bot.provider==="local") {
+      if(!this.localFilesRoot)throw new DomainError("download","Local Bot API files directory is not configured.");
+      const root=await realpath(this.localFilesRoot),path=await realpath(info.file_path);
+      if(!path.startsWith(root+sep))throw new DomainError("download","Local Bot API file path is outside the configured media volume.");
+      const st=await stat(path);
+      if(!st.isFile()||(expected!==null&&expected!==st.size))throw new DomainError("download","Local Bot API file is invalid.");
+      return this.spool({connectionId,operationId,direction:"in",filename:attachment.file_name||"attachment",mime:attachment.mime_type||"application/octet-stream",source:createReadStream(path),expected:st.size,maxBytes:limit,signal});
+    }
+    const parts=info.file_path.split("/");
+    if(parts.some(p=>!p||p==="."||p===".."||p.includes("\\")))throw new DomainError("download","Invalid Telegram file path.");
+    const url=CLOUD+"/file/bot"+token+"/"+parts.map(encodeURIComponent).join("/");
+    let response;
+    try {
+      response=await this.fetch(url,{headers:{"accept-encoding":"identity"},signal:AbortSignal.any([signal,AbortSignal.timeout(30*60*1000)].filter(Boolean)),redirect:"error"});
+      if(!response.ok||!response.body)throw new DomainError("download","Telegram file download failed.");
+      const actual=lengthHeader(response);
+      if(expected!==null&&actual!==null&&expected!==actual)throw new DomainError("size","Telegram file size changed.");
+      return await this.spool({connectionId,operationId,direction:"in",filename:attachment.file_name||parts.at(-1),mime:attachment.mime_type||response.headers.get("content-type")?.split(";")[0],source:Readable.fromWeb(response.body),expected:expected??actual,maxBytes:limit,signal});
+    } catch(e) {
+      if(e instanceof DomainError)throw e;
+      throw new DomainError("download","Telegram file download was interrupted.");
+    } finally {if(response?.body&&!response.body.locked)await response.body.cancel().catch(()=>{});}
+  }
+  async chunk(connectionId,id,offset=0) {
+    const row=this.row(connectionId,id);
+    if(!Number.isSafeInteger(offset)||offset<0||offset>row.size)throw new DomainError("invalid","Invalid byte offset.");
+    const fd=await open(row.path,"r");
+    try {
+      const buffer=Buffer.alloc(Math.min(CHUNK_BYTES,row.size-offset));
+      const {bytesRead}=await fd.read(buffer,0,buffer.length,offset);
+      return {...this.publicRow(row),offset,next_offset:offset+bytesRead,eof:offset+bytesRead===row.size,data_base64:buffer.subarray(0,bytesRead).toString("base64")};
+    } finally {await fd.close();}
+  }
+  grant(connectionId,id,baseUrl) {
+    const row=this.row(connectionId,id),grant=randomToken();
+    this.store.putRecord("media",grant,{connectionId,id},300);
+    return {...this.publicRow(row),download_url:new URL("/media/"+grant,baseUrl).href,expires_in:300};
+  }
+  async streamGrant(grant,res) {
+    const record=this.store.record("media",grant);
+    if(!record)throw new DomainError("not_found","Download grant expired.");
+    const row=this.row(record.connectionId,record.id);
+    res.setHeader("Content-Type","application/octet-stream");
+    res.setHeader("Content-Length",String(row.size));
+    res.setHeader("Content-Disposition","attachment; filename*=UTF-8''"+encodeURIComponent(row.filename).replaceAll("'","%27"));
+    res.setHeader("Cache-Control","private, no-store");
+    await pipeline(createReadStream(row.path),res);
+  }
+  async deleteRow(id) {
+    const row=this.store.one("SELECT path FROM media WHERE id=? AND state='delete'",id);
+    if(!row)return;
+    if(row.path!==join(this.directory,id))return;
+    try {await rm(row.path,{force:true});this.store.run("DELETE FROM media WHERE id=? AND state='delete'",id);}
+    catch {/* retain metadata for next cleanup */}
+  }
+  async cleanup() {
+    this.store.sweep();
+    for(const row of this.store.all("SELECT id FROM media WHERE state='delete'"))if(!this.writing.has(row.id))await this.deleteRow(row.id);
+  }
+  async diagnostics(connectionId,expanded=false) {
+    this.store.requireOwner(connectionId);
+    const fs=await this.statfs(this.directory);
+    const stats={available_bytes:availableBytes(fs),total_bytes:Number(fs.blocks)*Number(fs.bsize),approximate:true,as_of:new Date(this.store.now()).toISOString(),database_bytes:0,media_bytes:0,unattributed_bytes:null};
+    for(const suffix of ["","-wal","-shm"])try{stats.database_bytes+=(await stat(this.store.path+suffix)).size;}catch(e){if(e.code!=="ENOENT")stats.approximate=true;}
+    const workspaces={};
+    for(const row of this.store.all("SELECT id,workspace_id,path,state,direction,operation_id FROM media")) {
+      const group=workspaces[row.workspace_id]||={bytes:0,incoming_bytes:0,outgoing_bytes:0,failed_bytes:0,expired_candidate_bytes:0,active_transfers:0,estimated_final_bytes:0};
+      let size=0;
+      try{if(row.path===join(this.directory,row.id))size=(await stat(row.path)).size;}catch(e){if(e.code!=="ENOENT")stats.approximate=true;}
+      group.bytes+=size;stats.media_bytes+=size;
+      group[row.direction==="in"?"incoming_bytes":"outgoing_bytes"]+=size;
+      if(row.state==="failed")group.failed_bytes+=size;
+      if(row.state==="delete")group.expired_candidate_bytes+=size;
+      if(["writing","sending"].includes(row.state)){group.active_transfers++;group.estimated_final_bytes+=this.writing.get(row.id)?.expected??0;}
+    }
+    stats.total_managed_bytes=stats.database_bytes+stats.media_bytes;
+    stats.orphan_reconciliation="not scanned; indexed managed media only";
+    if(expanded)stats.workspaces=workspaces;
+    return stats;
+  }
+}

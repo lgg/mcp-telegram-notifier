@@ -370,7 +370,7 @@ export class Store {
     if(requireActive&&row.state!=="active") throw new DomainError("terminal","Request is already terminal.");
     return row;
   }
-  createOperation(connectionId,{destination,type,prompt,choices=null,parentId=null,ttl=86400}) {
+  createOperation(connectionId,{destination,type,prompt,choices=null,parentId=null,ttl=86400,language="en"}) {
     const p=this.principal(connectionId), d=this.destination(connectionId,destination);
     if(d.mode!=="interactive") throw new DomainError("send_only","Destination is send-only.");
     if(!["confirm","choice","collect"].includes(type)) throw new DomainError("invalid","Invalid request type.");
@@ -382,7 +382,7 @@ export class Store {
     try {
       this.transaction(()=>{
         this.terminalSql("expires_at<=?",[now],"expired");
-        this.run("INSERT INTO operations(id,workspace_id,connection_id,destination_id,route,type,state,parent_id,prompt,choices,created_at,expires_at,capture_key) VALUES(?,?,?,?,?,?,'active',?,?,?,?,?,?)",operationId,p.workspace_id,connectionId,d.id,encode(route),type,parentId,prompt,choices?encode(choices):null,now,now+ttl*1000,captureKey);
+        this.run("INSERT INTO operations(id,workspace_id,connection_id,destination_id,route,type,state,parent_id,prompt,choices,created_at,expires_at,capture_key,language) VALUES(?,?,?,?,?,?,'active',?,?,?,?,?,?,?)",operationId,p.workspace_id,connectionId,d.id,encode(route),type,parentId,prompt,choices?encode(choices):null,now,now+ttl*1000,captureKey,language==="ru"?"ru":"en");
       });
     } catch(e) { if(/operations\.capture_key/.test(e.message)) throw new DomainError("ambiguous","An overlapping free collection is already active. Use an explicit request reply."); throw e; }
     return this.operation(connectionId,operationId);
