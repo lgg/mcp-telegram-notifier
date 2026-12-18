@@ -94,8 +94,12 @@ test("separate authorizations produce distinct connections; refresh/revocation s
 });
 
 test("profile metadata is only an exact-name presentation suggestion; gateway/ambiguous names stay universal",async()=>{
-  const {suggestedProfile,nativeMediaPreferred}=await import("../src/v2/profiles.js");
+  const {suggestedProfile,nativeMediaPreferred,nativeMediaTypes}=await import("../src/v2/profiles.js");
   assert.equal(suggestedProfile({client_name:"ChatGPT"}),"chatgpt");
+  assert.equal(suggestedProfile({client_name:"Claude Code"}),"claude-code");
+  assert.equal(suggestedProfile({client_name:"Claude"}),"universal");
+  assert.deepEqual(nativeMediaTypes("claude-code"),["image"]);
+  assert.deepEqual(nativeMediaTypes("universal"),[]);
   assert.equal(suggestedProfile({client_name:"OpenCode"}),"opencode");
   assert.equal(suggestedProfile({client_name:"ChatGPT via gateway"}),"universal");
   assert.equal(suggestedProfile({client_name:"FastMCP Gateway"}),"universal");

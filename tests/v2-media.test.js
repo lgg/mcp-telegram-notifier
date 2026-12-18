@@ -81,6 +81,8 @@ test("actual byte-validated native reply blocks, scoped reference fallback and r
   assert.equal(native.block.mimeType,"audio/ogg");
   assert.deepEqual(Buffer.from(native.block.data,"base64"),bytes);
   assert.deepEqual(await f.media.nativeReply(f.c1,row.id,"https://notifier.example.test",{inline:true}),native);
+  const imageProfile=await f.media.nativeReply(f.c1,row.id,"https://notifier.example.test",{inline:true,nativeTypes:["image"]});
+  assert.equal(imageProfile.block,null);assert.equal(imageProfile.metadata.reason,"profile_native_type_unsupported");
   await assert.rejects(f.media.nativeReply(f.c2,row.id,"https://notifier.example.test",{inline:true}),/not permitted/);
   const falseAudio=await retain(f,Buffer.from("not audio"),"audio/ogg");
   const fallback=await f.media.nativeReply(f.c1,falseAudio.id,"https://notifier.example.test",{inline:true});

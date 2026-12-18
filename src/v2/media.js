@@ -298,7 +298,7 @@ export class MediaService {
       return {...this.publicRow(row),offset,next_offset:offset+read,eof:offset+read===row.size,data_base64:buffer.toString("base64")};
     } finally {await fd.close();}
   }
-  async nativeReply(connectionId,id,baseUrl,{inline=false,maxBytes=NATIVE_INLINE_BYTES}={}) {
+  async nativeReply(connectionId,id,baseUrl,{inline=false,maxBytes=NATIVE_INLINE_BYTES,nativeTypes=["image","audio"]}={}) {
     const row=this.row(connectionId,id);
     if(row.direction!=="in")throw new DomainError("invalid","Select incoming reply media.");
     if(!Number.isSafeInteger(maxBytes)||maxBytes<1||maxBytes>NATIVE_INLINE_BYTES)throw new DomainError("invalid","Invalid native response budget.");
@@ -320,6 +320,7 @@ export class MediaService {
     this.row(connectionId,id); // recheck authority after waiting for filesystem
     const audio=detectReplyAudio(bytes),image=detectImage(bytes),mime=audio||image;
     if(!mime)return reference("unsupported_or_unrecognized_native_format");
+    if(!nativeTypes.includes(audio?"audio":"image"))return reference("profile_native_type_unsupported");
     return {metadata:{...this.publicRow(row),mime,transport:"native",untrusted:true,inline_budget_bytes:maxBytes},block:{type:audio?"audio":"image",mimeType:mime,data:bytes.toString("base64")}};
   }
   grant(connectionId,id,baseUrl) {

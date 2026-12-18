@@ -7,7 +7,7 @@ const hash=s=>createHash("sha256").update(s).digest("hex");
 function fixture(){
   const sourceSha="a".repeat(40),sourceTree="b".repeat(40),runId="123456",serverDigest="c".repeat(64),contract="synthetic exact script",template='services:\n  notifier:\n    image: ${NOTIFIER_IMAGE:?Set the verified immutable 2.0 image digest}\n',overlay="local overlay";
   const image="ghcr.io/lgg/mcp-telegram-notifier@sha256:"+"d".repeat(64),compose=renderCompose(template,image),localOverlay=overlay;
-  const evidence=JSON.stringify({contract:"notifier-v2",version:"2.0.0",clean_start:true,connection_isolation:true,concurrent_sends:12,idempotent_replay:true});
+  const evidence=JSON.stringify({contract:"notifier-v2",version:"2.0.0",clean_start:true,connection_isolation:true,concurrent_sends:12,idempotent_replay:true,synthetic_native_audio:true,profile_catalogs:Object.fromEntries(["chatgpt","universal","claude-code","gemini-cli","hermes","opencode"].map(p=>[p,{tools:30,schema_bytes:1234,sha256:"f".repeat(64)}]))});
   const server={verified:true,version:"2.0.0",source_sha:sourceSha,verified_run_id:runId,digest:serverDigest,image};
   const proof={schema:2,verified:true,server_digest:serverDigest,image,contract_digest:hash(contract),verified_run_id:runId,sealed_run_id:runId,verified_source_sha:sourceSha,verification_mode:"final_candidate",evidence_sha256:hash(evidence),compose_sha256:hash(compose),local_overlay_sha256:hash(localOverlay)};
   return {sourceSha,sourceTree,runId,serverDigest,contract,template,overlay,server,proof,evidence,compose,localOverlay};

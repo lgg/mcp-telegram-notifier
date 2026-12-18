@@ -55,6 +55,7 @@ The authorized connection receives its actual catalog. The profile only selects 
 - [OAuth and identity](docs/OAUTH.md)
 - [Telegram delivery](docs/TELEGRAM_SETUP.md)
 - [ChatGPT connection and native attachments](docs/CHATGPT_SETUP.md)
+- [Client profiles and gateway setup](docs/CLIENT_PROFILES.md)
 - [Optional Local Bot API](docs/LOCAL_BOT_API.md)
 - [Security](docs/SECURITY.md)
 - [Coolify fresh installation](docs/COOLIFY.md)

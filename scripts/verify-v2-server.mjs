@@ -1,6 +1,8 @@
 // Synthetic 2.0 contract proof. Run inside the exact candidate image, not
 // against a real deployment; all Telegram provider calls are injected fixtures.
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { Readable } from "node:stream";
 import { createServer } from "node:http";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -26,7 +28,7 @@ const api={
 };
 const TOKEN="telegram.notify";
 try{
-  const {app,oauth}=await makeApp({baseUrl,ownerSubject:"fixture-owner",clientId:"fixture-oidc",clientSecret:"fixture-secret",directory},{store,api});
+  const {app,oauth,media}=await makeApp({baseUrl,ownerSubject:"fixture-owner",clientId:"fixture-oidc",clientSecret:"fixture-secret",directory},{store,api});
   listener=createServer(app);
   await new Promise(resolve=>listener.listen(0,"127.0.0.1",resolve));
   const origin="http://127.0.0.1:"+listener.address().port;
@@ -60,6 +62,23 @@ try{
   assert.ok(!universal.tools.some(x=>x.name==="send_chatgpt_file"));
   assert.ok(!universal.tools.some(x=>x.name==="storage_diagnostics"));
   assert.ok(!catalog.tools.some(x=>x.name==="transcribe_reply_audio"));
+  // Synthetic SDK catalog measurements, not live model token counts.
+  const catalogs={};
+  const profileClients={chatgpt:ca,universal:cb};
+  for(const profile of ["claude-code","gemini-cli","hermes","opencode"]){
+    const c=store.createConnection(owner.id,"fixture-"+profile,profile);
+    profileClients[profile]=await connect(c,"fixture-token-"+profile,"fixture-"+profile);
+  }
+  for(const [profile,client] of Object.entries(profileClients)){
+    const first=await client.listTools(),again=await client.listTools();
+    const encoded=JSON.stringify(first.tools);
+    assert.equal(JSON.stringify(again.tools),encoded);
+    assert.equal(first.tools.some(x=>x.name==="send_chatgpt_file"),profile==="chatgpt");
+    assert.ok(first.tools.some(x=>x.name==="storage_diagnostics"));
+    assert.doesNotMatch(encoded,/fixture-secret|fixture-token/);
+    catalogs[profile]={tools:first.tools.length,schema_bytes:Buffer.byteLength(encoded),sha256:createHash("sha256").update(encoded).digest("hex")};
+  }
+  catalogs.member={tools:universal.tools.length,schema_bytes:Buffer.byteLength(JSON.stringify(universal.tools))};
   assert.ok(!catalog.tools.find(x=>x.name==="register_bot").inputSchema.properties.logout_cloud);
   assert.ok(!JSON.stringify(catalog.tools.find(x=>x.name==="register_bot").inputSchema.properties.provider).includes('"local"'));
   async function call(client,name,args={},expectError=false){
@@ -69,6 +88,14 @@ try{
     return JSON.parse(res.content.find(x=>x.type==="text").text);
   }
   assert.deepEqual(await call(ca,"list_bots"),[]);
+  assert.deepEqual((await call(profileClients["claude-code"],"get_file_transport_capabilities")).native_preferred_types,["image"]);
+  assert.deepEqual((await call(cb,"get_file_transport_capabilities")).native_preferred_types,[]);
+  assert.deepEqual((await call(ca,"get_file_transport_capabilities")).native_preferred_types,["image","audio"]);
+  const audio=Buffer.alloc(47);audio.write("OggS");audio[5]=2;audio[26]=1;audio[27]=19;audio.write("OpusHead",28);audio[36]=1;audio[37]=1;
+  const audioRow=await media.spool({connectionId:first,direction:"in",filename:"fixture.ogg",mime:"audio/ogg",source:Readable.from([audio]),expected:audio.length});
+  const result=await ca.callTool({name:"get_reply_media",arguments:{media_id:audioRow.id}});
+  assert.equal(result.content.find(x=>x.type==="audio")?.data,audio.toString("base64"));
+  await call(cb,"get_reply_media",{media_id:audioRow.id},true);
   function fixtureBot(connection,chat,providerId){
     const bot=store.reserveBot(connection,{providerId,username:"fixture_bot",name:"Sample",provider:"cloud",token:providerId+":fixture"});
     store.run("UPDATE bots SET state='active' WHERE id=?",bot.id);
@@ -96,7 +123,7 @@ try{
   await call(ca,"cancel_request",{request_id:request.id});
   assert.equal((await call(ca,"get_request",{request_id:request.id})).request.state,"cancelled");
   assert.equal(calls.filter(c=>c.method==="sendMessage").length,13);
-  console.log(JSON.stringify({contract:"notifier-v2",version:health.version,provider_fixture_calls:calls.length,tools_chatgpt:catalog.tools.length,tools_universal:universal.tools.length,clean_start:true,connection_isolation:true,concurrent_sends:12,idempotent_replay:true}));
+  console.log(JSON.stringify({contract:"notifier-v2",version:health.version,provider_fixture_calls:calls.length,tools_chatgpt:catalog.tools.length,tools_universal:universal.tools.length,profile_catalogs:catalogs,synthetic_native_audio:true,clean_start:true,connection_isolation:true,concurrent_sends:12,idempotent_replay:true}));
 }finally{
   await Promise.allSettled(clients.map(c=>c.close()));
   if(listener){listener.closeAllConnections();await new Promise(resolve=>listener.close(resolve));}
