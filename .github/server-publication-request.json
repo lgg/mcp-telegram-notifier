@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "operation": "publish-server-image",
+  "sourceSha": "a8e9129152e74c4d516fc06ad4ae6cc2e30ef368",
+  "runId": "50287375254",
+  "verifiedSourceSha": "14cb6e79590a322eafbe8b0dbe521c1ec41d8040",
+  "tag": "server-v2.0.0"
+}
