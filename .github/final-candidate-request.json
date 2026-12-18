@@ -1,6 +1,8 @@
 {
   "schema": 1,
   "operation": "final",
-  "sourceSha": "aff6f191f2371c601c657ae217918910e713c63b",
-  "previousReleaseTag": "server-v1.0.7"
+  "sourceSha": "8ce4712a23a5773d0e8ad6279db1067e55722603",
+  "previousReleaseTag": "",
+  "auditBaselineRunId": "50226271015",
+  "auditBaselineSourceSha": "bac8f48b9e5ab399b3fef6ff4065193ea164b45c"
 }

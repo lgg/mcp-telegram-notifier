@@ -2,7 +2,7 @@ name: Final candidate
 
 on:
   push:
-    branches: ['release/v*']
+    branches: ['release/v*', 'release/server-v*']
     paths: [.github/prepare-lockfile-request.json, .github/final-candidate-request.json, .github/android-apk-request.json]
   workflow_dispatch:
     inputs:
@@ -35,6 +35,7 @@ jobs:
       contents: read
       actions: read
     outputs:
+      server_only: ${{ steps.plan.outputs.server_only }}
       server: ${{ steps.plan.outputs.server_affected }}
       android: ${{ steps.plan.outputs.android_affected }}
       windows: ${{ steps.plan.outputs.windows_affected }}
@@ -68,6 +69,14 @@ jobs:
             PREVIOUS_TAG="$(node --input-type=module -e 'import {readFileSync} from "node:fs";import {execFileSync} from "node:child_process";const x=JSON.parse(readFileSync(".github/final-candidate-request.json","utf8"));const parent=execFileSync("git",["rev-parse","HEAD^"],{encoding:"utf8"}).trim();if(x.schema!==1||x.operation!=="final"||x.sourceSha!==parent||typeof (x.previousReleaseTag??"")!=="string"||!/^([A-Za-z0-9._-]+)?$/.test(x.previousReleaseTag??""))throw Error("Invalid final request");process.stdout.write(x.previousReleaseTag??"")')"
           fi
           [[ "$PREVIOUS_TAG" =~ ^([A-Za-z0-9._-]+)?$ ]]
+          if [[ "$GITHUB_REF" == refs/heads/release/server-v2.0.0 ]]; then
+            [[ "$(node -p 'require("./package.json").version')" == 2.0.0 && -z "$PREVIOUS_TAG" ]]
+            mkdir -p "$REUSE_DIR"
+            GITHUB_OUTPUT= node scripts/component-digests.mjs
+            node --input-type=module -e 'import {readFileSync,writeFileSync,appendFileSync} from "node:fs";const p=JSON.parse(readFileSync(process.env.PLAN_FILE));p.affected={server:true,android:false,windows:false};p.server_only=true;writeFileSync(process.env.PLAN_FILE,JSON.stringify(p,null,2)+"\n");appendFileSync(process.env.GITHUB_OUTPUT,"server_only=true\nprevious_tag=\n"+Object.entries(p.digests).map(([k,v])=>k+"_digest="+v+"\n"+k+"_affected="+p.affected[k]+"\n").join(""))'
+            exit 0
+          fi
+          printf 'server_only=false\n' >> "$GITHUB_OUTPUT"
           if [[ -z "$PREVIOUS_TAG" ]]; then
             if latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name 2>/dev/null)"; then
               if [[ "$latest" =~ ^((server|android|windows)-)?v[1-9][0-9]*\. ]]; then PREVIOUS_TAG="$latest"; fi
@@ -92,7 +101,10 @@ jobs:
           path: ${{ runner.temp }}/reuse/
           if-no-files-found: error
       - name: Verify release orchestration policy (no application build)
-        run: node --test tests/component-digests.test.js tests/publication-policy.test.js tests/component-reuse.test.js tests/legacy-proof.test.js
+        run: node --test tests/component-digests.test.js tests/publication-policy.test.js tests/component-reuse.test.js tests/v2-proof.test.js
+      - name: Historical coordinated-release proof policy (not a server 2.0 gate)
+        if: steps.plan.outputs.server_only != 'true'
+        run: node --test tests/legacy-proof.test.js
       - name: Scan tracked source and history for secrets
         run: bash scripts/release/check-secrets.sh
 
@@ -103,15 +115,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-    services:
-      redis:
-        image: redis:7-alpine
-        ports: [6379:6379]
-        options: >-
-          --health-cmd "redis-cli ping"
-          --health-interval 10s
-          --health-timeout 3s
-          --health-retries 5
+      actions: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -124,62 +128,83 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm audit --omit=dev --audit-level=high
       - run: npm run check
-      - run: node --test $(find tests -maxdepth 1 -name '*.test.js' ! -name 'component-digests.test.js' ! -name 'publication-policy.test.js' ! -name 'component-reuse.test.js' ! -name 'legacy-proof.test.js' | sort)
-      - run: npm run smoke:telegram-helpers
-      - run: npm run smoke:server
-      - run: npm run smoke:oauth
-      - run: STATE_STORE=redis REDIS_URL=redis://127.0.0.1:6379/0 OAUTH_SMOKE_PORT=18789 npm run smoke:oauth
-      - run: REDIS_URL=redis://127.0.0.1:6379/0 node scripts/smoke-companions.mjs
-      - name: Validate cloud and optional local Compose contracts
+      - name: Run 2.0 server regression suite and retained shared primitives
+        run: node --test tests/v2-{cimd,compose,http,interactive,media,oidc,store,telegram}.test.js tests/security.test.js tests/telegram-transport.test.js tests/large-stream.test.js tests/presentation-preferences.test.js tests/chatgpt-file.test.js tests/lockfile-policy.test.js
+      - name: Validate clean Cloud and optional Local Compose contracts
         env:
-          TELEGRAM_BOT_TOKEN: ci-placeholder
-          DEFAULT_CHAT_ID: '123'
-          OAUTH_LOGIN_PASSWORD: ci-placeholder-password
           PUBLIC_BASE_URL: https://notifier.example.test
+          TELEGRAM_OIDC_CLIENT_ID: ci-fixture-client
+          TELEGRAM_OIDC_CLIENT_SECRET: ci-fixture-secret
+          TELEGRAM_OIDC_OWNER_ID: '101'
+          NOTIFIER_IMAGE: ghcr.io/lgg/mcp-telegram-notifier:ci-compose-fixture
         run: |
           set -euo pipefail
           unset TELEGRAM_API_ID TELEGRAM_API_HASH
-          docker compose -f docker-compose.coolify.yml config --quiet
-          if docker compose -f docker-compose.coolify-local.yml config --quiet >/dev/null 2>&1; then echo "Local Compose accepted missing credentials" >&2; exit 1; fi
-          TELEGRAM_API_ID=12345 TELEGRAM_API_HASH=00000000000000000000000000000000 TELEGRAM_API_MODE=local TELEGRAM_API_BASE_URL=http://telegram-bot-api:8081 TELEGRAM_LOCAL_FILES_ROOT=/app/notifier-telegram-media DOCUMENT_UPLOAD_PRESET=provider docker compose -f docker-compose.coolify-local.yml config --format json > "$RUNNER_TEMP/local-compose.json"
-          node --input-type=module -e 'import {readFileSync} from "node:fs";const c=JSON.parse(readFileSync(process.argv[1]));const n=c.services["telegram-notifier-mcp"],l=c.services["telegram-bot-api"];if(!n||!l||l.ports?.length||n.environment.TELEGRAM_API_MODE!=="local"||n.environment.DOCUMENT_UPLOAD_PRESET!=="provider"||n.environment.TELEGRAM_API_ID||n.environment.TELEGRAM_API_HASH)throw Error("Local Compose contract invalid");' "$RUNNER_TEMP/local-compose.json"
-          rm -f "$RUNNER_TEMP/local-compose.json"
+          docker compose -f docker-compose.v2.yml config --format json > "$RUNNER_TEMP/cloud-compose.json"
+          node scripts/release/verify-v2-compose.mjs "$RUNNER_TEMP/cloud-compose.json" cloud "$NOTIFIER_IMAGE"
+          if docker compose -f docker-compose.v2.yml -f docker-compose.v2.local.yml config --quiet >/dev/null 2>&1; then echo "Local Compose accepted missing credentials" >&2; exit 1; fi
+          TELEGRAM_API_ID=12345 TELEGRAM_API_HASH=00000000000000000000000000000000 docker compose -f docker-compose.v2.yml -f docker-compose.v2.local.yml config --format json > "$RUNNER_TEMP/local-compose.json"
+          node scripts/release/verify-v2-compose.mjs "$RUNNER_TEMP/local-compose.json" local "$NOTIFIER_IMAGE"
       - name: Build once and test the exact local image
         env:
-          TELEGRAM_BOT_TOKEN: ci-placeholder
-          DEFAULT_CHAT_ID: '123'
-          OAUTH_LOGIN_PASSWORD: ci-placeholder-password
           PUBLIC_BASE_URL: https://notifier.example.test
-          STATE_PREFIX: 'fixture-compose:'
+          TELEGRAM_OIDC_CLIENT_ID: ci-fixture-client
+          TELEGRAM_OIDC_CLIENT_SECRET: ci-fixture-secret
+          TELEGRAM_OIDC_OWNER_ID: '101'
           INPUT_DIGEST: ${{ needs.plan.outputs.server_digest }}
         run: |
           set -euo pipefail
           [[ "$INPUT_DIGEST" =~ ^[a-f0-9]{64}$ ]]
-          image="ghcr.io/lgg/mcp-telegram-notifier:input-$INPUT_DIGEST"
-          docker build --label org.opencontainers.image.source=https://github.com/lgg/mcp-telegram-notifier --label "org.opencontainers.image.revision=$GITHUB_SHA" --tag "$image" .
-          printf 'services:\n  telegram-notifier-mcp:\n    image: %s\n    pull_policy: never\n' "$image" > "$RUNNER_TEMP/compose-ci.yml"
-          docker compose -f docker-compose.coolify.yml -f "$RUNNER_TEMP/compose-ci.yml" config --quiet
-          docker compose -f docker-compose.coolify.yml -f "$RUNNER_TEMP/compose-ci.yml" up --no-build --wait --wait-timeout 90
-          docker compose -f docker-compose.coolify.yml -f "$RUNNER_TEMP/compose-ci.yml" exec -T telegram-notifier-mcp node --input-type=module -e 'const r = await fetch("http://127.0.0.1:8787/.well-known/oauth-authorization-server"); if (!r.ok || !(await r.json()).token_endpoint) throw new Error("OAuth discovery unavailable"); if(process.env.STATE_PREFIX !== "fixture-compose:") throw new Error("State namespace not forwarded");'
-      - name: Verify the legacy MCP contract on the same tested image
+          export NOTIFIER_IMAGE="ghcr.io/lgg/mcp-telegram-notifier:input-$INPUT_DIGEST"
+          docker build --label org.opencontainers.image.source=https://github.com/lgg/mcp-telegram-notifier --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" --tag "$NOTIFIER_IMAGE" .
+          docker compose -f docker-compose.v2.yml up --no-build --pull never --wait --wait-timeout 90
+          docker compose -f docker-compose.v2.yml exec -T telegram-notifier-mcp node --input-type=module -e 'const r=await fetch("http://127.0.0.1:8787/health");const body=await r.json();if(!r.ok||body.version!=="2.0.0"||body.state!=="sqlite")throw Error("Clean SQLite 2.0 health unavailable");if(process.env.REDIS_URL||process.env.OAUTH_LOGIN_PASSWORD||process.env.TELEGRAM_BOT_TOKEN)throw Error("Legacy runtime configuration present");'
+          docker compose -f docker-compose.v2.yml restart telegram-notifier-mcp
+          docker compose -f docker-compose.v2.yml up --no-build --pull never --wait --wait-timeout 90
+      - name: Verify the new MCP contract in the exact tested image
         env:
           INPUT_DIGEST: ${{ needs.plan.outputs.server_digest }}
         run: |
           set -euo pipefail
           [[ "$INPUT_DIGEST" =~ ^[a-f0-9]{64}$ ]]
           image="ghcr.io/lgg/mcp-telegram-notifier:input-$INPUT_DIGEST"
-          docker run --rm --network host --mount "type=bind,src=$PWD/scripts/release/verify-legacy-tools.mjs,dst=/app/scripts/verify-legacy-tools.mjs,readonly" --env REDIS_URL=redis://127.0.0.1:6379/0 "$image" node scripts/verify-legacy-tools.mjs
+          mkdir -p "$RUNNER_TEMP/tested-server"
+          docker run --rm --network none --mount "type=bind,src=$PWD/scripts/verify-v2-server.mjs,dst=/app/scripts/verify-v2-server.mjs,readonly" "$image" node scripts/verify-v2-server.mjs > "$RUNNER_TEMP/tested-server/v2-contract.json"
+          jq -e '.contract=="notifier-v2" and .version=="2.0.0" and .clean_start==true and .connection_isolation==true and .concurrent_sends==12 and .idempotent_replay==true and .compact_error_contract==true and .metadata_bytes<600' "$RUNNER_TEMP/tested-server/v2-contract.json"
+          # Synthetic public metadata only; publish measured catalog sizes in CI logs.
+          jq -c '{server_info,metadata_bytes,profile_catalogs,compact_error_contract,provider_fixture_calls,concurrent_sends}' "$RUNNER_TEMP/tested-server/v2-contract.json"
+      - name: Compare exact previous and current catalog measurements (no rebuild)
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/server-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          request=.github/final-candidate-request.json
+          baseline_run="$(jq -r '.auditBaselineRunId // empty' "$request")"
+          baseline_sha="$(jq -r '.auditBaselineSourceSha // empty' "$request")"
+          if [[ -z "$baseline_run" && -z "$baseline_sha" ]]; then exit 0; fi
+          [[ "$baseline_run" =~ ^[0-9]+$ && "$baseline_sha" =~ ^[a-f0-9]{40}$ && "$baseline_sha" != "$GITHUB_SHA" ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$baseline_run" | jq -e --arg sha "$baseline_sha" --arg owner "$GITHUB_REPOSITORY_OWNER" --arg repo "$GITHUB_REPOSITORY" '.status=="completed" and .conclusion=="success" and .head_sha==$sha and .actor.login==$owner and .head_repository.full_name==$repo and .path==".github/workflows/smoke.yml"' >/dev/null
+          baseline="$RUNNER_TEMP/audit-baseline"
+          gh run download "$baseline_run" --repo "$GITHUB_REPOSITORY" --name "verified-server-$baseline_sha" --dir "$baseline"
+          jq -e --arg sha "$baseline_sha" --arg run "$baseline_run" '.source_sha==$sha and .run_id==$run and .kind=="server-only"' "$baseline/server-candidate.json" >/dev/null
+          [[ "$(sha256sum < "$baseline/v2-contract.json" | cut -d' ' -f1)" == "$(jq -er .evidence_sha256 "$baseline/v2-contract-proof.json")" ]]
+          jq -n --slurpfile before "$baseline/v2-contract.json" --slurpfile after "$RUNNER_TEMP/tested-server/v2-contract.json" '
+            $before[0].profile_catalogs as $b | $after[0].profile_catalogs as $a |
+            ($a|keys) as $keys | if $keys!=($b|keys) then error("Catalog profiles changed") else
+            [$keys[] as $p | {profile:$p,tools_before:$b[$p].tools,tools_after:$a[$p].tools,bytes_before:$b[$p].schema_bytes,bytes_after:$a[$p].schema_bytes,saved_bytes:($b[$p].schema_bytes-$a[$p].schema_bytes)}] end
+          ' | tee "$RUNNER_TEMP/catalog-audit.json"
+          jq -e 'all(.[]; .tools_before==.tools_after and .saved_bytes>0)' "$RUNNER_TEMP/catalog-audit.json" >/dev/null
       - if: always()
         env:
-          TELEGRAM_BOT_TOKEN: ci-placeholder
-          DEFAULT_CHAT_ID: '123'
-          OAUTH_LOGIN_PASSWORD: ci-placeholder-password
           PUBLIC_BASE_URL: https://notifier.example.test
-          STATE_PREFIX: 'fixture-compose:'
+          TELEGRAM_OIDC_CLIENT_ID: ci-fixture-client
+          TELEGRAM_OIDC_CLIENT_SECRET: ci-fixture-secret
+          TELEGRAM_OIDC_OWNER_ID: '101'
+          INPUT_DIGEST: ${{ needs.plan.outputs.server_digest }}
         run: |
-          if [[ -f "$RUNNER_TEMP/compose-ci.yml" ]]; then
-            docker compose -f docker-compose.coolify.yml -f "$RUNNER_TEMP/compose-ci.yml" down -v
-          fi
+          export NOTIFIER_IMAGE="ghcr.io/lgg/mcp-telegram-notifier:input-$INPUT_DIGEST"
+          docker compose -f docker-compose.v2.yml down -v
       # component-evidence-only
       - name: Retain the tested image before registry publication
         env:
@@ -192,7 +217,7 @@ jobs:
           image="ghcr.io/lgg/mcp-telegram-notifier:input-$INPUT_DIGEST"
           docker image inspect --format '{{.Id}}' "$image" > "$dir/image-id"
           docker save "$image" | gzip -1 > "$dir/image.tar.gz"
-          (cd "$dir" && sha256sum image.tar.gz image-id > SHA256SUMS)
+          (cd "$dir" && sha256sum image.tar.gz image-id v2-contract.json > SHA256SUMS)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: tested-server-${{ needs.plan.outputs.server_digest }}
@@ -255,20 +280,26 @@ jobs:
           path: ${{ runner.temp }}/server-proof/
           if-no-files-found: error
           retention-days: 90
-      - name: Record legacy contract proof from the successful server job (no retest)
+      - name: Record new contract proof and immutable fresh-install manifest (no retest)
         env:
           INPUT_DIGEST: ${{ needs.plan.outputs.server_digest }}
         run: |
           set -euo pipefail
           [[ "$INPUT_DIGEST" =~ ^[a-f0-9]{64}$ && "$SERVER_IMAGE" =~ ^ghcr\.io/lgg/mcp-telegram-notifier@sha256:[a-f0-9]{64}$ ]]
-          contract="$( (sha256sum < scripts/release/verify-legacy-tools.mjs; sha256sum < .github/workflows/verify-legacy-tools.yml) | sha256sum | cut -d' ' -f1)"
-          mkdir -p "$RUNNER_TEMP/legacy-proof"
-          jq -n --arg digest "$INPUT_DIGEST" --arg image "$SERVER_IMAGE" --arg contract "$contract" --arg run "$GITHUB_RUN_ID" --arg source "$(git rev-parse HEAD)" '{schema:1,verified:true,server_digest:$digest,image:$image,contract_digest:$contract,verified_run_id:$run,sealed_run_id:$run,verified_source_sha:$source,verification_mode:"final_candidate"}' > "$RUNNER_TEMP/legacy-proof/legacy-contract-proof.json"
-          echo "LEGACY_PROOF_NAME=legacy-contract-$INPUT_DIGEST-$contract" >> "$GITHUB_ENV"
+          contract="$(sha256sum < scripts/verify-v2-server.mjs | cut -d' ' -f1)"
+          evidence="$(sha256sum < "$RUNNER_TEMP/tested-server/v2-contract.json" | cut -d' ' -f1)"
+          mkdir -p "$RUNNER_TEMP/v2-proof"
+          cp "$RUNNER_TEMP/tested-server/v2-contract.json" "$RUNNER_TEMP/v2-proof/"
+          node scripts/release/render-v2-compose.mjs "$SERVER_IMAGE" "$RUNNER_TEMP/v2-proof/docker-compose.v2.yml"
+          cp docker-compose.v2.local.yml "$RUNNER_TEMP/v2-proof/"
+          compose="$(sha256sum < "$RUNNER_TEMP/v2-proof/docker-compose.v2.yml" | cut -d' ' -f1)"
+          overlay="$(sha256sum < "$RUNNER_TEMP/v2-proof/docker-compose.v2.local.yml" | cut -d' ' -f1)"
+          jq -n --arg digest "$INPUT_DIGEST" --arg image "$SERVER_IMAGE" --arg contract "$contract" --arg evidence "$evidence" --arg compose "$compose" --arg overlay "$overlay" --arg run "$GITHUB_RUN_ID" --arg source "$(git rev-parse HEAD)" '{schema:2,verified:true,server_digest:$digest,image:$image,contract_digest:$contract,evidence_sha256:$evidence,compose_sha256:$compose,local_overlay_sha256:$overlay,verified_run_id:$run,sealed_run_id:$run,verified_source_sha:$source,verification_mode:"final_candidate"}' > "$RUNNER_TEMP/v2-proof/v2-contract-proof.json"
+          echo "V2_PROOF_NAME=v2-contract-$INPUT_DIGEST-$contract" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: ${{ env.LEGACY_PROOF_NAME }}
-          path: ${{ runner.temp }}/legacy-proof/
+          name: ${{ env.V2_PROOF_NAME }}
+          path: ${{ runner.temp }}/v2-proof/
           if-no-files-found: error
           retention-days: 90
 
@@ -489,7 +520,40 @@ jobs:
         with:
           name: component-proof-windows-${{ needs.plan.outputs.windows_digest }}
           path: ${{ runner.temp }}/sealed
+      - name: Resolve exact v2 proof artifact
+        if: needs.plan.outputs.server_only == 'true'
+        id: v2_proof
+        env:
+          INPUT_DIGEST: ${{ needs.plan.outputs.server_digest }}
+        run: |
+          contract="$(sha256sum < scripts/verify-v2-server.mjs | cut -d' ' -f1)"
+          echo "name=v2-contract-$INPUT_DIGEST-$contract" >> "$GITHUB_OUTPUT"
+      - if: needs.plan.outputs.server_only == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ steps.v2_proof.outputs.name }}
+          path: ${{ runner.temp }}/sealed
+      - name: Seal server-only candidate without native artifacts
+        if: needs.plan.outputs.server_only == 'true'
+        env:
+          CANDIDATE_SHA: ${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
+          INPUT_DIGEST: ${{ needs.plan.outputs.server_digest }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$CANDIDATE_SHA" ]]
+          [[ "$(jq -r '.source_sha' "$RUNNER_TEMP/sealed/plan.json")" == "$CANDIDATE_SHA" ]]
+          [[ "$(jq -r '.digests.server' "$RUNNER_TEMP/sealed/plan.json")" == "$INPUT_DIGEST" ]]
+          node scripts/release/verify-v2-proof.mjs "$RUNNER_TEMP/sealed" "$PWD" "$CANDIDATE_SHA" "$(git rev-parse HEAD^{tree})" "$GITHUB_RUN_ID" "$INPUT_DIGEST" seal
+          bash scripts/release/check-public-image.sh "$(jq -r .image "$RUNNER_TEMP/sealed/server-candidate.json")"
+      - if: needs.plan.outputs.server_only == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verified-server-${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
+          path: ${{ runner.temp }}/sealed/
+          if-no-files-found: error
+          retention-days: 90
       - name: Verify unchanged artifacts and seal candidate
+        if: needs.plan.outputs.server_only != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PREVIOUS_TAG: ${{ needs.plan.outputs.previous_tag }}
@@ -519,7 +583,8 @@ jobs:
           # Anonymous registry check: private/missing packages block sealing, not reuse of successful component jobs.
           image="$(node -p 'require(process.env.SEALED_DIR+"/component-manifest.json").components.server.image')"
           bash scripts/release/check-public-image.sh "$image"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - if: needs.plan.outputs.server_only != 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: verified-release-${{ github.event_name == 'push' && github.sha || inputs.candidate_sha }}
           path: ${{ runner.temp }}/sealed

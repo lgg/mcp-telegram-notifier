@@ -1,4 +1,3 @@
-app.js
 main.js
 package.json
 package-lock.json
@@ -10,3 +9,12 @@ docker-compose.coolify-local.yml
 docker-compose.local.yml
 src/**
 scripts/health-check.mjs
+docker-compose.v2.yml
+docker-compose.v2.local.yml
+docker-compose.v2.build.yml
+.env.v2.example
+scripts/start-v2.mjs
+scripts/verify-v2-server.mjs
+scripts/release/verify-v2-compose.mjs
+scripts/release/render-v2-compose.mjs
+scripts/release/verify-v2-proof.mjs

@@ -1,0 +1,88 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { createServer } from "node:http";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { makeApp } from "../src/v2/server.js";
+import { Store } from "../src/v2/store.js";
+
+test("clean server initializes before any delivery bot, OAuth discovery and workspace Origin checks",async t=>{
+  const dir=await mkdtemp(join(tmpdir(),"notifier-http-"));
+  const configs={baseUrl:"https://notifier.example.test",ownerSubject:"owner",clientId:"fixture-client",clientSecret:"fixture-secret",directory:dir};
+  const store=new Store({path:join(dir,"state.sqlite"),ownerSubject:"owner"});
+  const services=await makeApp(configs,{store});
+  const listener=createServer(services.app);
+  await new Promise(resolve=>listener.listen(0,"127.0.0.1",resolve));
+  t.after(async()=>{listener.closeAllConnections();await new Promise(resolve=>listener.close(resolve));store.close();await rm(dir,{recursive:true,force:true});});
+  const url="http://127.0.0.1:"+listener.address().port;
+  const ready=await fetch(url+"/ready");
+  assert.equal(ready.status,200);assert.equal((await ready.json()).ok,true);
+  const discovery=await (await fetch(url+"/.well-known/oauth-authorization-server")).json();
+  assert.equal(discovery.client_id_metadata_document_supported,true);
+  assert.equal(new URL(discovery.token_endpoint).origin,configs.baseUrl);
+  const unauth=await fetch(url+"/mcp",{method:"POST",headers:{"content-type":"application/json"},body:"{}"});
+  assert.equal(unauth.status,401);assert.match(unauth.headers.get("www-authenticate"),/oauth-protected-resource\/mcp/);
+  const owner=store.identity({sub:"owner",telegramId:"101"}).workspace;
+  const c1=store.createConnection(owner.id,"client-a");
+  const invitation=store.invite(c1);
+  const member=store.identity({sub:"member",telegramId:"202"},invitation.token).workspace;
+  const c2=store.createConnection(member.id,"client-b");
+  const origin="https://member-browser.example.test";
+  store.changeOrigin(c2,origin);
+  const meta={connectionId:c1,clientId:"client-a",resource:services.oauth.resource,scope:"telegram.notify",expiresAt:Date.now()+3600000};
+  store.putRecord("access","fixture-owner-token",meta,3600);
+  const wrongOrigin=await fetch(url+"/mcp",{method:"POST",headers:{"content-type":"application/json",authorization:"Bearer fixture-owner-token",origin},body:"{}"});
+  assert.equal(wrongOrigin.status,403);
+  const allowed=await fetch(url+"/.well-known/oauth-authorization-server",{headers:{origin}});
+  assert.equal(allowed.headers.get("access-control-allow-origin"),origin);
+  for(const trusted of ["https://chatgpt.com","https://chat.openai.com"]){
+    const response=await fetch(url+"/.well-known/oauth-authorization-server",{headers:{origin:trusted}});
+    assert.equal(response.status,200);assert.equal(response.headers.get("access-control-allow-origin"),trusted);
+  }
+  const spoof=await fetch(url+"/.well-known/oauth-authorization-server",{headers:{origin:"https://chatgpt.com.example.test"}});
+  assert.equal(spoof.status,403);
+  // Exercise the SDK HTTP boundary, not a direct provider call that bypasses PKCE.
+  const client=await services.oauth.clientsStore.registerClient({client_id:"pkce-client",redirect_uris:["https://client.example.test/callback"],token_endpoint_auth_method:"none"});
+  const connectionId=store.createConnection(owner.id,client.client_id),verifier="v".repeat(64),code="fixture-authorization-code";
+  store.putRecord("code",code,{connectionId,clientId:client.client_id,redirectUri:client.redirect_uris[0],challenge:createHash("sha256").update(verifier).digest("base64url"),resource:services.oauth.resource,scope:"telegram.notify"},300);
+  const exchange=(codeVerifier,redirect=client.redirect_uris[0])=>fetch(url+"/token",{method:"POST",body:new URLSearchParams({grant_type:"authorization_code",code,client_id:client.client_id,redirect_uri:redirect,code_verifier:codeVerifier})});
+  assert.equal((await exchange("w".repeat(64))).status,400);
+  assert.equal((await exchange(verifier,"https://wrong.example.test/callback")).status,400);
+  const accepted=await exchange(verifier);
+  assert.equal(accepted.status,200);
+  const issued=await accepted.json();
+  assert.equal((await services.oauth.verifyAccessToken(issued.access_token)).extra.connectionId,connectionId);
+  assert.equal((await exchange(verifier)).status,400);
+  const bot=store.reserveBot(c1,{providerId:"555",username:"sample_bot",name:"Sample",provider:"cloud",token:"555:fixture"});
+  store.run("UPDATE bots SET state='active' WHERE id=?",bot.id);
+  store.observe(store.bot(c1,bot.id),{chatId:"101",kind:"private",actorId:"101",available:true});
+  const destination=store.createDestination(c1,bot.id,{name:"Personal",chatId:"101"});
+  const bytes=Buffer.from("exact binary"),sha256=createHash("sha256").update(bytes).digest("hex");
+  const create=(hash=sha256)=>services.media.createUpload(c1,{destination,filename:"fixture.bin",size:bytes.length,sha256:hash},services.telegram,configs.baseUrl);
+  const grant=create();
+  const put=(g,body,headers={})=>fetch(url+"/upload",{method:"PUT",headers:{authorization:g.authorization,...headers},body});
+  assert.equal((await put(grant,bytes,{origin})).status,403);
+  const wrongSize=await put(grant,Buffer.from("short"));
+  assert.equal(wrongSize.status,400);
+  const attempts=await Promise.all([put(grant,bytes),put(grant,bytes)]);
+  assert.deepEqual(attempts.map(r=>r.status).sort(),[200,404]);
+  const retained=await attempts.find(r=>r.status===200).json();
+  assert.equal(retained.sha256,sha256);
+  const download=services.media.grant(c1,retained.id,configs.baseUrl);
+  const path=new URL(download.download_url).pathname;
+  assert.equal((await fetch(url+path,{headers:{origin}})).status,403);
+  for(let i=0;i<2;i++){
+    const response=await fetch(url+path);
+    assert.equal(response.status,200);assert.deepEqual(Buffer.from(await response.arrayBuffer()),bytes);
+  }
+  const bad=create("0".repeat(64));
+  assert.equal((await put(bad,bytes)).status,400);
+  assert.equal(store.one("SELECT count(*) AS n FROM media").n,1);
+  store.revokeConnection(c1,c1);
+  assert.equal((await fetch(url+path)).status,404);
+  const noOrigin=await fetch(url+"/.well-known/oauth-authorization-server",{headers:{"x-forwarded-host":"attacker.example.test","x-forwarded-proto":"http"}});
+  assert.equal(new URL((await noOrigin.clone().json()).token_endpoint).origin,configs.baseUrl);
+  assert.notEqual(noOrigin.headers.get("access-control-allow-origin"),"*");
+});
