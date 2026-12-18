@@ -8,6 +8,17 @@ const controls={
   ru:{approve:"Подтвердить",reject:"Отклонить",clarify:"Уточнить",finish:"Завершить",more:"Продолжить",cancel:"Отменить",waiting:"ИИ сейчас ожидает ответа",pending:"Запрос сохранён; ИИ сейчас не ожидает",recorded:"Часть получена",all:"Пока коллекция открыта, сообщения и вложения всех участников-людей этого чата или темы могут передаваться ИИ. Управлять запросом могут только уполномоченные участники.",authorized:"Материалы могут добавлять только уполномоченные участники.",request:"Ответьте на эту карточку, чтобы добавить материал. Затем выберите «Завершить».",free:"Отправляйте или пересылайте материалы сюда. Затем выберите «Завершить»."}
 };
 function locale(language) {return language==="ru"?controls.ru:controls.en;}
+function mediaWarning(error,attachment,provider,language) {
+  const ru=language==="ru",size=error?.actual_bytes??attachment.file_size,limit=error?.limit_bytes??capabilities(provider).download_bytes;
+  const prefix=ru?"Вложение не получено. ":"Attachment was not received. ";
+  if(error?.code==="size"){
+    if(Number.isSafeInteger(size)&&limit!==null&&size>limit)return prefix+(ru?"Размер: "+size+" байт, лимит Telegram: "+limit+" байт. Пришлите файл меньшего размера.":"Size: "+size+" bytes; Telegram limit: "+limit+" bytes. Send a smaller file.");
+    return prefix+(ru?"Размер не соответствует данным Telegram. Пришлите файл повторно.":"File size differs from Telegram's metadata or applicable limit. Resend the file.");
+  }
+  if(error?.code==="storage")return prefix+(ru?"Недостаточно места в хранилище. Освободите место и повторите отправку.":"Storage space is insufficient. Free space and resend.");
+  if(error?.code==="format")return prefix+(ru?"Формат не поддерживается. Пришлите файл как документ.":"Unsupported format. Send it as a document.");
+  return prefix+(ru?"Telegram не подтвердил загрузку. Пришлите файл повторно.":"Telegram did not confirm the download. Resend the file.");
+}
 // Telegram says an unchanged edit is already applied; network failures stay queued.
 function confirmEdit(result,chatId,messageId) {
   if(String(result?.chat?.id)!==String(chatId)||String(result?.message_id)!==String(messageId))throw new ProviderError({definite:false});
@@ -322,13 +333,16 @@ export class InteractiveService {
     const r=eventRoute(m),guest=!sameRoute(decode(op.route),m);
     const providerKey="message:"+r.chatId+":"+m.message_id;
     if(this.store.one("SELECT id FROM parts WHERE operation_id=? AND provider_key=?",op.id,providerKey))return;
-    const data=messagePart(m),attachment=partMedia(m);
+    const data=messagePart(m),attachment=partMedia(m),language=m.from.language_code==="ru"?"ru":"en";
+    let receiptText=locale(language).recorded;
     if(attachment) {
       try {
         const media=await this.media.inbound({connectionId:op.connection_id,operationId:op.id,bot,attachment,signal});
         data.media=this.media.publicRow(media);
       } catch(e) {
         data.media_error=e instanceof DomainError?e.message:"Telegram file download failed.";
+        data.media_error_code=e instanceof DomainError?e.code:"download";
+        receiptText=mediaWarning(e,attachment,bot.provider,language);
       }
     }
     // Grants may be revoked while a Telegram attachment is downloading.
@@ -344,15 +358,14 @@ export class InteractiveService {
     this.store.appendPart(op.id,providerKey,data);
     this.signal(op.id);
     // Keep only the most recent acknowledgement interactive.
-    const language=m.from.language_code==="ru"?"ru":"en";
     if(guest){
-      try{await this.api.call(bot.provider,this.token(bot),"sendMessage",{chat_id:r.chatId,text:locale(language).recorded});}catch{}
+      try{await this.api.call(bot.provider,this.token(bot),"sendMessage",{chat_id:r.chatId,text:receiptText});}catch{}
       return;
     }
     const latest=this.store.one("SELECT * FROM operations WHERE id=?",op.id);
     if(latest.state!=="active")return;
     try {
-      const result=await this.api.call(bot.provider,this.token(bot),"sendMessage",{...routeFields(decode(op.route)),text:locale(language).recorded,reply_markup:markup(latest,language)});
+      const result=await this.api.call(bot.provider,this.token(bot),"sendMessage",{...routeFields(decode(op.route)),text:receiptText,reply_markup:markup(latest,language)});
       if(String(result?.chat?.id)!==r.chatId||(!Number.isSafeInteger(result.message_id)||result.message_id<=0))return;
       const old=this.store.transaction(()=>{
         const row=this.store.one("SELECT ack_id,state FROM operations WHERE id=?",op.id);

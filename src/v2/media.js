@@ -243,16 +243,23 @@ export class MediaService {
   async inbound({connectionId,operationId,bot,attachment,signal}) {
     const token=this.store.unseal(bot.credential,bot.id),limit=capabilities(bot.provider).download_bytes;
     const estimate=attachment.file_size??null;
-    if(limit!==null&&estimate!==null&&estimate>limit)throw new DomainError("size","Telegram Cloud download limit "+limit+" bytes; received "+estimate+" bytes.");
+    const checkDownloadSize=size=>{
+      if(limit!==null&&size!==null&&size>limit)throw Object.assign(new DomainError("size","Telegram Cloud download limit "+limit+" bytes; received "+size+" bytes."),{actual_bytes:size,limit_bytes:limit});
+    };
+    checkDownloadSize(estimate);
     const info=await this.api.call(bot.provider,token,"getFile",{file_id:attachment.file_id},{signal});
     const expected=info.file_size??estimate;
+    checkDownloadSize(expected);
     if(typeof info.file_path!=="string"||!info.file_path)throw new DomainError("download","Telegram file location is unavailable.");
     if(bot.provider==="local") {
       if(!this.localFilesRoot)throw new DomainError("download","Local Bot API files directory is not configured.");
       let fd;
       try {
         const root=await realpath(this.localFilesRoot),path=info.file_path,rel=relative(root,path),segments=rel.split(sep);
-        if(root===sep||root!==resolve(this.localFilesRoot)||!isAbsolute(path)||resolve(path)!==path||isAbsolute(rel)||segments[0]===".."||segments.length<3||segments.some(x=>x==="tmp"||x==="temp")||await realpath(path)!==path)throw new DomainError("download","Local Bot API file path is outside its permitted per-bot media directory.");
+        // Official Telegram Bot API Client.cpp derives files_dir_ from the exact
+        // bot token (colon optionally replaced with tilde), not the numeric ID.
+        const ownsDirectory=segments[0]===token||segments[0]===token.replace(":","~");
+        if(root===sep||root!==resolve(this.localFilesRoot)||!isAbsolute(path)||resolve(path)!==path||isAbsolute(rel)||!ownsDirectory||segments.length<3||segments.some(x=>x==="tmp"||x==="temp")||await realpath(path)!==path)throw new DomainError("download","Local Bot API file path is outside its permitted per-bot media directory.");
         fd=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW);
         const st=await fd.stat();
         if(!st.isFile()||(expected!==null&&expected!==st.size))throw new DomainError("download","Local Bot API file is invalid.");
@@ -273,6 +280,7 @@ export class MediaService {
       if(response.status!==200||!response.body)throw new DomainError("download","Telegram file download failed.");
       if(response.headers.get("content-encoding")&&response.headers.get("content-encoding").toLowerCase()!=="identity")throw new DomainError("download","Encoded Telegram file response is unsupported.");
       const actual=lengthHeader(response);
+      checkDownloadSize(actual);
       if(expected!==null&&actual!==null&&expected!==actual)throw new DomainError("size","Telegram file size changed.");
       return await this.spool({connectionId,operationId,direction:"in",filename:attachment.file_name||parts.at(-1),mime:attachment.mime_type||response.headers.get("content-type")?.split(";")[0],source:Readable.fromWeb(response.body),expected:expected??actual,maxBytes:limit,signal});
     } catch(e) {

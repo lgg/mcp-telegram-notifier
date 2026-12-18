@@ -255,9 +255,13 @@ test("native attachment fetch rejects partial and encoded responses before deliv
 
 test("Local getFile accepts exact per-bot bytes; refuses root files, symlinks, escapes and size changes",async t=>{
   const f=await fixture(t),root=join(f.media.directory,"local-provider");
-  await mkdir(join(root,"555","documents"),{recursive:true});
-  const path=join(root,"555","documents","file.bin"),database=join(root,"database"),link=join(root,"555","documents","link");
+  await mkdir(join(root,"555:fixture","documents"),{recursive:true});
+  const path=join(root,"555:fixture","documents","file.bin"),database=join(root,"database"),link=join(root,"555:fixture","documents","link");
   await writeFile(path,"abc");await writeFile(database,"abc");await symlink(database,link);
+  await mkdir(join(root,"999:another","documents"),{recursive:true});
+  const other=join(root,"999:another","documents","file.bin");await writeFile(other,"abc");
+  await mkdir(join(root,"555~fixture","documents"),{recursive:true});
+  const tilde=join(root,"555~fixture","documents","file.bin");await writeFile(tilde,"abc");
   const bot=f.store.reserveBot(f.c1,{providerId:"555",username:"sample_bot",name:"Sample",provider:"local",token:"555:fixture"});
   f.store.run("UPDATE bots SET state='active' WHERE id=?",bot.id);
   f.store.observe(f.store.bot(f.c1,bot.id),{chatId:"101",kind:"private",actorId:"101",available:true});
@@ -270,12 +274,13 @@ test("Local getFile accepts exact per-bot bytes; refuses root files, symlinks, e
   const row=await get();
   assert.equal(Buffer.from((await f.media.chunk(f.c1,row.id)).data_base64,"base64").toString(),"abc");
   assert.equal((await stat(path)).size,3);
-  for(const bad of [database,link,"/etc/passwd",join(root,"555","documents","missing")]){
+  filePath=tilde;assert.equal((await get()).size,3);
+  for(const bad of [database,other,link,"/etc/passwd",join(root,"555:fixture","documents","missing")]){
     filePath=bad;await assert.rejects(get(),/Local Bot API file/);
   }
   filePath=path;size=2;await assert.rejects(get(),/invalid/);
   assert.equal((await stat(database)).size,3);
-  assert.equal(f.store.one("SELECT count(*) AS n FROM media").n,1);
+  assert.equal(f.store.one("SELECT count(*) AS n FROM media").n,2);
 });
 
 test("private spool refuses a symlink root",async t=>{
@@ -350,6 +355,8 @@ test("Cloud download enforces provider limits and exact lengths without a second
   f.media.fetch=async()=>{downloads++;return new Response("abc",{headers:{"content-length":"3"}});};
   const get=(size)=>f.media.inbound({connectionId:f.c1,operationId:op.id,bot:f.store.bot(f.c1,bot.id),attachment:{file_id:"fixture",file_size:size}});
   await assert.rejects(get(20_000_001),/20000000/);assert.equal(apiCalls,0);
+  info.file_size=20_000_001;await assert.rejects(get(undefined),/20000000/);assert.equal(downloads,0);
+  info.file_size=3;
   const row=await get(3);assert.equal(downloads,1);
   assert.equal((await f.media.chunk(f.c1,row.id)).data_base64,"YWJj");assert.equal(downloads,1);
   info={file_path:"../outside",file_size:3};await assert.rejects(get(3),/Invalid Telegram file path/);
@@ -404,8 +411,8 @@ test("private recognition cancellation is per caller; malformed results are not 
 });
 
 test("28 MB Local reply is streamed to authorized HTTP readers, retained until explicit acknowledgement",{timeout:120000},async t=>{
-  const f=await fixture(t),root=join(f.media.directory,"local-provider"),path=join(root,"555","documents","file.bin"),size=28_000_000;
-  await mkdir(join(root,"555","documents"),{recursive:true});
+  const f=await fixture(t),root=join(f.media.directory,"local-provider"),path=join(root,"555:fixture","documents","file.bin"),size=28_000_000;
+  await mkdir(join(root,"555:fixture","documents"),{recursive:true});
   const block=Buffer.alloc(64*1024,27),hash=createHash("sha256");
   async function* bytes(){for(let left=size;left>0;){const n=Math.min(left,block.length),chunk=block.subarray(0,n);hash.update(chunk);yield chunk;left-=n;}}
   await pipeline(Readable.from(bytes(),{objectMode:false}),createWriteStream(path));

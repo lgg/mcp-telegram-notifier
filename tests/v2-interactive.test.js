@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { Store } from "../src/v2/store.js";
+import { Store, DomainError } from "../src/v2/store.js";
 import { InteractiveService } from "../src/v2/interactive.js";
 import { ProviderError } from "../src/v2/telegram.js";
 
@@ -283,4 +283,17 @@ test("verified restored private and group membership restores only corresponding
   f.dispatcher.api.call=call;
   await f.hook({my_chat_member:event});
   assert.equal(f.store.destination(f.c1,group).available,1);
+});
+
+test("rejected file receives localized actionable warning without losing valid parts",async t=>{
+  const f=fixture(t),req=await f.dispatcher.create(f.c1,{type:"collect",prompt:"Materials"});
+  await f.hook({message:message(1000,"valid text")});
+  f.dispatcher.media.inbound=async()=>{throw Object.assign(new DomainError("size","Telegram Cloud download limit 20000000 bytes; received 21000000 bytes."),{actual_bytes:21000000,limit_bytes:20000000});};
+  await f.hook({message:message(1001,undefined,{from:{id:101,is_bot:false,language_code:"ru"},document:{file_id:"large",file_size:21000000,file_name:"data.bin"}})});
+  const parts=f.store.parts(f.c1,req.id);
+  assert.equal(parts[0].data.text,"valid text");
+  assert.equal(parts[1].data.media_error_code,"size");
+  assert.equal(parts[1].data.media,undefined);
+  assert.ok(f.calls.some(x=>x.method==="sendMessage"&&x.payload.text.includes("21000000 байт")&&x.payload.text.includes("20000000 байт")&&x.payload.reply_markup.inline_keyboard.length>0));
+  assert.equal(f.store.operation(f.c1,req.id).state,"active");
 });
