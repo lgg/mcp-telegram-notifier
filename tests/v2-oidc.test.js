@@ -70,7 +70,15 @@ test("separate authorizations produce distinct connections; refresh/revocation s
     const consent=response();
     const state=cookie.match(/^notifier_consent_(.*?)=/)[1];
     await f.provider.consent({body:{state,decision:"allow",...(profile?{profile}:{})},headers:{cookie,origin:baseUrl}},consent);
-    const redirect=new URL(consent.location);
+    assert.equal(consent.statusCode,200);
+    assert.equal(consent.headers["Referrer-Policy"],"no-referrer");
+    assert.equal(consent.headers["Cache-Control"],"no-store");
+    assert.match(consent.headers["Content-Security-Policy"],/form-action 'none'/);
+    const nonce=/<script nonce="([A-Za-z0-9_-]+)">/.exec(consent.body)?.[1];
+    assert.ok(nonce);assert.ok(consent.headers["Content-Security-Policy"].includes("'nonce-"+nonce+"'"));
+    const href=/id="continue" rel="noreferrer" href="([^"]+)"/.exec(consent.body)?.[1];
+    assert.ok(href);
+    const redirect=new URL(href.replaceAll("&amp;","&"));
     assert.equal(redirect.searchParams.get("state"),"client-state");
     const code=redirect.searchParams.get("code");
     assert.equal(await f.provider.challengeForAuthorizationCode(client,code),"A".repeat(43));
