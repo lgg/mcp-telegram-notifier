@@ -135,7 +135,7 @@ export class NotifierOAuth {
       if(context.state!==null)redirect.searchParams.set("state",context.state);
       stage="handoff";
       handoff(res,redirect);
-      console.info("OAuth consent handoff issued: "+decision);
+      process.stderr.write("OAuth consent handoff issued: "+decision+"\n");
     }catch{console.warn("OAuth consent validation failed: "+stage);loginFailure(res);}
   }
   checkedGrant(kind,client,token) {
