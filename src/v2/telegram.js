@@ -1,4 +1,5 @@
 import { createReadStream } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { digest, decode, encode, DomainError, randomToken } from "./store.js";
 import { safeUploadName, safeUploadMime, documentMultipart } from "../telegram-transport.js";
 
@@ -148,14 +149,43 @@ export class TelegramService {
     const chunks=splitText(text,entities);
     return this.effect(connectionId,idempotencyKey,{destination:d.id,text,entities,disableNotification},async()=>{
       const messages=[];
-      for(const chunk of chunks) {
+      for(const [index,chunk] of chunks.entries()) {
+        try {
         this.store.principal(connectionId);
         const result=await this.api.call(bot.provider,token,"sendMessage",{...routeFields(route),text:chunk.text,...(chunk.entities.length?{entities:chunk.entities}:{}),disable_notification:disableNotification});
         if(String(result?.chat?.id)!==d.chat_id||!Number.isSafeInteger(result.message_id))throw new ProviderError({definite:false});
-        messages.push({message_id:result.message_id});
+        const p=this.store.principal(connectionId),receipt=randomUUID();
+        this.store.run("INSERT INTO deliveries(id,workspace_id,connection_id,destination_id,bot_id,chat_id,topic_id,message_id,expires_at) VALUES(?,?,?,?,?,?,?,?,?)",receipt,p.workspace_id,connectionId,d.id,bot.id,d.chat_id,d.topic_id,String(result.message_id),this.store.now()+p.result_ttl*1000);
+        messages.push({message_id:result.message_id,delivery_id:receipt});
+        } catch(e) {
+          if(messages.length===0)throw e;
+          return {ok:false,messages,failed_index:index,error:e instanceof ProviderError?e.message:"Delivery was not confirmed.",delivery_confirmed:false,...(e instanceof ProviderError&&e.retryAfter?{retry_after:e.retryAfter}:{})};
+        }
       }
       return {ok:true,messages};
     });
+  }
+  async editProgress(connectionId,{deliveryId,text,entities}) {
+    const p=this.store.principal(connectionId);
+    const receipt=this.store.one("SELECT * FROM deliveries WHERE id=? AND workspace_id=? AND connection_id=? AND expires_at>?",deliveryId,p.workspace_id,connectionId,this.store.now());
+    if(!receipt)throw new DomainError("not_found","Delivery receipt not found or not permitted.");
+    const current=this.store.destination(connectionId,receipt.destination_id);
+    if(current.bot_id!==receipt.bot_id||current.chat_id!==receipt.chat_id||current.topic_id!==receipt.topic_id)throw new DomainError("conflict","Original delivery route changed.");
+    const chunks=splitText(text,entities);
+    if(chunks.length!==1)throw new DomainError("size","Edited message exceeds Telegram message limit.");
+    const bot=this.store.bot(connectionId,receipt.bot_id),token=this.store.botToken(connectionId,receipt.bot_id),chunk=chunks[0];
+    const result=await this.api.call(bot.provider,token,"editMessageText",{chat_id:receipt.chat_id,message_id:Number(receipt.message_id),text:chunk.text,...(chunk.entities.length?{entities:chunk.entities}:{})});
+    if(result!==true&&(String(result?.chat?.id)!==receipt.chat_id||String(result.message_id)!==receipt.message_id))throw new ProviderError({definite:false});
+    return {ok:true,delivery_id:deliveryId};
+  }
+  async sendBatch(connectionId,{destination,items,continueOnError=false,idempotencyKey}) {
+    const {d}=this.providerRoute(connectionId,destination);
+    const receipts=[];
+    for(const [index,item] of items.entries()) {
+      try {const result=await this.sendFileId(connectionId,{destination:d.id,fileId:item.file_id,kind:item.kind,caption:item.caption,idempotencyKey:idempotencyKey?idempotencyKey+":"+index:undefined});receipts.push({index,...result});if(result.ok===false&&!continueOnError)break;}
+      catch(e){receipts.push({index,ok:false,error:e instanceof DomainError||e instanceof ProviderError?e.message:"Delivery was not confirmed.",...(e instanceof ProviderError&&e.retryAfter?{retry_after:e.retryAfter}:{})});if(!continueOnError)break;}
+    }
+    return {ok:receipts.length===items.length&&receipts.every(r=>r.ok),receipts};
   }
   async sendFileId(connectionId,{destination,fileId,kind="document",caption,idempotencyKey}) {
     if(!["document","photo"].includes(kind)||typeof fileId!=="string"||!fileId)throw new DomainError("invalid","Telegram file ID and valid media kind are required.");

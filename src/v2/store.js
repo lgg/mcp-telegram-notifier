@@ -478,6 +478,7 @@ export class Store {
       this.run("DELETE FROM oauth_records WHERE expires_at<=?",now);
       this.run("DELETE FROM telegram_updates WHERE expires_at<=?",now);
       this.run("DELETE FROM effects WHERE expires_at<=?",now);
+      this.run("DELETE FROM deliveries WHERE expires_at<=?",now);
       this.run("DELETE FROM parts WHERE operation_id IN (SELECT id FROM operations WHERE acknowledged_at IS NOT NULL OR retain_until<=?)",now);
       this.run("UPDATE media SET state='delete' WHERE (expires_at<=? AND operation_id IS NULL) OR operation_id IN (SELECT id FROM operations WHERE acknowledged_at IS NOT NULL OR retain_until<=?)",now,now);
       this.run("UPDATE operations SET prompt=NULL,choices=NULL,decision=NULL WHERE acknowledged_at IS NOT NULL OR retain_until<=?",now);

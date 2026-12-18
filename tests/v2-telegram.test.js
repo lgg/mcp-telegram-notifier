@@ -95,3 +95,24 @@ test("formatting keeps copyable content and Unicode offsets exact across chunks"
   assert.equal(chunk.text.slice(chunk.entities[0].offset,chunk.entities[0].offset+chunk.entities[0].length),"example\nline");
   assert.throws(()=>splitText("🌍",[{type:"code",offset:1,length:1}]),/surrogate/);
 });
+
+test("progress receipt belongs to originating connection and destination; batch partial send is explicit",async t=>{
+  const f=fixture(t);
+  f.setup(f.c1,"100","555");
+  const delivered=await f.telegram.sendText(f.c1,{text:"Progress"});
+  const receipt=delivered.messages[0].delivery_id;
+  assert.ok(receipt);
+  await assert.rejects(f.telegram.editProgress(f.c2,{deliveryId:receipt,text:"Forbidden"}),/not permitted/);
+  const oldFetch=f.api.fetch;
+  f.api.fetch=async(url,options)=>{
+    if(new URL(url).pathname.endsWith("/editMessageText")){const p=JSON.parse(options.body);assert.equal(p.chat_id,"100");assert.equal(p.message_id,delivered.messages[0].message_id);return new Response(JSON.stringify({ok:true,result:true}));}
+    return oldFetch(url,options);
+  };
+  assert.equal((await f.telegram.editProgress(f.c1,{deliveryId:receipt,text:"Updated"})).ok,true);
+  let attempts=0;
+  f.api.fetch=async()=>{attempts++;if(attempts===2)return new Response(JSON.stringify({ok:false,error_code:429,description:"Too Many Requests",parameters:{retry_after:9}}),{status:429});return new Response(JSON.stringify({ok:true,result:{message_id:attempts,chat:{id:100}}}));};
+  const items=[{file_id:"a"},{file_id:"b"},{file_id:"c"}];
+  const result=await f.telegram.sendBatch(f.c1,{items,idempotencyKey:"batch",continueOnError:false});
+  assert.equal(result.ok,false);assert.equal(result.receipts.length,2);assert.equal(result.receipts[0].ok,true);assert.equal(result.receipts[1].retry_after,9);
+  assert.equal(attempts,2);
+});

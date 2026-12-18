@@ -58,8 +58,14 @@ export class MediaService {
       this.store.run("UPDATE media SET state='retained',size=?,sha256=?,expires_at=? WHERE id=? AND state='writing'",size,hash.digest("hex"),operationId?null:this.store.now()+p.failure_ttl*1000,id);
       return this.row(connectionId,id);
     } catch(e) {
-      this.store.run("UPDATE media SET state='delete',size=? WHERE id=?",size,id);
-      await this.deleteRow(id);
+      // Recover storage first. If SQLite itself encountered ENOSPC, releasing
+      // the incomplete file before a metadata write gives it a chance to recover.
+      let removed=false;
+      try{await rm(path,{force:true});removed=true;}catch{}
+      try{
+        if(removed)this.store.run("DELETE FROM media WHERE id=?",id);
+        else this.store.run("UPDATE media SET state='delete',size=? WHERE id=?",size,id);
+      }catch{/* restart/expiry reconciliation will handle indexed incomplete rows */}
       if(e.code==="ENOSPC")throw new DomainError("storage","The storage filesystem ran out of space while writing the file.");
       throw e;
     } finally {this.writing.delete(id);}
