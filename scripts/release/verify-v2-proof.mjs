@@ -16,6 +16,7 @@ export function verifyV2Proof({version,sourceSha,sourceTree,runId,serverDigest,c
   if(observed.server_info?.name!=="notifier-mcp"||observed.server_info?.title!=="Notifier MCP (with Telegram)"||observed.server_info?.version!==version||!Number.isSafeInteger(observed.metadata_bytes)||observed.metadata_bytes<=0||observed.metadata_bytes>=600||observed.compact_error_contract!==true)throw Error("Missing required observed compact metadata/error evidence.");
   if(version!=="2.0.0"&&observed.cimd_public_interop!==true)throw Error("Missing required observed CIMD interoperability evidence.");
   if(!["2.0.0","2.0.1"].includes(version)&&observed.consent_origin_interop!==true)throw Error("Missing required observed consent Origin evidence.");
+  if(!["2.0.0","2.0.1","2.0.2"].includes(version)&&observed.consent_handoff_interop!==true)throw Error("Missing required observed consent handoff evidence.");
   const profiles=["chatgpt","universal","claude-code","gemini-cli","hermes","opencode"];
   if(observed.synthetic_native_audio!==true||!profiles.every(p=>Number.isSafeInteger(observed.profile_catalogs?.[p]?.tools)&&observed.profile_catalogs[p].tools>0&&Number.isSafeInteger(observed.profile_catalogs[p].schema_bytes)&&observed.profile_catalogs[p].schema_bytes>0&&sha64(observed.profile_catalogs[p].sha256)))throw Error("Missing required observed profile evidence.");
   if(compose!==renderCompose(template,server.image)||localOverlay!==overlay)throw Error("Fresh-install manifest differs from verified source.");
