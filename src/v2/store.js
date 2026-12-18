@@ -235,11 +235,12 @@ export class Store {
   client(clientId) { const row=this.one("SELECT data FROM oauth_clients WHERE id=?",clientId); return row ? decode(this.unseal(row.data,"oauth-client:"+clientId)) : null; }
   putRecord(kind, token, value, ttl) {
     positive(ttl,"Record lifetime");
-    this.run("INSERT INTO oauth_records(kind,digest,data,expires_at) VALUES(?,?,?,?)",kind,digest(token),encode(value),this.now()+ttl*1000);
+    this.run("INSERT INTO oauth_records(kind,digest,data,expires_at) VALUES(?,?,?,?)",kind,digest(token),this.seal(encode(value),kind+":"+digest(token)),this.now()+ttl*1000);
   }
   record(kind, token) {
     if (!token || typeof token !== "string") return null;
-    return decode(this.one("SELECT data FROM oauth_records WHERE kind=? AND digest=? AND expires_at>?",kind,digest(token),this.now())?.data);
+    const row=this.one("SELECT data FROM oauth_records WHERE kind=? AND digest=? AND expires_at>?",kind,digest(token),this.now());
+    return row?decode(this.unseal(row.data,kind+":"+digest(token))):null;
   }
   consumeRecord(kind,token) {
     return this.transaction(()=>{
@@ -265,7 +266,7 @@ export class Store {
     if(!name?.trim()) throw new DomainError("invalid","Bot name is required.");
     const botId=id(), webhook=randomToken();
     try {
-      this.run("INSERT INTO bots(id,workspace_id,provider_id,username,name,provider,credential,webhook_secret,state) VALUES(?,?,?,?,?,?,?,?, 'registering')",botId,p.workspace_id,String(providerId),username,name.trim(),provider,this.seal(token,botId),webhook);
+      this.run("INSERT INTO bots(id,workspace_id,provider_id,username,name,provider,credential,webhook_secret,state) VALUES(?,?,?,?,?,?,?,?, 'registering')",botId,p.workspace_id,String(providerId),username,name.trim(),provider,this.seal(token,botId),digest(webhook));
     } catch(e) { if(String(e.code).includes("CONSTRAINT") || /constraint/i.test(e.message)) throw new DomainError("conflict","Bot identity or name is already registered."); throw e; }
     return {id:botId,webhook};
   }
@@ -290,7 +291,7 @@ export class Store {
   }
   botByWebhook(botId,secret) {
     const row=this.one("SELECT b.*,w.status AS workspace_status,w.telegram_id FROM bots b JOIN workspaces w ON w.id=b.workspace_id WHERE b.id=?",botId);
-    if(!row||row.workspace_status!=="active"||!timingSafeEqual(Buffer.from(digest(row.webhook_secret)),Buffer.from(digest(secret||"")))) throw missing();
+    if(!row||row.workspace_status!=="active"||!timingSafeEqual(Buffer.from(row.webhook_secret),Buffer.from(digest(secret||"")))) throw missing();
     return row;
   }
   observe(bot,{chatId,topicId="",kind,label=null,actorId,available}) {

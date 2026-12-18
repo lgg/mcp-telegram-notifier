@@ -1,0 +1,125 @@
+import { InvalidGrantError, InvalidRequestError, InvalidScopeError, InvalidTokenError, InvalidClientMetadataError } from "@modelcontextprotocol/sdk/server/auth/errors.js";
+import { randomToken, DomainError } from "./store.js";
+import { TelegramOidc, enrolled, loginFailure } from "./oidc.js";
+import { isLoopback } from "../security.js";
+
+export const SCOPE="telegram.notify";
+const ACCESS_TTL=3600,REFRESH_TTL=30*24*3600,CODE_TTL=300;
+function validRedirect(raw) {
+  try {
+    const u=new URL(raw);
+    return !u.username&&!u.password&&!u.hash&&(u.protocol==="https:"||(u.protocol==="http:"&&isLoopback(u.hostname)));
+  } catch {return false;}
+}
+function redirectMatches(registered,requested) {
+  if(!validRedirect(requested))return false;
+  return registered.some(value=>{
+    if(value===requested)return true;
+    const a=new URL(value),b=new URL(requested);
+    // RFC 8252 loopback port relaxation; all other parts remain exact.
+    return a.protocol==="http:"&&b.protocol==="http:"&&isLoopback(a.hostname)&&a.hostname===b.hostname&&a.pathname===b.pathname&&a.search===b.search;
+  });
+}
+function resourceMatches(resource,expected) { return !resource || String(resource)===expected; }
+function scopeValid(scopes) { return !scopes?.length||scopes.every(x=>x===SCOPE); }
+
+export class NotifierOAuth {
+  constructor({store,baseUrl,clientId,clientSecret,oidc}) {
+    this.store=store;this.resource=new URL("/mcp",baseUrl).href;
+    this.oidc=oidc||new TelegramOidc({store,baseUrl,clientId,clientSecret});
+    this.clientsStore={
+      getClient: async clientId=>this.store.client(clientId)||undefined,
+      registerClient: async client=>{
+        if(!Array.isArray(client.redirect_uris)||!client.redirect_uris.length||!client.redirect_uris.every(validRedirect)) throw new InvalidClientMetadataError("HTTPS or loopback redirect URI required.");
+        if(!["none","client_secret_post","client_secret_basic"].includes(client.token_endpoint_auth_method||"none")) throw new InvalidClientMetadataError("Unsupported token endpoint auth method.");
+        if(client.grant_types?.some(x=>!["authorization_code","refresh_token"].includes(x))||client.response_types?.some(x=>x!=="code")) throw new InvalidClientMetadataError("Authorization code and refresh only.");
+        const record={...client,client_id:client.client_id||randomToken(),client_id_issued_at:client.client_id_issued_at||Math.floor(this.store.now()/1000),token_endpoint_auth_method:client.token_endpoint_auth_method||"none"};
+        return this.store.storeClient(record);
+      }
+    };
+  }
+  async authorize(client,params,res) {
+    if(!redirectMatches(client.redirect_uris,params.redirectUri)) throw new InvalidRequestError("Unregistered redirect URI.");
+    if(!/^[A-Za-z0-9_-]{43}$/.test(params.codeChallenge)) throw new InvalidRequestError("PKCE S256 challenge required.");
+    if(!scopeValid(params.scopes)) throw new InvalidScopeError("Unsupported scope.");
+    if(!resourceMatches(params.resource,this.resource)) throw new InvalidRequestError("Resource must match the MCP endpoint.");
+    await this.oidc.begin(res,{kind:"authorize",clientId:client.client_id,redirectUri:params.redirectUri,challenge:params.codeChallenge,state:params.state||null});
+  }
+  async beginInvite(req,res) {
+    const token=req.params.token;
+    if(typeof token!=="string"||!/^[A-Za-z0-9_-]{43}$/.test(token))return loginFailure(res);
+    try { await this.oidc.begin(res,{kind:"invite",token}); }
+    catch { loginFailure(res); }
+  }
+  async callback(req,res) {
+    try {
+      const {identity,context}=await this.oidc.callbackIdentity(req,res);
+      if(context.kind==="invite") {
+        const result=this.store.identity(identity,context.token);
+        return enrolled(res,Boolean(result.guest));
+      }
+      if(context.kind!=="authorize")throw new DomainError("invalid","Invalid authorization context.");
+      const client=this.store.client(context.clientId);
+      if(!client||!redirectMatches(client.redirect_uris,context.redirectUri))throw new DomainError("invalid","Unregistered client redirect.");
+      const {workspace}=this.store.identity(identity);
+      if(!workspace)throw new DomainError("invalid","Guest accounts cannot connect via MCP.");
+      const code=randomToken();
+      this.store.transaction(()=>{
+        const connectionId=this.store.createConnection(workspace.id,client.client_id);
+        this.store.putRecord("code",code,{connectionId,clientId:client.client_id,redirectUri:context.redirectUri,challenge:context.challenge,scope:SCOPE,resource:this.resource},CODE_TTL);
+      });
+      const redirect=new URL(context.redirectUri);
+      redirect.searchParams.set("code",code);
+      if(context.state!==null)redirect.searchParams.set("state",context.state);
+      res.redirect(302,redirect.href);
+    } catch { loginFailure(res); }
+  }
+  checkedGrant(kind,client,token) {
+    const record=this.store.record(kind,token);
+    if(!record||record.clientId!==client.client_id||record.resource!==this.resource||record.scope!==SCOPE)throw new InvalidGrantError("Invalid grant.");
+    try {this.store.principal(record.connectionId);} catch {throw new InvalidGrantError("Invalid grant.");}
+    return record;
+  }
+  async challengeForAuthorizationCode(client,code) {
+    return this.checkedGrant("code",client,code).challenge;
+  }
+  async exchangeAuthorizationCode(client,code,_codeVerifier,redirectUri,resource) {
+    const record=this.checkedGrant("code",client,code);
+    // SDK validates S256 before calling this method. Bind code to the exact
+    // authorization redirect (including the selected native loopback port).
+    if(record.redirectUri!==redirectUri||!resourceMatches(resource,this.resource))throw new InvalidGrantError("Invalid redirect or resource.");
+    return this.issue("code",code,record);
+  }
+  async exchangeRefreshToken(client,refresh,scopes,resource) {
+    const record=this.checkedGrant("refresh",client,refresh);
+    if(!scopeValid(scopes))throw new InvalidScopeError("Unsupported scope.");
+    if(!resourceMatches(resource,this.resource))throw new InvalidGrantError("Invalid resource.");
+    return this.issue("refresh",refresh,record);
+  }
+  issue(kind,token,record) {
+    const access=randomToken(),refresh=randomToken();
+    const meta={connectionId:record.connectionId,clientId:record.clientId,scope:SCOPE,resource:this.resource,expiresAt:this.store.now()+ACCESS_TTL*1000};
+    try {this.store.exchange(kind,token,record,access,refresh,meta,ACCESS_TTL,REFRESH_TTL);}
+    catch(e){if(e instanceof DomainError)throw new InvalidGrantError("Invalid grant.");throw e;}
+    return {access_token:access,token_type:"Bearer",expires_in:ACCESS_TTL,refresh_token:refresh,scope:SCOPE};
+  }
+  async verifyAccessToken(token) {
+    const record=this.store.record("access",token);
+    if(!record||record.resource!==this.resource||record.scope!==SCOPE)throw new InvalidTokenError("Invalid access token.");
+    let p;
+    try{p=this.store.principal(record.connectionId);}catch{throw new InvalidTokenError("Invalid access token.");}
+    return {token,clientId:record.clientId,scopes:[SCOPE],expiresAt:Math.floor(record.expiresAt/1000),resource:new URL(this.resource),extra:{connectionId:p.connection_id,workspaceId:p.workspace_id}};
+  }
+  async revokeToken(client,request) {
+    for(const kind of ["access","refresh"]) {
+      const record=this.store.record(kind,request.token);
+      if(record?.clientId===client.client_id){this.store.revokeGrant(record.connectionId);return;}
+    }
+  }
+}
+export const sdkOptions = Object.freeze({
+  authorizationOptions:{rateLimit:false},
+  tokenOptions:{rateLimit:false},
+  clientRegistrationOptions:{rateLimit:false},
+  revocationOptions:{rateLimit:false}
+});
