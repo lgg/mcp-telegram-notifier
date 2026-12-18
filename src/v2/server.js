@@ -73,7 +73,13 @@ export async function makeApp(config,overrides={}) {
     if(!store.originAllowed(req.headers.origin,principal.workspace_id,builtins))return res.status(403).json({error:"origin_not_allowed"});
     next();
   };
-  app.post(["/token","/revoke"],express.urlencoded({extended:false}),authRoute);
+  app.post(["/token","/revoke"],express.urlencoded({extended:false}),(req,res,next)=>{
+    // One fixed status line per authorization-code exchange; no headers,
+    // client IDs, redirect URIs, codes, tokens, secrets, or request bodies.
+    if(req.path==="/token"&&req.body?.grant_type==="authorization_code")
+      res.once("finish",()=>console.info("OAuth authorization code exchange HTTP "+res.statusCode));
+    next();
+  },authRoute);
   // Advertise the metadata-document capability in addition to SDK DCR.
   app.get("/.well-known/oauth-authorization-server",(_req,res)=>res.json({issuer:new URL(config.baseUrl).href,authorization_endpoint:new URL("/authorize",config.baseUrl).href,token_endpoint:new URL("/token",config.baseUrl).href,registration_endpoint:new URL("/register",config.baseUrl).href,revocation_endpoint:new URL("/revoke",config.baseUrl).href,response_types_supported:["code"],grant_types_supported:["authorization_code","refresh_token"],code_challenge_methods_supported:["S256"],token_endpoint_auth_methods_supported:["none","client_secret_post"],scopes_supported:[SCOPE],client_id_metadata_document_supported:true}));
   app.use(mcpAuthRouter({provider:oauth,issuerUrl:new URL(config.baseUrl),resourceServerUrl:new URL("/mcp",config.baseUrl),scopesSupported:[SCOPE],resourceName:SERVER_INFO.title,...sdkOptions}));
