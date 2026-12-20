@@ -7,6 +7,19 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeApp } from "../src/v2/server.js";
 import { Store } from "../src/v2/store.js";
+import { consentPage } from "../src/v2/consent-page.js";
+
+test("consent rendering escapes untrusted client metadata and preserves the native form",()=>{
+  const html=consentPage({nonce:"fixture-nonce",state:"fixture-state",clientName:'<img src=x onerror="alert(1)">',callbackHost:"synthetic.example",loopback:true,suggested:"universal"});
+  assert.ok(html.includes("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;"));
+  assert.ok(!html.includes("<img"));
+  assert.match(html,/<option value="universal" selected>/);
+  assert.match(html,/Local callback: verify the requesting application/);
+  assert.match(html,/<button class="primary" type="submit" name="decision" value="allow">/);
+  assert.match(html,/<button class="secondary" type="submit" name="decision" value="deny">/);
+  assert.match(html,/<input type=hidden name=state value="fixture-state">/);
+  assert.equal((html.match(/<option /g)||[]).length,6);
+});
 
 test("clean server initializes before any delivery bot, OAuth discovery and workspace Origin checks",async t=>{
   const dir=await mkdtemp(join(tmpdir(),"notifier-http-"));
@@ -111,7 +124,16 @@ test("CIMD public auth negotiation works through authorize and token HTTP routes
   assert.equal(consent.status,200);
   assert.equal(consent.headers.get("referrer-policy"),"strict-origin");
   assert.equal(consent.headers.get("cache-control"),"no-store");
-  const state=/name=state value=([A-Za-z0-9_-]+)/.exec(await consent.text())?.[1];assert.ok(state);
+  const consentHtml=await consent.text();
+  const state=/name=state value="([A-Za-z0-9_-]+)"/.exec(consentHtml)?.[1];assert.ok(state);
+  const csp=consent.headers.get("content-security-policy");
+  const styleNonce=/<style nonce="([A-Za-z0-9_-]+)">/.exec(consentHtml)?.[1],scriptNonce=/<script nonce="([A-Za-z0-9_-]+)">/.exec(consentHtml)?.[1];
+  assert.ok(styleNonce);assert.equal(styleNonce,scriptNonce);
+  assert.ok(csp.includes("style-src 'nonce-"+styleNonce+"'"));assert.ok(csp.includes("script-src 'nonce-"+scriptNonce+"'"));
+  assert.ok(!csp.includes("unsafe-inline"));assert.ok(!csp.includes("https:"));
+  assert.match(consentHtml,/<meta name="viewport" content="width=device-width, initial-scale=1">/);
+  assert.match(consentHtml,/<option value="chatgpt" selected>/);
+  assert.match(consentHtml,/<form method="post" action="\/oauth\/consent">/);
   const cookie=consent.headers.getSetCookie().find(x=>x.startsWith("notifier_consent_")).split(";")[0];
   const submit=(headers)=>fetch(base+"/oauth/consent",{method:"POST",headers,body:new URLSearchParams({state,decision:"allow",profile:"chatgpt"}),redirect:"manual"});
   for(const headers of [{origin:"null",cookie},{origin:"https://chatgpt.com",cookie},{origin:"https://attacker.example.test",cookie},{origin:configs.baseUrl,cookie,"sec-fetch-site":"cross-site"},{origin:configs.baseUrl},{cookie}]){

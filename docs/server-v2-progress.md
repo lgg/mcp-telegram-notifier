@@ -1,5 +1,10 @@
 # Server 2.0 implementation ledger — verified candidate
 
+## Server 2.0.4 — profile consent appearance (candidate)
+
+- Isolated consent-only UI with OS-following theme, per-page manual override, pure-black dark background, centered responsive form, readable client/callback information and custom-styled native controls. No OAuth, profile semantics or MCP tools changed.
+- Static audit and new browser/HTTP/exact-image regressions are prepared; final candidate CI is pending. The 2.0.3 verified installation evidence below remains authoritative until promotion of a new verified artifact.
+
 ## Server 2.0.3 — browser callback handoff correction (verified)
 
 - Production 2.0.2 successfully authorized ChatGPT and delivered Telegram tests. Gemini Web reached consent and created independent Universal connections, but Chrome reported a form-action CSP violation on the consent POST redirect chain. Duplicate submission then rejected consumed consent. The client media profile is independent of OAuth.

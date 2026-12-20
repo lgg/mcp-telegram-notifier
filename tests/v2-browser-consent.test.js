@@ -92,6 +92,48 @@ test("native browser consent hands off to direct and multi-hop OAuth clients wit
     assert.equal(new URL(await cmd("/url")).pathname,"/oauth/telegram/callback",name);
     const select=await cmd("/execute/sync",{script:"return document.querySelector('select[name=profile]').value",args:[]});
     assert.equal(select,profile,name);
+    if(index===0){
+      const inspect=()=>cmd("/execute/sync",{script:`const card=document.querySelector("main"),root=document.documentElement;
+        return {background:getComputedStyle(document.body).backgroundColor,scheme:getComputedStyle(root).colorScheme,
+          width:card.getBoundingClientRect().width,center:card.getBoundingClientRect().left+card.getBoundingClientRect().width/2,
+          viewport:root.clientWidth,windowWidth:window.innerWidth,scrollWidth:root.scrollWidth,
+          profile:document.querySelector("select[name=profile]").value,form:document.querySelector("form").action,
+          theme:root.dataset.theme||"system",pressed:[...document.querySelectorAll("#appearance [aria-pressed=true]")].map(b=>b.dataset.mode),
+          controlsVisible:!document.getElementById("appearance").hidden};`,args:[]});
+      const emulate=mode=>cmd("/goog/cdp/execute",{cmd:"Emulation.setEmulatedMedia",params:{features:[{name:"prefers-color-scheme",value:mode}]}});
+      const clickTheme=async mode=>{
+        const el=await cmd("/element",{using:"css selector",value:"#appearance button[data-mode="+mode+"]"});
+        await cmd("/element/"+el[elementKey]+"/click",{});
+      };
+      // CSS follows the live system preference; manual override must not
+      // submit or modify OAuth fields, and returning to System resets it.
+      await emulate("dark");
+      let look=await inspect();assert.equal(look.background,"rgb(0, 0, 0)");assert.equal(look.scheme,"dark");
+      assert.deepEqual(look.pressed,["system"]);assert.ok(look.controlsVisible);
+      assert.equal(look.profile,profile);assert.equal(look.form,baseUrl+"/oauth/consent");
+      assert.ok(Math.abs(look.center-look.viewport/2)<=1);assert.ok(look.width<=520);
+      await clickTheme("light");
+      look=await inspect();assert.equal(look.background,"rgb(238, 240, 243)");assert.equal(look.scheme,"light");
+      assert.deepEqual(look.pressed,["light"]);assert.equal(look.theme,"light");assert.equal(look.profile,profile);assert.equal(look.form,baseUrl+"/oauth/consent");
+      assert.equal(posted,undefined);
+      await emulate("light");await clickTheme("dark");
+      look=await inspect();assert.equal(look.background,"rgb(0, 0, 0)");assert.equal(look.scheme,"dark");assert.deepEqual(look.pressed,["dark"]);
+      await clickTheme("system");
+      look=await inspect();assert.equal(look.background,"rgb(238, 240, 243)");assert.equal(look.scheme,"light");assert.deepEqual(look.pressed,["system"]);
+      await cmd("/goog/cdp/execute",{cmd:"Emulation.setDeviceMetricsOverride",params:{width:320,height:700,deviceScaleFactor:1,mobile:true}});
+      look=await inspect();assert.equal(look.windowWidth,320);
+      // A classic vertical scrollbar may reserve layout width; horizontal overflow must remain zero.
+      assert.ok(look.viewport>=300&&look.viewport<=320);assert.equal(look.scrollWidth,look.viewport);assert.ok(look.width<=look.viewport-32+1);
+      assert.ok(Math.abs(look.center-look.viewport/2)<=1);
+      await cmd("/goog/cdp/execute",{cmd:"Emulation.clearDeviceMetricsOverride",params:{}});
+      await cmd("/goog/cdp/execute",{cmd:"Emulation.setEmulatedMedia",params:{features:[]}});
+    }
+    const selectedProfile=name==="Own Custom Agent"?"gemini-cli":profile;
+    if(selectedProfile!==profile){
+      const option=await cmd("/element",{using:"css selector",value:"select[name=profile] option[value="+selectedProfile+"]"});
+      await cmd("/element/"+option[elementKey]+"/click",{});
+      assert.equal(await cmd("/execute/sync",{script:"return document.querySelector('select[name=profile]').value",args:[]}),selectedProfile);
+    }
     const cancel=index===profiles.length-1,button=await cmd("/element",{using:"css selector",value:cancel?"button[value=deny]":"button[value=allow]"});
     await cmd("/element/"+button[elementKey]+"/click",{});
     // WebDriver may acknowledge the click before Chromium starts navigation.
@@ -116,6 +158,6 @@ test("native browser consent hands off to direct and multi-hop OAuth clients wit
     const exchanged=await fetch(baseUrl+"/token",{method:"POST",body:new URLSearchParams({grant_type:"authorization_code",code,client_id:clientId,redirect_uri:redirect,code_verifier:verifier,resource:services.oauth.resource})});
     assert.equal(exchanged.status,200,name);
     const tokens=await exchanged.json(),access=await services.oauth.verifyAccessToken(tokens.access_token);
-    assert.equal(access.clientId,clientId);assert.equal(store.principal(access.extra.connectionId).profile,profile);
+    assert.equal(access.clientId,clientId);assert.equal(store.principal(access.extra.connectionId).profile,selectedProfile);
   }
 });

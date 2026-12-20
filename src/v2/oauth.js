@@ -4,11 +4,11 @@ import { TelegramOidc, enrolled, loginFailure } from "./oidc.js";
 import { isLoopback } from "../security.js";
 import { ClientMetadata } from "./cimd.js";
 import { timingSafeEqual } from "node:crypto";
-import { PROFILES, PROFILE_LABELS, suggestedProfile } from "./profiles.js";
+import { PROFILES, suggestedProfile } from "./profiles.js";
+import { consentPage, escapeHtml } from "./consent-page.js";
 
 export const SCOPE="telegram.notify";
 const ACCESS_TTL=3600,REFRESH_TTL=30*24*3600,CODE_TTL=300;
-const escapeHtml=value=>String(value).replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;").replaceAll('"',"&quot;").replaceAll("'","&#39;");
 // A form submission's CSP can constrain all HTTP redirects, including the
 // registered client's own subsequent redirects. Finish the same-origin POST
 // with a new, no-referrer document and navigate to the already validated URL.
@@ -96,10 +96,9 @@ export class NotifierOAuth {
       // OIDC callback query. The separate handoff retains no-referrer.
       res.setHeader("Referrer-Policy","strict-origin");
       const target=new URL(context.redirectUri);
-      res.setHeader("Content-Security-Policy","default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
-      const suggested=suggestedProfile(client),options=PROFILES.map(p=>'<option value="'+p+'"'+(p===suggested?" selected":"")+'>'+escapeHtml(PROFILE_LABELS[p])+'</option>').join("");
-      const warning=isLoopback(target.hostname)?"<p>Local callback: verify the requesting application on your device.</p>":"";
-      res.status(200).type("html").send("<!doctype html><meta charset=utf-8><title>Authorize MCP client</title><h1>Connect MCP client</h1><p>Client: "+escapeHtml(client.client_name||"Unnamed client")+"</p><p>Callback host: "+escapeHtml(target.host)+"</p>"+warning+"<p>This connection may use the delivery bots and destinations in your workspace.</p><form method=post action=/oauth/consent><input type=hidden name=state value="+state+"><p><label>Client media profile <select name=profile>"+options+"</select></label></p><button name=decision value=allow>Authorize</button> <button name=decision value=deny>Cancel</button></form>");
+      const nonce=randomToken();
+      res.setHeader("Content-Security-Policy","default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'nonce-"+nonce+"'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+      res.status(200).type("html").send(consentPage({nonce,state,clientName:client.client_name,callbackHost:target.host,loopback:isLoopback(target.hostname),suggested:suggestedProfile(client)}));
     } catch { console.warn("OAuth Telegram callback or identity validation failed");loginFailure(res); }
   }
   async consent(req,res) {
