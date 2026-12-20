@@ -6,7 +6,7 @@ import { verifyCompose } from "../scripts/release/verify-v2-compose.mjs";
 
 const image="ghcr.io/lgg/mcp-telegram-notifier@sha256:"+"a".repeat(64);
 test("fresh-install manifest renders exactly one sealed immutable image; no live pointer promotion",()=>{
-  const template=readFileSync("docker-compose.v2.yml","utf8");
+  const template=readFileSync("docker-compose.image.yml","utf8");
   const rendered=renderCompose(template,image);
   assert.match(rendered,/    image: ghcr\.io\/lgg\/mcp-telegram-notifier@sha256:[a-f0-9]{64}/);
   assert.doesNotMatch(rendered,/\$\{NOTIFIER_IMAGE/);

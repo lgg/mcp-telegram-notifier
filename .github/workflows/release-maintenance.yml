@@ -35,7 +35,7 @@ jobs:
           [[ "$REQUEST_SHA" =~ ^[a-f0-9]{40}$ && "$REQUEST_SHA" == "$GITHUB_SHA" && "$REQUEST_SHA" == "$(git rev-parse HEAD)" ]]
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             [[ "$(git diff-tree --no-commit-id --name-only -r HEAD)" == .github/publication-request.json ]]
-            request="$(node --input-type=module -e 'import {readFileSync} from "node:fs";import {execFileSync} from "node:child_process";const x=JSON.parse(readFileSync(".github/publication-request.json","utf8"));if(x.schema!==1||x.operation!=="publish"||x.sourceSha!==execFileSync("git",["rev-parse","HEAD^"],{encoding:"utf8"}).trim()||typeof x.runId!=="string"||!/^\d+$/.test(x.runId)||typeof x.verifiedSourceSha!=="string"||! /^[a-f0-9]{40}$/.test(x.verifiedSourceSha)||typeof x.tag!=="string"||! /^(?:(server|android|windows)-)?v\d+\.\d+\.\d+$/.test(x.tag)||typeof (x.deployedServerDigest??"")!=="string"||! /^(?:[a-f0-9]{64})?$/.test(x.deployedServerDigest??""))throw Error("Invalid publication request");console.log([x.runId,x.verifiedSourceSha,x.tag,x.deployedServerDigest??""].join("\n"))')"
+            request="$(node --input-type=module -e 'import {readFileSync} from "node:fs";import {execFileSync} from "node:child_process";const x=JSON.parse(readFileSync(".github/publication-request.json","utf8"));if(x.schema!==1||x.operation!=="publish"||x.sourceSha!==execFileSync("git",["rev-parse","HEAD^"],{encoding:"utf8"}).trim()||typeof x.runId!=="string"||!/^\d+$/.test(x.runId)||typeof x.verifiedSourceSha!=="string"||! /^[a-f0-9]{40}$/.test(x.verifiedSourceSha)||typeof x.tag!=="string"||! /^(android|windows)-v\d+\.\d+\.\d+$/.test(x.tag)||typeof (x.deployedServerDigest??"")!=="string"||! /^(?:[a-f0-9]{64})?$/.test(x.deployedServerDigest??""))throw Error("Invalid publication request");console.log([x.runId,x.verifiedSourceSha,x.tag,x.deployedServerDigest??""].join("\n"))')"
             mapfile -t values <<< "$request"
             VERIFIED_RUN_ID="${values[0]}"
             VERIFIED_SOURCE_SHA="${values[1]}"
@@ -48,12 +48,12 @@ jobs:
           bash scripts/release/publish-candidate.sh "$VERIFIED_RUN_ID" "$VERIFIED_SOURCE_SHA" "$RELEASE_TAG"
 
   publish_server_image:
-    name: Publish verified 2.0 server image only (no build)
+    name: Publish verified server image and advance deployment pointer (no build)
     if: github.event_name == 'push' && github.event.head_commit.message == 'Request verified server image publication' && github.actor == github.repository_owner && github.ref == 'refs/heads/master'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: read
+      contents: write
       actions: read
       packages: write
     steps:
@@ -67,7 +67,6 @@ jobs:
           node-version: '22.16.0'
       - name: Validate single-file Coolify Compose equivalence (no build)
         env:
-          NOTIFIER_IMAGE: ghcr.io/lgg/mcp-telegram-notifier@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
           PUBLIC_BASE_URL: https://notifier.example.test
           TELEGRAM_OIDC_CLIENT_ID: ci-fixture
           TELEGRAM_OIDC_CLIENT_SECRET: ci-fixture
@@ -76,8 +75,9 @@ jobs:
           TELEGRAM_API_HASH: ci-fixture
         run: |
           set -euo pipefail
-          docker compose -p notifier-v2-verify -f docker-compose.v2.yml -f docker-compose.v2.local.yml config --format json | jq -S . > "$RUNNER_TEMP/notifier-pair.json"
-          docker compose -p notifier-v2-verify -f docker-compose.v2.coolify.yml config --format json | jq -S . > "$RUNNER_TEMP/notifier-single.json"
+          export NOTIFIER_IMAGE="$(node --input-type=module -e 'import {readFileSync} from "node:fs";import {coolifyImage} from "./scripts/release/deployment-pointer.mjs";console.log(coolifyImage(readFileSync("docker-compose.coolify.yml","utf8")))')"
+          docker compose -p notifier-v2-verify -f docker-compose.image.yml -f docker-compose.local-api.yml config --format json | jq -S . > "$RUNNER_TEMP/notifier-pair.json"
+          docker compose -p notifier-v2-verify -f docker-compose.coolify.yml config --format json | jq -S . > "$RUNNER_TEMP/notifier-single.json"
           cmp "$RUNNER_TEMP/notifier-pair.json" "$RUNNER_TEMP/notifier-single.json"
           jq -e '(.services | all(.build == null)) and (.services["telegram-bot-api"].ports == null) and (.services["telegram-notifier-mcp"].environment.NOTIFIER_LOCAL_BOT_API == "true")' "$RUNNER_TEMP/notifier-single.json"
       - name: Validate owner request and promote exact verified GHCR image
@@ -98,6 +98,28 @@ jobs:
           git merge-base --is-ancestor "$VERIFIED_SOURCE_SHA" HEAD
           bash scripts/release/publish-v2-server.sh "$VERIFIED_RUN_ID" "$VERIFIED_SOURCE_SHA" "$RELEASE_TAG" "$RUNNER_TEMP/verified-fresh-install"
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+      - name: Advance only the immutable Compose image on master
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" && -z "$(git status --porcelain --untracked-files=no)" ]]
+          [[ "$(git ls-remote --heads origin refs/heads/master | cut -f1)" == "$GITHUB_SHA" ]] || { echo "Master advanced; submit a fresh verified publication request." >&2; exit 1; }
+          image="$(jq -er .image "$RUNNER_TEMP/verified-fresh-install/publication.json")"
+          node --input-type=module - "$image" <<'NODE'
+          import {readFileSync,writeFileSync} from "node:fs";
+          import {replaceCoolifyImage} from "./scripts/release/deployment-pointer.mjs";
+          const file="docker-compose.coolify.yml";
+          const before=readFileSync(file,"utf8"),after=replaceCoolifyImage(before,process.argv[2]);
+          if(after!==before)writeFileSync(file,after);
+          NODE
+          if git diff --quiet; then echo "Deployment pointer already current."; exit 0; fi
+          [[ "$(git diff --name-only)" == docker-compose.coolify.yml ]]
+          git add -- docker-compose.coolify.yml
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Update verified Notifier image'
+          gh auth setup-git
+          git push origin HEAD:refs/heads/master
+          echo "Verified deployment pointer advanced. External deployment is not asserted."
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: verified-${{ steps.promote.outputs.tag }}-fresh-install

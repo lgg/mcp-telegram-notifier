@@ -1,5 +1,4 @@
-# Fresh installation only. Provide the verified immutable GHCR digest after
-# publication; never point an existing 1.x deployment at this file.
+# Cloud-only deployment template. Provide the verified immutable GHCR digest.
 services:
   telegram-notifier-mcp:
     image: ${NOTIFIER_IMAGE:?Set the verified immutable 2.0 image digest}

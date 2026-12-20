@@ -3,8 +3,8 @@ on:
   push:
     branches: ['fix/local-api-*']
     paths:
-      - docker-compose.v2.local.yml
-      - docker-compose.v2.coolify.yml
+      - docker-compose.local-api.yml
+      - docker-compose.coolify.yml
       - .github/workflows/local-compose-check.yml
 permissions:
   contents: read
@@ -14,7 +14,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
-      NOTIFIER_IMAGE: ghcr.io/lgg/mcp-telegram-notifier@sha256:3e4dcf957c70428decfdf6f5c132d60dca35801a13c4f1c457dbb3aa910efc4b
       PUBLIC_BASE_URL: https://notifier.example.test
       TELEGRAM_OIDC_CLIENT_ID: '12345'
       TELEGRAM_OIDC_CLIENT_SECRET: synthetic-fixture-only
@@ -25,32 +24,36 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.16.0'
       - name: Validate single-file and overlay equivalence
         run: |
           set -euo pipefail
-          docker compose -p notifier-local-ci -f docker-compose.v2.yml -f docker-compose.v2.local.yml config --format json | jq -S . > "$RUNNER_TEMP/pair.json"
-          docker compose -p notifier-local-ci -f docker-compose.v2.coolify.yml config --format json | jq -S . > "$RUNNER_TEMP/single.json"
+          export NOTIFIER_IMAGE="$(node --input-type=module -e 'import {readFileSync} from "node:fs";import {coolifyImage} from "./scripts/release/deployment-pointer.mjs";console.log(coolifyImage(readFileSync("docker-compose.coolify.yml","utf8")))')"
+          docker compose -p notifier-local-ci -f docker-compose.image.yml -f docker-compose.local-api.yml config --format json | jq -S . > "$RUNNER_TEMP/pair.json"
+          docker compose -p notifier-local-ci -f docker-compose.coolify.yml config --format json | jq -S . > "$RUNNER_TEMP/single.json"
           cmp "$RUNNER_TEMP/pair.json" "$RUNNER_TEMP/single.json"
           node scripts/release/verify-v2-compose.mjs "$RUNNER_TEMP/single.json" local "$NOTIFIER_IMAGE"
           jq -e '(.services | all(.build == null)) and (.services["telegram-bot-api"].ports == null)' "$RUNNER_TEMP/single.json"
       - name: Pull prebuilt images and verify actual Local API flag
         run: |
           set -euo pipefail
-          docker compose -p notifier-local-ci -f docker-compose.v2.coolify.yml pull
+          docker compose -p notifier-local-ci -f docker-compose.coolify.yml pull
           docker run --rm --entrypoint /usr/local/bin/telegram-bot-api aiogram/telegram-bot-api:10.5 --help > "$RUNNER_TEMP/local-help.txt" 2>&1
           grep -F -- '--files-dir' "$RUNNER_TEMP/local-help.txt"
           docker image inspect aiogram/telegram-bot-api:10.5 --format '{{json .RepoDigests}}'
       - name: Start exact verified Notifier image and Local API (synthetic credentials, no bots)
         run: |
           set -euo pipefail
-          docker compose -p notifier-local-ci -f docker-compose.v2.coolify.yml up -d --no-build --wait --wait-timeout 120
-          docker compose -p notifier-local-ci -f docker-compose.v2.coolify.yml ps
-          docker compose -p notifier-local-ci -f docker-compose.v2.coolify.yml exec -T telegram-notifier-mcp node --input-type=module -e 'const r=await fetch("http://127.0.0.1:8787/ready");if(!r.ok||!(await r.json()).ok)throw Error("Notifier not ready");const l=await fetch("http://telegram-bot-api:8081/");console.log("Internal Local API HTTP status",l.status);'
-          notifier="$(docker compose -p notifier-local-ci -f docker-compose.v2.coolify.yml ps -q telegram-notifier-mcp)"
+          docker compose -p notifier-local-ci -f docker-compose.coolify.yml up -d --no-build --wait --wait-timeout 120
+          docker compose -p notifier-local-ci -f docker-compose.coolify.yml ps
+          docker compose -p notifier-local-ci -f docker-compose.coolify.yml exec -T telegram-notifier-mcp node --input-type=module -e 'const r=await fetch("http://127.0.0.1:8787/ready");if(!r.ok||!(await r.json()).ok)throw Error("Notifier not ready");const l=await fetch("http://telegram-bot-api:8081/");console.log("Internal Local API HTTP status",l.status);'
+          notifier="$(docker compose -p notifier-local-ci -f docker-compose.coolify.yml ps -q telegram-notifier-mcp)"
           docker inspect "$notifier" | jq -e '.[0].Mounts | any(.Destination == "/app/notifier-telegram-media" and .RW == false) and all(.Destination != "/var/lib/telegram-bot-api")'
       - name: Inspect failed synthetic services
         if: failure()
-        run: docker compose -p notifier-local-ci -f docker-compose.v2.coolify.yml logs --tail=80
+        run: docker compose -p notifier-local-ci -f docker-compose.coolify.yml logs --tail=80
       - name: Clean isolated CI containers and volumes
         if: always()
-        run: docker compose -p notifier-local-ci -f docker-compose.v2.coolify.yml down -v --remove-orphans
+        run: docker compose -p notifier-local-ci -f docker-compose.coolify.yml down -v --remove-orphans

@@ -10,6 +10,6 @@ export function renderCompose(template,image){
   return lines.map(l=>l===placeholder?"    image: "+image:l).join("\n");
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
-  const [image,out,template="docker-compose.v2.yml"]=process.argv.slice(2);
+  const [image,out,template="docker-compose.image.yml"]=process.argv.slice(2);
   writeFileSync(out,renderCompose(readFileSync(template,"utf8"),image));
 }

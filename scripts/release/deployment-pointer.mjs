@@ -27,3 +27,12 @@ export function normalizedCoolifyCompose(compose){
   lines[index]="    image: "+prefix+"VERIFIED_SERVER_IMAGE";
   return lines.join("\n");
 }
+
+export function replaceCoolifyImage(compose,image){
+  if(typeof image!=="string"||!/^ghcr\.io\/lgg\/mcp-telegram-notifier@sha256:[a-f0-9]{64}$/.test(image))throw Error("Immutable verified GHCR image required");
+  const {lines,index}=locate(compose);
+  lines[index]="    image: "+image;
+  const updated=lines.join("\n");
+  if(normalizedCoolifyCompose(compose)!==normalizedCoolifyCompose(updated)||coolifyImage(updated)!==image)throw Error("Unexpected Coolify pointer change");
+  return updated;
+}

@@ -4,6 +4,7 @@ import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync} from "node:fs";
 import {tmpdir} from "node:os";
 import {join,dirname,resolve} from "node:path";
 import {execFileSync} from "node:child_process";
+import {coolifyImage,normalizedCoolifyCompose,replaceCoolifyImage} from "../scripts/release/deployment-pointer.mjs";
 const source=readFileSync(resolve("scripts/component-digests.mjs"));
 const pointer=readFileSync(resolve("scripts/release/deployment-pointer.mjs"));
 const workflow=`name: Final candidate
@@ -51,16 +52,14 @@ test("independent component inputs and workflow job digests",t=>{
   change("docker-compose.coolify.yml","services:\n  telegram-notifier-mcp:\n    image: ghcr.io/lgg/mcp-telegram-notifier@sha256:"+"a".repeat(64)+"\n    restart: unless-stopped\n",["server"]);
   change("docker-compose.coolify.yml","services:\n  telegram-notifier-mcp:\n    image: ghcr.io/lgg/mcp-telegram-notifier@sha256:"+"b".repeat(64)+"\n    restart: unless-stopped\n",[]);
   change("docker-compose.coolify.yml","services:\n  telegram-notifier-mcp:\n    image: ghcr.io/lgg/mcp-telegram-notifier@sha256:"+"b".repeat(64)+"\n    restart: always\n",["server"]);
-  change("docker-compose.coolify-local.yml","include: [docker-compose.coolify.yml]\n",["server"]);
   change("README.md","docs",[]);
   change(".github/final-candidate-request.json","request",[]);
   change("protocol/README.md","docs",[]);
   change("android/README.md","docs",[]);
   change("desktop/windows/README.md","docs",[]);
   change("scripts/release/validate-lockfile.mjs","server-only",["server"]);
-  change("scripts/release/verify-legacy-tools.mjs","historical legacy-fixture",[]);
-  change("docker-compose.v2.yml","fresh-install fixture",["server"]);
-  change("docker-compose.v2.local.yml","local overlay fixture",["server"]);
+  change("docker-compose.image.yml","fresh-install fixture",["server"]);
+  change("docker-compose.local-api.yml","local overlay fixture",["server"]);
   change("scripts/verify-v2-server.mjs","new contract fixture",["server"]);
   change("scripts/release/verify-v2-compose.mjs","compose contract fixture",["server"]);
   change("scripts/release/render-v2-compose.mjs","immutable compose fixture",["server"]);
@@ -71,7 +70,6 @@ test("independent component inputs and workflow job digests",t=>{
   change(".github/workflows/smoke.yml",workflow.replace("workflow_dispatch:","workflow_dispatch:\n  push:"),[]);
   change("scripts/release/publish-candidate.sh","publish-only",[]);
   change("tests/publication-policy.test.js","orchestration-only",[]);
-  change("tests/legacy-proof.test.js","orchestration-only",[]);
   change(".github/workflows/smoke.yml",workflow.replace("server_publish:\n    runs-on: ubuntu-latest","server_publish:\n    runs-on: ubuntu-24.04").replace("workflow_dispatch:","workflow_dispatch:\n  push:"),[]);
   change(".github/workflows/smoke.yml",workflow.replace("  plan:\n    runs-on: ubuntu-latest","  plan:\n    runs-on: ubuntu-24.04").replace("workflow_dispatch:","workflow_dispatch:\n  push:"),[]);
   change(".github/workflows/smoke.yml",workflow.replace("server:\n    runs-on: ubuntu-latest","server:\n    runs-on: ubuntu-24.04"),["server"]);
@@ -81,4 +79,15 @@ test("independent component inputs and workflow job digests",t=>{
   assert.throws(()=>execFileSync(process.execPath,["scripts/component-digests.mjs"],{cwd:root,env,stdio:"pipe"}),/Command failed/);
   put(".github/workflows/smoke.yml",workflow+"defaults:\n  run:\n    shell: bash\n");git("add","-A");git("commit","-qm","unexpected top level");
   assert.throws(()=>execFileSync(process.execPath,["scripts/component-digests.mjs"],{cwd:root,env,stdio:"pipe"}),/Command failed/);
+});
+
+test("stable publication changes only the exact immutable deployment pointer",()=>{
+  const a="ghcr.io/lgg/mcp-telegram-notifier@sha256:"+"a".repeat(64),b=a.replace(/a{64}$/,"b".repeat(64));
+  const compose=readFileSync("docker-compose.coolify.yml","utf8");
+  const updated=replaceCoolifyImage(compose,b);
+  assert.equal(coolifyImage(updated),b);
+  assert.equal(normalizedCoolifyCompose(compose),normalizedCoolifyCompose(updated));
+  assert.equal(replaceCoolifyImage(updated,b),updated);
+  assert.throws(()=>replaceCoolifyImage(compose,"ghcr.io/lgg/mcp-telegram-notifier:latest"),/Immutable/);
+  assert.throws(()=>replaceCoolifyImage(compose.replace(coolifyImage(compose),a+"x"),b),/Invalid/);
 });

@@ -1,6 +1,6 @@
 # Notifier MCP 2.0 — verified fresh-install candidate
 
-**Clean installation only:** final CI verified the server 2.0.3 image `ghcr.io/lgg/mcp-telegram-notifier@sha256:f1414bfaa55d1f6f1cc759b01fcda24605850eb848f9dcfaa25dc3ef9d4fe10d`. Use its immutable digest from the [sealed candidate](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50399836682/artifacts/17270849923); [Docker-only stable promotion](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50400575817) succeeded: `server-v2.0.3` points to the exact sealed digest; [fresh-install artifact](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50400575817/artifacts/17271798533). No rebuild or GitHub Release. Live acceptance is separate.
+The currently published server 2.0.3 was verified as `ghcr.io/lgg/mcp-telegram-notifier@sha256:f1414bfaa55d1f6f1cc759b01fcda24605850eb848f9dcfaa25dc3ef9d4fe10d`. Use its immutable digest from the [sealed candidate](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50399836682/artifacts/17270849923); [Docker-only stable promotion](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50400575817) succeeded: `server-v2.0.3` points to the exact sealed digest; [fresh-install artifact](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50400575817/artifacts/17271798533). No rebuild or GitHub Release. Live acceptance is separate.
 
 ## Configuration
 
@@ -11,24 +11,24 @@ Create Telegram OIDC credentials in BotFather for the intended application. Regi
 | `PUBLIC_BASE_URL` | Exact public HTTPS origin (no path). Loopback HTTP is allowed only for development. |
 | `TELEGRAM_OIDC_CLIENT_ID` and `TELEGRAM_OIDC_CLIENT_SECRET` | Telegram OIDC credentials, kept private. |
 | `TELEGRAM_OIDC_OWNER_ID` **or** `TELEGRAM_OIDC_OWNER_SUBJECT` | Exactly one selector for the initial owner. Numeric ID is compared only to the independently verified Telegram ID claim, not to an arbitrary OIDC subject, username or browser input. The first matching verified identity is persisted; a different owner is refused on restart. |
-| `NOTIFIER_IMAGE` | Immutable verified GHCR image reference from the sealed candidate. Do not select the 1.x image or a mutable tag. |
+| `NOTIFIER_IMAGE` | Required for the Cloud-only deployment template; immutable verified GHCR image from the published release. The canonical Coolify file pins its image directly. |
 
-Copy `.env.v2.example` to an untracked private environment file. Do not commit credentials. Make a completely new installation with a fresh `notifier-v2-data` volume. The volume holds SQLite, its WAL/SHM files as applicable, the generated credential encryption key and retained media; keep the volume and key together for recovery. No Redis, old password, bot token, destination ID, or previous workspace data is supplied to the new service. A delivery bot is registered through an authenticated MCP tool after login.
+Copy `.env.example` to an untracked private environment file. Do not commit credentials. For a new installation create a persistent `notifier-v2-data` volume. Preserve it for any subsequent upgrade. The volume holds SQLite, its WAL/SHM files as applicable, the generated credential encryption key and retained media; keep the volume and key together for recovery. A delivery bot is registered through an authenticated MCP tool after login.
 
 Use the immutable digest from the latest successful final candidate and Docker-only publication, not a previous build.
 
-For a new Coolify Compose application, select `docker-compose.v2.yml`, configure the new service's HTTPS domain, route internal port 8787, and use the exact verified image digest. For both Cloud and Local in one Coolify application use `docker-compose.v2.coolify.yml` instead; it is the same configuration as the two-file overlay. Do not select either historical 1.x pointer. Only the Notifier service receives an HTTPS domain; the Local Bot API remains private.
+For a new Coolify Compose application with both APIs, select `docker-compose.coolify.yml`; its image is pinned and advances on verified stable publication. Configure the HTTPS domain on internal port 8787. For Cloud-only select `docker-compose.image.yml` and supply the immutable image. See [Coolify setup](COOLIFY.md). Only the Notifier service receives an HTTPS domain; the Local Bot API remains private.
 
-Optional Local Bot API: combine the Cloud-default file with `docker-compose.v2.local.yml`; supply actual Telegram API ID and hash (not BotFather tokens). Local files are on a distinct volume, exposed read-only to Notifier so it can copy validated file paths into its own retention spool. Use the corrected Local API sidecar image `aiogram/telegram-bot-api:10.5` in both current Compose variants; 10.1 did not support the configured `--files-dir` flag. The same verified Notifier image is retained. The sidecar has no published host port and its provider files/state are separately managed; Notifier does not promise to purge the sidecar's storage or attribute it per user. No Cloud-to-Local silent migration or fallback occurs; explicitly select Local for a new bot registration. Remove an existing webhook in its owning service before switching. Local-to-Cloud re-login must observe Telegram's logout restrictions.
+Optional Local Bot API: combine the Cloud-default file with `docker-compose.local-api.yml`; supply actual Telegram API ID and hash (not BotFather tokens). Local files are on a distinct volume, exposed read-only to Notifier so it can copy validated file paths into its own retention spool. Use the corrected Local API sidecar image `aiogram/telegram-bot-api:10.5` in both current Compose variants; 10.1 did not support the configured `--files-dir` flag. The same verified Notifier image is retained. The sidecar has no published host port and its provider files/state are separately managed; Notifier does not promise to purge the sidecar's storage or attribute it per user. No Cloud-to-Local silent migration or fallback occurs; explicitly select Local for a new bot registration. Remove an existing webhook in its owning service before switching. Local-to-Cloud re-login must observe Telegram's logout restrictions.
 
 Developer source build only:
 
 ```sh
 NOTIFIER_IMAGE=notifier-v2-local:dev docker compose \
-  -f docker-compose.v2.yml -f docker-compose.v2.build.yml up --build
+  -f docker-compose.image.yml -f docker-compose.build.yml up --build
 ```
 
-This command uses a local test tag; it is not the eventual immutable production reference. The candidate image's runtime copies only the new server and its shared helpers. The default package entrypoint and Dockerfile now select the 2.0 runtime; Redis and its exclusively reachable packages have been removed from the root lockfile. Registry lock metadata, npm installation, npm audit and image verification all passed in the final CI.
+This command uses a local test tag; it is not the eventual immutable production reference. The image uses the current server and its shared helpers. The package and Dockerfile use SQLite-backed runtime state. Registry lock metadata, npm installation, npm audit and image verification all passed in the final CI.
 
 ## Connect and configure
 

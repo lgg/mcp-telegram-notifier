@@ -102,9 +102,6 @@ jobs:
           if-no-files-found: error
       - name: Verify release orchestration policy (no application build)
         run: node --test tests/component-digests.test.js tests/publication-policy.test.js tests/component-reuse.test.js tests/v2-proof.test.js
-      - name: Historical coordinated-release proof policy (not a server 2.0 gate)
-        if: steps.plan.outputs.server_only != 'true'
-        run: node --test tests/legacy-proof.test.js
       - name: Scan tracked source and history for secrets
         run: bash scripts/release/check-secrets.sh
 
@@ -142,11 +139,18 @@ jobs:
         run: |
           set -euo pipefail
           unset TELEGRAM_API_ID TELEGRAM_API_HASH
-          docker compose -f docker-compose.v2.yml config --format json > "$RUNNER_TEMP/cloud-compose.json"
+          docker compose -f docker-compose.image.yml config --format json > "$RUNNER_TEMP/cloud-compose.json"
           node scripts/release/verify-v2-compose.mjs "$RUNNER_TEMP/cloud-compose.json" cloud "$NOTIFIER_IMAGE"
-          if docker compose -f docker-compose.v2.yml -f docker-compose.v2.local.yml config --quiet >/dev/null 2>&1; then echo "Local Compose accepted missing credentials" >&2; exit 1; fi
-          TELEGRAM_API_ID=12345 TELEGRAM_API_HASH=00000000000000000000000000000000 docker compose -f docker-compose.v2.yml -f docker-compose.v2.local.yml config --format json > "$RUNNER_TEMP/local-compose.json"
+          if docker compose -f docker-compose.image.yml -f docker-compose.local-api.yml config --quiet >/dev/null 2>&1; then echo "Local Compose accepted missing credentials" >&2; exit 1; fi
+          TELEGRAM_API_ID=12345 TELEGRAM_API_HASH=00000000000000000000000000000000 docker compose -f docker-compose.image.yml -f docker-compose.local-api.yml config --format json > "$RUNNER_TEMP/local-compose.json"
           node scripts/release/verify-v2-compose.mjs "$RUNNER_TEMP/local-compose.json" local "$NOTIFIER_IMAGE"
+          # Verify the canonical tracked manifest without deploying or rebuilding its pinned image.
+          export NOTIFIER_IMAGE="$(node --input-type=module -e 'import {readFileSync} from "node:fs";import {coolifyImage} from "./scripts/release/deployment-pointer.mjs";console.log(coolifyImage(readFileSync("docker-compose.coolify.yml","utf8")))')"
+          export TELEGRAM_API_ID=12345 TELEGRAM_API_HASH=00000000000000000000000000000000
+          docker compose -p notifier-v2-verify -f docker-compose.image.yml -f docker-compose.local-api.yml config --format json | jq -S . > "$RUNNER_TEMP/notifier-pair.json"
+          docker compose -p notifier-v2-verify -f docker-compose.coolify.yml config --format json | jq -S . > "$RUNNER_TEMP/notifier-single.json"
+          cmp "$RUNNER_TEMP/notifier-pair.json" "$RUNNER_TEMP/notifier-single.json"
+          node scripts/release/verify-v2-compose.mjs "$RUNNER_TEMP/notifier-single.json" local "$NOTIFIER_IMAGE"
       - name: Build once and test the exact local image
         env:
           PUBLIC_BASE_URL: https://notifier.example.test
@@ -159,10 +163,10 @@ jobs:
           [[ "$INPUT_DIGEST" =~ ^[a-f0-9]{64}$ ]]
           export NOTIFIER_IMAGE="ghcr.io/lgg/mcp-telegram-notifier:input-$INPUT_DIGEST"
           docker build --label org.opencontainers.image.source=https://github.com/lgg/mcp-telegram-notifier --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" --tag "$NOTIFIER_IMAGE" .
-          docker compose -f docker-compose.v2.yml up --no-build --pull never --wait --wait-timeout 90
-          docker compose -f docker-compose.v2.yml exec -T -e EXPECTED_VERSION="$(node -p 'require("./package.json").version')" telegram-notifier-mcp node --input-type=module -e 'const r=await fetch("http://127.0.0.1:8787/health");const body=await r.json();if(!r.ok||body.version!==process.env.EXPECTED_VERSION||body.state!=="sqlite")throw Error("Clean SQLite 2.0 health unavailable");if(process.env.REDIS_URL||process.env.OAUTH_LOGIN_PASSWORD||process.env.TELEGRAM_BOT_TOKEN)throw Error("Legacy runtime configuration present");'
-          docker compose -f docker-compose.v2.yml restart telegram-notifier-mcp
-          docker compose -f docker-compose.v2.yml up --no-build --pull never --wait --wait-timeout 90
+          docker compose -f docker-compose.image.yml up --no-build --pull never --wait --wait-timeout 90
+          docker compose -f docker-compose.image.yml exec -T -e EXPECTED_VERSION="$(node -p 'require("./package.json").version')" telegram-notifier-mcp node --input-type=module -e 'const r=await fetch("http://127.0.0.1:8787/health");const body=await r.json();if(!r.ok||body.version!==process.env.EXPECTED_VERSION||body.state!=="sqlite")throw Error("Clean SQLite 2.0 health unavailable");if(process.env.REDIS_URL||process.env.OAUTH_LOGIN_PASSWORD||process.env.TELEGRAM_BOT_TOKEN)throw Error("Legacy runtime configuration present");'
+          docker compose -f docker-compose.image.yml restart telegram-notifier-mcp
+          docker compose -f docker-compose.image.yml up --no-build --pull never --wait --wait-timeout 90
       - name: Verify the new MCP contract in the exact tested image
         env:
           INPUT_DIGEST: ${{ needs.plan.outputs.server_digest }}
@@ -206,7 +210,7 @@ jobs:
           INPUT_DIGEST: ${{ needs.plan.outputs.server_digest }}
         run: |
           export NOTIFIER_IMAGE="ghcr.io/lgg/mcp-telegram-notifier:input-$INPUT_DIGEST"
-          docker compose -f docker-compose.v2.yml down -v
+          docker compose -f docker-compose.image.yml down -v
       # component-evidence-only
       - name: Retain the tested image before registry publication
         env:
@@ -292,10 +296,10 @@ jobs:
           evidence="$(sha256sum < "$RUNNER_TEMP/tested-server/v2-contract.json" | cut -d' ' -f1)"
           mkdir -p "$RUNNER_TEMP/v2-proof"
           cp "$RUNNER_TEMP/tested-server/v2-contract.json" "$RUNNER_TEMP/v2-proof/"
-          node scripts/release/render-v2-compose.mjs "$SERVER_IMAGE" "$RUNNER_TEMP/v2-proof/docker-compose.v2.yml"
-          cp docker-compose.v2.local.yml "$RUNNER_TEMP/v2-proof/"
-          compose="$(sha256sum < "$RUNNER_TEMP/v2-proof/docker-compose.v2.yml" | cut -d' ' -f1)"
-          overlay="$(sha256sum < "$RUNNER_TEMP/v2-proof/docker-compose.v2.local.yml" | cut -d' ' -f1)"
+          node scripts/release/render-v2-compose.mjs "$SERVER_IMAGE" "$RUNNER_TEMP/v2-proof/docker-compose.image.yml"
+          cp docker-compose.local-api.yml "$RUNNER_TEMP/v2-proof/"
+          compose="$(sha256sum < "$RUNNER_TEMP/v2-proof/docker-compose.image.yml" | cut -d' ' -f1)"
+          overlay="$(sha256sum < "$RUNNER_TEMP/v2-proof/docker-compose.local-api.yml" | cut -d' ' -f1)"
           jq -n --arg digest "$INPUT_DIGEST" --arg image "$SERVER_IMAGE" --arg contract "$contract" --arg evidence "$evidence" --arg compose "$compose" --arg overlay "$overlay" --arg run "$GITHUB_RUN_ID" --arg source "$(git rev-parse HEAD)" '{schema:2,verified:true,server_digest:$digest,image:$image,contract_digest:$contract,evidence_sha256:$evidence,compose_sha256:$compose,local_overlay_sha256:$overlay,verified_run_id:$run,sealed_run_id:$run,verified_source_sha:$source,verification_mode:"final_candidate"}' > "$RUNNER_TEMP/v2-proof/v2-contract-proof.json"
           echo "V2_PROOF_NAME=v2-contract-$INPUT_DIGEST-$contract" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
