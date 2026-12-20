@@ -96,7 +96,7 @@ test("native browser consent hands off to direct and multi-hop OAuth clients wit
       const inspect=()=>cmd("/execute/sync",{script:`const card=document.querySelector("main"),root=document.documentElement;
         return {background:getComputedStyle(document.body).backgroundColor,scheme:getComputedStyle(root).colorScheme,
           width:card.getBoundingClientRect().width,center:card.getBoundingClientRect().left+card.getBoundingClientRect().width/2,
-          viewport:root.clientWidth,scrollWidth:root.scrollWidth,
+          viewport:root.clientWidth,windowWidth:window.innerWidth,scrollWidth:root.scrollWidth,
           profile:document.querySelector("select[name=profile]").value,form:document.querySelector("form").action,
           theme:root.dataset.theme||"system",pressed:[...document.querySelectorAll("#appearance [aria-pressed=true]")].map(b=>b.dataset.mode),
           controlsVisible:!document.getElementById("appearance").hidden};`,args:[]});
@@ -120,8 +120,10 @@ test("native browser consent hands off to direct and multi-hop OAuth clients wit
       look=await inspect();assert.equal(look.background,"rgb(0, 0, 0)");assert.equal(look.scheme,"dark");assert.deepEqual(look.pressed,["dark"]);
       await clickTheme("system");
       look=await inspect();assert.equal(look.background,"rgb(238, 240, 243)");assert.equal(look.scheme,"light");assert.deepEqual(look.pressed,["system"]);
-      await cmd("/goog/cdp/execute",{cmd:"Emulation.setDeviceMetricsOverride",params:{width:320,height:700,deviceScaleFactor:1,mobile:false}});
-      look=await inspect();assert.equal(look.viewport,320);assert.equal(look.scrollWidth,320);assert.ok(look.width<=288);
+      await cmd("/goog/cdp/execute",{cmd:"Emulation.setDeviceMetricsOverride",params:{width:320,height:700,deviceScaleFactor:1,mobile:true}});
+      look=await inspect();assert.equal(look.windowWidth,320);
+      // A classic vertical scrollbar may reserve layout width; horizontal overflow must remain zero.
+      assert.ok(look.viewport>=300&&look.viewport<=320);assert.equal(look.scrollWidth,look.viewport);assert.ok(look.width<=look.viewport-32+1);
       assert.ok(Math.abs(look.center-look.viewport/2)<=1);
       await cmd("/goog/cdp/execute",{cmd:"Emulation.clearDeviceMetricsOverride",params:{}});
       await cmd("/goog/cdp/execute",{cmd:"Emulation.setEmulatedMedia",params:{features:[]}});
