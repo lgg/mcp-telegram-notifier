@@ -1,5 +1,7 @@
 # Android companion
 
+> Companion client reference. The current Notifier server does not expose this protocol. Adaptation is tracked in [#44](https://github.com/lgg/mcp-telegram-notifier/issues/44); do not use this as a current server setup guide.
+
 Native Kotlin/Jetpack Compose, Android 8+. Build from android/ with the Gradle wrapper using JDK 17 and Android SDK 36. Pair using a trusted HTTPS origin and one-time invitation. The Android Keystore encrypts the device credential. Direct mode uses an explicitly started foreground service; force-stop, permission denial, OEM restrictions and network loss may interrupt delivery. Interactive reception is opt-in. No Firebase, remote audio or companion file transfer.
 
 Stable sideload release builds use a disposable private signing key generated automatically in hosted CI, verified against the actual APK certificate and deleted after the build. No Secrets or developer account required. A changed certificate requires reinstall: export presets/settings first and pair again; local history can be lost. Never publish an unsigned APK or private key. The v1.0.1 native baseline passed hosted JVM tests, lint and signed APK verification (run 49077844215). Physical device acceptance in #22 remains unverified.

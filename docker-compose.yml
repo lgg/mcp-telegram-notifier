@@ -1,5 +1,5 @@
 # Local source build for a clean 2.0 installation. Use the versioned image
-# manifest docker-compose.v2.yml for a verified registry artifact.
+# manifest docker-compose.image.yml for a verified registry artifact.
 services:
   telegram-notifier-mcp:
     build: .

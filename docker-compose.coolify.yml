@@ -1,47 +1,25 @@
+# Verified Cloud-default + private Local API deployment. Stable publication advances only the Notifier image digest.
+# Equivalent to docker-compose.image.yml plus docker-compose.local-api.yml; no server build.
 services:
   telegram-notifier-mcp:
-    # Release promotion replaces only this digest after successful final CI.
-    image: ghcr.io/lgg/mcp-telegram-notifier@sha256:75de3c5c926588c6a4807a82329aed8c18f0b68b8891b444d0bb9e777a399822
+    image: ghcr.io/lgg/mcp-telegram-notifier@sha256:f1414bfaa55d1f6f1cc759b01fcda24605850eb848f9dcfaa25dc3ef9d4fe10d
     restart: unless-stopped
     volumes:
-      - notifier-upload-data:/app/notifier-upload-spool
-      - telegram-media:/app/notifier-telegram-media
+      - notifier-v2-data:/app/notifier-data
+      - telegram-v2-media:/app/notifier-telegram-media:ro
     depends_on:
-      redis:
+      telegram-bot-api:
         condition: service_healthy
     environment:
-      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?TELEGRAM_BOT_TOKEN is required}
-      DEFAULT_CHAT_ID: ${DEFAULT_CHAT_ID:?DEFAULT_CHAT_ID is required}
-      OAUTH_LOGIN_PASSWORD: ${OAUTH_LOGIN_PASSWORD:?OAUTH_LOGIN_PASSWORD is required}
-      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
-      COOLIFY_FQDN: ${COOLIFY_FQDN:-}
-      COOLIFY_URL: ${COOLIFY_URL:-}
-      SERVICE_FQDN: ${SERVICE_FQDN:-}
-      SERVICE_URL: ${SERVICE_URL:-}
-      APP_FQDN: ${APP_FQDN:-}
-      APP_URL: ${APP_URL:-}
-      ALLOWED_CHAT_IDS: ${ALLOWED_CHAT_IDS:-}
-      ALLOW_ANY_CHAT_ID: ${ALLOW_ANY_CHAT_ID:-}
-      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
-      TRUSTED_PROXY_IPS: ${TRUSTED_PROXY_IPS:-}
-      MCP_MAX_BODY_BYTES: ${MCP_MAX_BODY_BYTES:-33554432}
-      MCP_MAX_CONCURRENT: ${MCP_MAX_CONCURRENT:-4}
-      MCP_MAX_PER_PRINCIPAL: ${MCP_MAX_PER_PRINCIPAL:-2}
-      TELEGRAM_MAX_PENDING: ${TELEGRAM_MAX_PENDING:-4}
-      TELEGRAM_API_MODE: ${TELEGRAM_API_MODE:-cloud}
-      TELEGRAM_API_BASE_URL: ${TELEGRAM_API_BASE_URL:-}
-      TELEGRAM_MIGRATE_FROM_CLOUD: ${TELEGRAM_MIGRATE_FROM_CLOUD:-false}
-      COMPANION_ENABLED: ${COMPANION_ENABLED:-false}
-      INTERACTIVE_ENABLED: ${INTERACTIVE_ENABLED:-false}
-      TELEGRAM_TIMEZONE: ${TELEGRAM_TIMEZONE:-UTC}
-      TELEGRAM_DATE_FORMAT: ${TELEGRAM_DATE_FORMAT:-YYYY-MM-DD}
-      TELEGRAM_TIME_FORMAT: ${TELEGRAM_TIME_FORMAT:-24h}
-      REPLY_MAX_FILE_BYTES: ${REPLY_MAX_FILE_BYTES:-20000000}
-      REPLY_MAX_TOTAL_BYTES: ${REPLY_MAX_TOTAL_BYTES:-50000000}
-      REPLY_MAX_INLINE_BYTES: ${REPLY_MAX_INLINE_BYTES:-}
-      REPLY_CACHE_BYTES: ${REPLY_CACHE_BYTES:-}
-      REPLY_CACHE_TTL_SECONDS: ${REPLY_CACHE_TTL_SECONDS:-120}
-      REPLY_MAX_AUDIO_SECONDS: ${REPLY_MAX_AUDIO_SECONDS:-600}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?Set the public HTTPS origin}
+      TELEGRAM_OIDC_CLIENT_ID: ${TELEGRAM_OIDC_CLIENT_ID:?Set the Telegram OIDC client ID}
+      TELEGRAM_OIDC_CLIENT_SECRET: ${TELEGRAM_OIDC_CLIENT_SECRET:?Set the Telegram OIDC client secret}
+      TELEGRAM_OIDC_OWNER_SUBJECT: ${TELEGRAM_OIDC_OWNER_SUBJECT:-}
+      TELEGRAM_OIDC_OWNER_ID: ${TELEGRAM_OIDC_OWNER_ID:-}
+      NOTIFIER_DATA_DIR: /app/notifier-data
+      NOTIFIER_LOCAL_BOT_API: "true"
+      NOTIFIER_LOCAL_BOT_API_ENDPOINT: http://telegram-bot-api:8081
+      NOTIFIER_LOCAL_FILES_ROOT: /app/notifier-telegram-media
       REPLY_ASR_ENABLED: ${REPLY_ASR_ENABLED:-false}
       REPLY_ASR_URL: ${REPLY_ASR_URL:-}
       REPLY_ASR_ALLOW_HTTP: ${REPLY_ASR_ALLOW_HTTP:-false}
@@ -49,62 +27,39 @@ services:
       REPLY_ASR_LANGUAGE: ${REPLY_ASR_LANGUAGE:-auto}
       REPLY_ASR_TIMEOUT_MS: ${REPLY_ASR_TIMEOUT_MS:-60000}
       REPLY_ASR_BEARER_TOKEN: ${REPLY_ASR_BEARER_TOKEN:-}
-      TELEGRAM_WEBHOOK_SECRET: ${TELEGRAM_WEBHOOK_SECRET:-}
-      TELEGRAM_DECISION_MAKER_IDS: ${TELEGRAM_DECISION_MAKER_IDS:-}
-      DOCUMENT_UPLOAD_ENABLED: ${DOCUMENT_UPLOAD_ENABLED:-false}
-      DIRECT_DOCUMENT_UPLOAD_ENABLED: ${DIRECT_DOCUMENT_UPLOAD_ENABLED:-true}
-      DIRECT_UPLOAD_GRANT_TTL_SECONDS: ${DIRECT_UPLOAD_GRANT_TTL_SECONDS:-300}
-      CHATGPT_FILE_INPUT_ENABLED: ${CHATGPT_FILE_INPUT_ENABLED:-true}
-      CHATGPT_FILE_DOWNLOAD_TIMEOUT_MS: ${CHATGPT_FILE_DOWNLOAD_TIMEOUT_MS:-120000}
-      DOCUMENT_UPLOAD_PRESET: ${DOCUMENT_UPLOAD_PRESET:-50mb}
-      UPLOAD_QUOTA_BYTES: ${UPLOAD_QUOTA_BYTES:-}
-      UPLOAD_TTL_SECONDS: ${UPLOAD_TTL_SECONDS:-1800}
-      UPLOAD_FAILURE_TTL_SECONDS: ${UPLOAD_FAILURE_TTL_SECONDS:-10800}
-      UPLOAD_PERSISTENT_SPOOL: ${UPLOAD_PERSISTENT_SPOOL:-true}
-      UPLOAD_MIN_FREE_BYTES: ${UPLOAD_MIN_FREE_BYTES:-536870912}
-      TELEGRAM_LOCAL_FILES_ROOT: ${TELEGRAM_LOCAL_FILES_ROOT:-}
-      TELEGRAM_LOCAL_DELETE_AFTER_READ: ${TELEGRAM_LOCAL_DELETE_AFTER_READ:-false}
-      REPLY_STREAM_MAX_FILE_BYTES: ${REPLY_STREAM_MAX_FILE_BYTES:-2000000000}
-      REPLY_STREAM_MAX_TOTAL_BYTES: ${REPLY_STREAM_MAX_TOTAL_BYTES:-4000000000}
-      UPLOAD_SEND_TIMEOUT_MS: ${UPLOAD_SEND_TIMEOUT_MS:-600000}
-      OAUTH_MAX_CLIENTS: ${OAUTH_MAX_CLIENTS:-2000}
-      OAUTH_REQUIRE_RESOURCE: ${OAUTH_REQUIRE_RESOURCE:-}
-      OAUTH_ALLOW_CLIENT_RECOVERY: ${OAUTH_ALLOW_CLIENT_RECOVERY:-}
-      APP_NAME: ${APP_NAME:-}
-      MCP_PATH: ${MCP_PATH:-}
-      STATE_PREFIX: ${STATE_PREFIX:-}
-      LOG_LEVEL: ${LOG_LEVEL:-}
-      MAX_MESSAGE_LENGTH: ${MAX_MESSAGE_LENGTH:-}
-      MAX_CAPTION_LENGTH: ${MAX_CAPTION_LENGTH:-}
-      MAX_FILE_BYTES: ${MAX_FILE_BYTES:-}
-      MAX_PHOTO_BYTES: ${MAX_PHOTO_BYTES:-}
-      MAX_BATCH_ITEMS: ${MAX_BATCH_ITEMS:-}
-      TELEGRAM_TIMEOUT_MS: ${TELEGRAM_TIMEOUT_MS:-}
-      TELEGRAM_MIN_INTERVAL_MS: ${TELEGRAM_MIN_INTERVAL_MS:-}
-      OAUTH_ACCESS_TOKEN_TTL_SECONDS: ${OAUTH_ACCESS_TOKEN_TTL_SECONDS:-}
-      OAUTH_REFRESH_TOKEN_TTL_SECONDS: ${OAUTH_REFRESH_TOKEN_TTL_SECONDS:-}
-      OAUTH_CODE_TTL_SECONDS: ${OAUTH_CODE_TTL_SECONDS:-}
-      OAUTH_CLIENT_TTL_SECONDS: ${OAUTH_CLIENT_TTL_SECONDS:-}
-      OAUTH_LOGIN_MAX_ATTEMPTS: ${OAUTH_LOGIN_MAX_ATTEMPTS:-}
-      OAUTH_LOGIN_WINDOW_SECONDS: ${OAUTH_LOGIN_WINDOW_SECONDS:-}
-      MCP_AUTH_MODE: oauth
-      STATE_STORE: redis
-      REDIS_URL: redis://redis:6379/0
-
-  redis:
-    image: redis:7-alpine
+  telegram-bot-api:
+    # --files-dir requires the newer upstream binary; 10.1 rejects it.
+    image: aiogram/telegram-bot-api:10.5
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes", "--save", "60", "1"]
+    environment:
+      TELEGRAM_API_ID: ${TELEGRAM_API_ID:?Set TELEGRAM_API_ID for the optional local service}
+      TELEGRAM_API_HASH: ${TELEGRAM_API_HASH:?Set TELEGRAM_API_HASH for the optional local service}
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        if ! id notifier-bot >/dev/null 2>&1; then
+          addgroup -S -g 1000 notifier-bot
+          adduser -S -D -H -u 1000 -G notifier-bot notifier-bot
+        fi
+        mkdir -p /var/lib/telegram-bot-api /app/notifier-telegram-media /tmp/telegram-bot-api
+        chown 1000:1000 /var/lib/telegram-bot-api /app/notifier-telegram-media /tmp/telegram-bot-api
+        chmod 700 /var/lib/telegram-bot-api /app/notifier-telegram-media /tmp/telegram-bot-api
+        exec /usr/local/bin/telegram-bot-api --local --dir=/var/lib/telegram-bot-api --files-dir=/app/notifier-telegram-media --temp-dir=/tmp/telegram-bot-api --http-port=8081 --username=notifier-bot --groupname=notifier-bot --verbosity=1
     volumes:
-      - redis-data:/data
+      - telegram-v2-bot-state:/var/lib/telegram-bot-api
+      - telegram-v2-media:/app/notifier-telegram-media
+    expose:
+      - "8081"
+    labels:
+      traefik.enable: "false"
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 3s
+      test: ["CMD-SHELL", "wget -S -T 3 -O /dev/null http://127.0.0.1:8081/ 2>&1 | grep -q HTTP/"]
+      interval: 15s
+      timeout: 4s
       retries: 5
-      start_period: 5s
+      start_period: 30s
 
 volumes:
-  redis-data:
-  notifier-upload-data:
-  telegram-media:
+  notifier-v2-data:
+  telegram-v2-bot-state:
+  telegram-v2-media:

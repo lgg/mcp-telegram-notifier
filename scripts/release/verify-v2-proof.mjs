@@ -30,7 +30,7 @@ export function readProof(directory,sourceDirectory,sourceSha,sourceTree,runId,s
   if(!/^2\.0\.(0|[1-9]\d*)$/.test(version))throw Error("Unexpected integrated server version.");
   const candidate=mode==="verify"?JSON.parse(read("server-candidate.json")):null;
   if(mode==="verify"&&(!candidate||typeof candidate!=="object"||Array.isArray(candidate)))throw Error("Missing sealed server candidate.");
-  const result=verifyV2Proof({version,sourceSha,sourceTree,runId,serverDigest,contract:source("scripts/verify-v2-server.mjs"),template:source("docker-compose.v2.yml"),overlay:source("docker-compose.v2.local.yml"),server:JSON.parse(read("server-proof.json")),proof:JSON.parse(read("v2-contract-proof.json")),evidence:read("v2-contract.json"),compose:read("docker-compose.v2.yml"),localOverlay:read("docker-compose.v2.local.yml"),candidate});
+  const result=verifyV2Proof({version,sourceSha,sourceTree,runId,serverDigest,contract:source("scripts/verify-v2-server.mjs"),template:source("docker-compose.image.yml"),overlay:source("docker-compose.local-api.yml"),server:JSON.parse(read("server-proof.json")),proof:JSON.parse(read("v2-contract-proof.json")),evidence:read("v2-contract.json"),compose:read("docker-compose.image.yml"),localOverlay:read("docker-compose.local-api.yml"),candidate});
   if(mode==="seal")writeFileSync(join(directory,"server-candidate.json"),JSON.stringify(result,null,2)+"\n");
   else if(mode!=="verify")throw Error("Invalid proof operation.");
   return result;

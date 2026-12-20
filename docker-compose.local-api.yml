@@ -1,4 +1,4 @@
-# Optional Local Bot API overlay. Use -f docker-compose.v2.yml -f docker-compose.v2.local.yml.
+# Optional Local Bot API overlay. Use -f docker-compose.image.yml -f docker-compose.local-api.yml.
 services:
   telegram-notifier-mcp:
     environment:

@@ -5,8 +5,8 @@ repo=lgg/mcp-telegram-notifier
 run="$1"
 sha="$2"
 tag="$3"
-if [[ "$tag" == server-v2.0.0 || "$tag" == v2.0.0 ]]; then echo "Server 2.0.0 requires the verified Docker-only publication operation." >&2; exit 1; fi
-[[ "$run" =~ ^[0-9]+$ && "$sha" =~ ^[a-f0-9]{40}$ && "$tag" =~ ^((server|android|windows)-)?v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+# The server uses a separate verified image publication. Native releases require an already verified current server.
+[[ "$run" =~ ^[0-9]+$ && "$sha" =~ ^[a-f0-9]{40}$ && "$tag" =~ ^(android|windows)-v[0-9]+\.[0-9]+\.[0-9]+$ ]]
 dir="$(mktemp -d)"
 trap 'rm -rf "$dir"' EXIT
 policy="$(cd "$(dirname "$0")" && pwd)/publication-policy.mjs"
@@ -28,19 +28,9 @@ if [[ "$event" == push ]]; then
 fi
 gh run download "$run" --repo "$repo" --name "verified-release-$sha" --dir "$dir"
 cd "$dir"
-# Prior is the actual latest stable channel, not an arbitrary caller-selected old release.
-if latest="$(gh api "repos/$repo/releases/latest" --jq .tag_name 2>/dev/null)"; then
-  if [[ ! "$latest" =~ ^v0\. ]]; then gh release download "$latest" --repo "$repo" --pattern component-manifest.json --dir "$dir/previous"; fi
-else
-  # Treat API ambiguity as a failure, not as evidence of a first release.
-  gh api "repos/$repo/releases" --paginate --jq '.[] | select(.draft==false and .prerelease==false) | .tag_name' > "$dir/stable-tags"
-  # Existing legacy pre-v1 releases do not have a component manifest.
-  if grep -Eq '^((server|android|windows)-)?v([1-9][0-9]*)\.' "$dir/stable-tags"; then echo "Stable channel unavailable." >&2; exit 1; fi
-fi
-# Legacy pre-v1 latest may have no manifest. Require explicit proof of its legacy version.
-if [[ -n "${latest:-}" && "$latest" =~ ^v0\. ]]; then
-  rm -rf "$dir/previous"
-fi
+# Native publication requires the prior stable component manifest; refuse absent or incompatible evidence.
+latest="$(gh api "repos/$repo/releases/latest" --jq .tag_name)"
+gh release download "$latest" --repo "$repo" --pattern component-manifest.json --dir "$dir/previous"
 node --input-type=module - "$sha" "$run" "$tag" "$policy" <<'NODE'
 import {readFileSync,createReadStream,existsSync,writeFileSync} from "node:fs";
 import {createHash} from "node:crypto";
@@ -78,8 +68,12 @@ checkIntegratedInputs(manifest,JSON.parse(readFileSync("integrated-inputs.json",
 checkDeploymentPointer(manifest,readFileSync("master/docker-compose.coolify.yml","utf8"));
 NODE
 bash "$(dirname "$policy")/check-public-image.sh" "$(node -p 'require("./component-manifest.json").components.server.image')"
-bash "$(dirname "$policy")/verify-legacy-proof.sh" "$repo" "$dir/component-manifest.json"
-if [[ "$server_changed" != true ]]; then
+[[ "$server_changed" == false ]] || { echo "Publish the independently verified server first." >&2; exit 1; }
+server_version="$(node -p 'require("./component-manifest.json").components.server.version')"
+[[ "$server_version" =~ ^2\.[0-9]+\.[0-9]+$ ]]
+server_image="$(node -p 'require("./component-manifest.json").components.server.image')"
+[[ "$(docker buildx imagetools inspect "ghcr.io/lgg/mcp-telegram-notifier:server-v$server_version" | awk '/^Digest:/ {print $2;exit}')" == "${server_image##*@}" ]]
+if [[ "$server_changed" == false ]]; then
   : "${DEPLOYED_SERVER_DIGEST:?Provide the verified deployed server component digest from the active release manifest}"
   expected="$(node -p 'require("./component-manifest.json").components.server.digest')"
   [[ "$DEPLOYED_SERVER_DIGEST" == "$expected" ]] || { echo "Deployed server compatibility not confirmed." >&2; exit 1; }

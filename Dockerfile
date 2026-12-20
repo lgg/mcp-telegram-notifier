@@ -1,4 +1,4 @@
-# Notifier 2.0 runtime — no legacy state store or companion runtime.
+# Notifier runtime with SQLite-backed state.
 FROM node:22.16.0-alpine AS runtime
 WORKDIR /app
 ENV NODE_ENV=production

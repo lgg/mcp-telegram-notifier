@@ -24,13 +24,13 @@ A self-hosted, open-source MCP server for ChatGPT and compatible MCP clients.
 - Named Cloud or optional Local Bot API delivery bots, personal chats, groups, topics and send-only channels.
 - Durable confirmation, choice, clarification and incremental text/media collection with explicit Finish, request-specific or time-limited guests, truthful active-wait status and retained results.
 - Streamed documents and photos, authorized binary grants, validated standard image/audio results, bounded chunk fallback and native ChatGPT attachment input.
-- SQLite state, automatic temporary-file retention and owner-only scoped storage diagnostics. No Redis service, shared login password or static delivery token is needed for a fresh installation.
+- SQLite state, automatic temporary-file retention and owner-only scoped storage diagnostics. Delivery tokens are registered through authenticated MCP tools.
 
 Actual client interpretation and interoperability are tracked separately in [the client acceptance issue](https://github.com/lgg/mcp-telegram-notifier/issues/43). See [current engineering status](docs/server-v2-progress.md).
 
 ## Quick start
 
-For a **new** server deployment after verification, follow the [fresh-install guide](docs/V2_FRESH_INSTALL.md). It documents Telegram OIDC registration, the exact HTTPS origin, the verified initial-owner selector, the new persistent data volume and the immutable image reference. Do not reuse the previous deployment's data or credentials as a migration. The old 1.x deployment pointers are preserved. For a fresh Coolify deployment with both providers available, select `docker-compose.v2.coolify.yml`; bot registration defaults to Cloud and Local is explicitly selectable.
+For a new server deployment, follow the [installation guide](docs/V2_FRESH_INSTALL.md). For Coolify with both providers available, select `docker-compose.coolify.yml`, which pins the verified published Notifier image. Bot registration defaults to Cloud; Local is explicitly selectable. Preserve the existing persistent volumes when updating an installed server.
 
 For source development, copy `.env.example` to an untracked `.env`, supply genuine Telegram OIDC configuration and use `docker compose -f docker-compose.yml -f docker-compose.local.yml up --build` or `npm start` after installing the locked dependencies and exporting the required environment variables. Any live provider call requires explicitly configured credentials; synthetic tests do not.
 
@@ -62,10 +62,10 @@ The authorized connection receives its actual catalog. The profile only selects 
 - [Engineering ledger](docs/server-v2-progress.md)
 - [Per-tool audit](docs/SERVER_V2_AUDIT.md)
 
-The historical [Android](android/README.md), [Windows](desktop/windows/README.md) and [protocol](protocol/README.md) versions are independent. They have not been adapted or rebuilt for the server 2.0 contract.
+The independently versioned [Android](android/README.md), [Windows](desktop/windows/README.md) and [protocol](protocol/README.md) versions are independent. They have not been adapted or rebuilt for the server 2.0 contract.
 
 ## Contributing
 
-Use the repository's guarded, exact-SHA final-candidate workflow only after all engineering, documentation and audit work is complete. Do not run external Telegram actions with real credentials in automated fixtures. The exact 2.0.3 server candidate passed final CI; see the engineering ledger and verified artifact rather than relying on historical 1.x verification.
+Use the repository's guarded, exact-SHA final-candidate workflow only after all engineering, documentation and audit work is complete. Do not run external Telegram actions with real credentials in automated fixtures. The exact 2.0.3 server candidate passed final CI; see the engineering ledger and verified artifact.
 
 License: [MIT](LICENSE).
