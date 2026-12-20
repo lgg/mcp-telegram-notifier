@@ -1,9 +1,10 @@
 # Server 2.0 implementation ledger — verified candidate
 
-## Server 2.0.4 — profile consent appearance (candidate)
+## Server 2.0.4 — profile consent appearance (verified candidate)
 
 - Isolated consent-only UI with OS-following theme, per-page manual override, pure-black dark background, centered responsive form, readable client/callback information and custom-styled native controls. No OAuth, profile semantics or MCP tools changed.
-- Static audit and new browser/HTTP/exact-image regressions are prepared; final candidate CI is pending. The 2.0.3 verified installation evidence below remains authoritative until promotion of a new verified artifact.
+- The first CI passed 86 server tests but the desktop-emulated 320px browser assertion failed because a classic scrollbar consumed 15px of layout width. Updated the test to emulate a real mobile viewport and assert no horizontal overflow against the actual layout viewport. Reverified changed SHA, not the same commit.
+- [Final CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50558925039) passed all 86 server tests, 15 release-policy tests, real Chromium direct and multi-hop consent (system/override themes, 320px mobile viewport and manual profile override), zero npm audit vulnerabilities, exact-image contract proof and unchanged catalog bytes. Native jobs skipped. The tested image was pushed without rebuild and [sealed](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50558925039/artifacts/17338257468) as `ghcr.io/lgg/mcp-telegram-notifier@sha256:92b737ef7a5d75d0381966909881e531bcf247cefe80ee1214a545b650151d38`. [PR #50](https://github.com/lgg/mcp-telegram-notifier/pull/50) merged preserving exact verified source `c040d8388010adb85b9c1267fe6cb9ac27fa5a28`. Stable promotion and production replacement require separate owner authorization.
 
 ## Server 2.0.3 — browser callback handoff correction (verified)
 

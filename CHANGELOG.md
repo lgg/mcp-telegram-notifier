@@ -1,10 +1,10 @@
 # Changelog
 
-## Server 2.0.4 — candidate
+## Server 2.0.4 — verified candidate
 
 - Redesign the hosted OAuth profile selector with a centered responsive card, custom-styled profile and action controls, system light/dark appearance and a page-local System / Light / Dark switch. Dark mode uses a pure black page and softened foreground colors.
 - Preserve the original native consent submission, profile suggestions, allow/deny, strict Origin, one-use state, browser binding, exact redirect and PKCE. Keep CSP nonce-bound and self-contained, no external resources or new dependencies.
-- Extend the Chromium and HTTP regressions to verify system appearance, manual overrides, mobile width, untrusted metadata escaping and explicit profile override. Final candidate verification pending.
+- Extend the Chromium and HTTP regressions to verify system appearance, manual overrides, mobile width, untrusted metadata escaping and explicit profile override. [Final CI](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50558925039) passed all 86 server tests, 15 release-policy tests, real Chromium direct and multi-hop consent (system/override themes, 320px mobile viewport and manual profile override), zero npm audit vulnerabilities, exact-image contract proof and unchanged catalog bytes. Native jobs skipped. The tested image was pushed without rebuild and [sealed](https://github.com/lgg/mcp-telegram-notifier/actions/runs/50558925039/artifacts/17338257468) as `ghcr.io/lgg/mcp-telegram-notifier@sha256:92b737ef7a5d75d0381966909881e531bcf247cefe80ee1214a545b650151d38`. [PR #50](https://github.com/lgg/mcp-telegram-notifier/pull/50) merged preserving exact verified source `c040d8388010adb85b9c1267fe6cb9ac27fa5a28`. Stable promotion and production replacement require separate owner authorization.
 
 ## Server 2.0.3 — verified
 
