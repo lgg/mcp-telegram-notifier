@@ -1,5 +1,11 @@
 # Changelog
 
+## Server 2.0.4 — candidate
+
+- Redesign the hosted OAuth profile selector with a centered responsive card, custom-styled profile and action controls, system light/dark appearance and a page-local System / Light / Dark switch. Dark mode uses a pure black page and softened foreground colors.
+- Preserve the original native consent submission, profile suggestions, allow/deny, strict Origin, one-use state, browser binding, exact redirect and PKCE. Keep CSP nonce-bound and self-contained, no external resources or new dependencies.
+- Extend the Chromium and HTTP regressions to verify system appearance, manual overrides, mobile width, untrusted metadata escaping and explicit profile override. Final candidate verification pending.
+
 ## Server 2.0.3 — verified
 
 - Fix the browser OAuth handoff for clients whose registered callback performs further redirects (including Gemini Web). Complete the same-origin consent POST with a no-store, no-referrer document and automatically navigate to the exact registered callback; provide a manual link fallback. The consent form has a self-only CSP, and the handoff script is nonce-bound without external scripts. Preserve exact Origin, PKCE, browser cookie, one-time state and registered redirect validation.

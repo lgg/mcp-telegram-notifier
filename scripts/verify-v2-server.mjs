@@ -59,7 +59,12 @@ try{
   const consentPage=await fetch(origin+"/oauth/telegram/callback");
   assert.equal(consentPage.status,200);
   assert.equal(consentPage.headers.get("referrer-policy"),"strict-origin");
-  const consentState=/name=state value=([A-Za-z0-9_-]+)/.exec(await consentPage.text())?.[1];assert.ok(consentState);
+  const consentHtml=await consentPage.text();
+  const consentState=/name=state value="([A-Za-z0-9_-]+)"/.exec(consentHtml)?.[1];assert.ok(consentState);
+  const consentNonce=/<style nonce="([A-Za-z0-9_-]+)">/.exec(consentHtml)?.[1];assert.ok(consentNonce);
+  assert.ok(consentPage.headers.get("content-security-policy").includes("style-src 'nonce-"+consentNonce+"'"));
+  assert.ok(consentPage.headers.get("content-security-policy").includes("script-src 'nonce-"+consentNonce+"'"));
+  assert.match(consentHtml,/<script nonce="[A-Za-z0-9_-]+">/);
   const consentCookie=consentPage.headers.getSetCookie().find(x=>x.startsWith("notifier_consent_")).split(";")[0];
   const submitConsent=headers=>fetch(origin+"/oauth/consent",{method:"POST",headers,body:new URLSearchParams({state:consentState,decision:"deny",profile:"chatgpt"}),redirect:"manual"});
   for(const headers of [{origin:"null",cookie:consentCookie},{origin:"https://chatgpt.com",cookie:consentCookie},{origin:baseUrl},{cookie:consentCookie},{origin:baseUrl,cookie:consentCookie,"sec-fetch-site":"cross-site"}])assert.equal((await submitConsent(headers)).status,403);
