@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "operation": "publish-server-image",
-  "sourceSha": "6fed19e2482cec00e97b32182dd21681e9385c5e",
-  "runId": "50399836682",
-  "verifiedSourceSha": "e1f04683971e2a68438f331a5fa42bec6218073f",
-  "tag": "server-v2.0.3"
+  "sourceSha": "4ffc40bfce5488dfd5bff4654325de618a2da5d6",
+  "runId": "50564938282",
+  "verifiedSourceSha": "dffd9783642e7f2d5331558679d8d253332b8678",
+  "tag": "server-v2.0.4"
 }
