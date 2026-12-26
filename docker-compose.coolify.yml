@@ -2,7 +2,7 @@
 # Equivalent to docker-compose.image.yml plus docker-compose.local-api.yml; no server build.
 services:
   telegram-notifier-mcp:
-    image: ghcr.io/lgg/mcp-telegram-notifier@sha256:f1414bfaa55d1f6f1cc759b01fcda24605850eb848f9dcfaa25dc3ef9d4fe10d
+    image: ghcr.io/lgg/mcp-telegram-notifier@sha256:6b69af809d9c91993ccd40b6149dcf3566686e98ed782a897d4f5d9aa9390dc6
     restart: unless-stopped
     volumes:
       - notifier-v2-data:/app/notifier-data
